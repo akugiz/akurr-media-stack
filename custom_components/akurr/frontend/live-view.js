@@ -28,6 +28,9 @@ function patchNode(current, next) {
   patchChildren(current, next);
   if (current.localName === "input" && (current.type === "checkbox" || current.type === "radio")
       && current.checked !== next.checked) current.checked = next.checked;
+  if (current.localName === "input" && current.dataset.input && current.value !== next.value) {
+    current.value = next.value;
+  }
   if (selected !== null && current.value !== selected) current.value = selected;
 }
 

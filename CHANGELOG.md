@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.5
+
+- Keep the keyboard and cursor in place while Seerr search results and Radarr and Sonarr library filters update.
+
 ## 0.1.4
 
 - Pick a season or individual episode for Sonarr interactive searches.

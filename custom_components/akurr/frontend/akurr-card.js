@@ -1,8 +1,8 @@
-import {styles} from "./styles.js?v=0.1.4";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.4";
-import {updateLiveView} from "./live-view.js?v=0.1.4";
-import {releaseIndexers, renderMovieFiles, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.4";
-import "./editor.js?v=0.1.4";
+import {styles} from "./styles.js?v=0.1.5";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.5";
+import {updateLiveView} from "./live-view.js?v=0.1.5";
+import {releaseIndexers, renderMovieFiles, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.5";
+import "./editor.js?v=0.1.5";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",prowlarr:"Fresh releases"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",prowlarr:"Torrent.ai releases, delivered through your media managers."};
@@ -82,6 +82,7 @@ export class AkurrCard extends HTMLElement {
     if(!this._config)return;
     const active=this.shadowRoot.activeElement;
     const focus=active?.dataset?.focus;
+    const editingSearch = active instanceof HTMLInputElement && Boolean(active.dataset.input);
     const selection=active instanceof HTMLInputElement?[active.selectionStart,active.selectionEnd]:null;
     const scrolls=[...this.shadowRoot.querySelectorAll("[data-scroll]")].map(el=>[el.dataset.scroll,el.scrollLeft,el.scrollTop]);
     const dialogScroll=this.shadowRoot.querySelector("dialog")?.scrollTop||0;
@@ -92,14 +93,15 @@ export class AkurrCard extends HTMLElement {
       <div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${PAGES.map(p=>`<button class="nav-item ${this._page===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${this._page===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${this._data?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.4</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${this._data?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.5</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div><form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}"></form></div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[this._page])}</h1><p>${esc(SUBTITLES[this._page])}</p></div><div class="head-actions">${this._data?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
       ${this._data?this._renderPage():this._setup()}
       ${this._data&&this._config.show_service_status?`<div class="service-strip">${PAGES.filter(p=>p.id!=="overview"&&this._service(p.id)).map(p=>`<span title="${esc(this._service(p.id).error||"Connected")}"><i class="dot ${this._service(p.id).connected?"online":"offline"}"></i>${esc(p.label)}${this._service(p.id).connected?"":" · offline"}</span>`).join("")}</div>`:""}
       </main></div></ha-card>${this._dialog?this._renderDialog():""}${this._toast?`<div role="status" class="toast ${this._toast.error?"error":""}">${esc(this._toast.text)}</div>`:""}`;
-    if (live && this.shadowRoot.firstChild) updateLiveView(this.shadowRoot, markup);
+    // Removing a focused input can close the on-screen keyboard.
+    if ((live || editingSearch) && this.shadowRoot.firstChild) updateLiveView(this.shadowRoot, markup);
     else this.shadowRoot.innerHTML = markup;
     const scrollers = new Map([...this.shadowRoot.querySelectorAll("[data-scroll]")].map(el => [el.dataset.scroll, el]));
     for (const [name, left, top] of scrolls) {

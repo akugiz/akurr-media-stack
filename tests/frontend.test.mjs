@@ -145,6 +145,48 @@ test("a live snapshot keeps the current card and the dashboard's scroll position
   }
 });
 
+test("Seerr searches and library filters update without removing the focused search field", async () => {
+  const card = await connectedCard();
+  try {
+    await Promise.all([card._loadLibrary("radarr"), card._loadLibrary("sonarr")]);
+    const root = card.shadowRoot;
+    const views = [];
+    const text = {nodeType: 3, nodeName: "#text", nextSibling: null, isEqualNode: () => true};
+    const document = {
+      createElement() {
+        return {content: {childNodes: [text]}, set innerHTML(markup) { views.push(markup); }};
+      },
+    };
+    Object.assign(card, {ownerDocument: document, getRootNode: () => document});
+    Object.assign(root, {host: card, ownerDocument: document, firstChild: text, children: []});
+    Object.defineProperty(root, "innerHTML", {
+      set() { assert.fail("Replacing the card removes the focused input and closes the mobile keyboard"); },
+    });
+
+    card._page = "seerr";
+    const search = Object.assign(new HTMLInputElement(), {dataset: {focus: "discover-query", input: "query"}, value: "Dune"});
+    root.activeElement = search;
+    card._input({target: search});
+    await card._runSearch(1, true);
+    assert.match(views.at(-2), /Searching Seerr/);
+    assert.match(views.at(-1), /Dune: Part Two/);
+    assert.equal(root.activeElement, search);
+
+    for (const [service, query, result] of [["radarr", "Inter", /Interstellar/], ["sonarr", "Breaking", /Breaking Bad/]]) {
+      card._page = service;
+      card._managerTabs[service] = "library";
+      const filter = Object.assign(new HTMLInputElement(), {dataset: {focus: "library-query", input: "library-query"}, value: query});
+      root.activeElement = filter;
+      card._input({target: filter});
+      assert.match(views.at(-1), result);
+      assert.equal(card._visibleLibrary.length, 1);
+      assert.equal(root.activeElement, filter);
+    }
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("the editor lists and saves separate profiles and folders for movies and TV", async () => {
   const editor = AkurrCard.getConfigElement();
   editor.setConfig({title: "Akurr"});
