@@ -32,7 +32,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.1
+    - url: /akurr/akurr-card.js?v=0.1.2
       type: module
 ```
 

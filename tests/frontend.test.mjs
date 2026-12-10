@@ -91,3 +91,55 @@ test("the preview bundle exposes the same escaped title rendering as the real ca
     assert.equal(card.shadowRoot.innerHTML.includes('<img src=x onerror="bad()">'),false);
   }finally{card.disconnectedCallback();}
 });
+
+test("a live snapshot keeps the current card and the dashboard's scroll position", async () => {
+  const hass = createDemoHass();
+  const card = new AkurrCard();
+  card.setConfig({title: "Akurr"});
+  card.hass = hass;
+  await card._connect();
+  try {
+    const root = card.shadowRoot;
+    const viewport = {scrollTop: 140, scrollLeft: 0, scrollTo({top}) { this.scrollTop = top; }};
+    const scroller = {
+      scrollTop: 620, scrollLeft: 180, parentElement: viewport,
+      scrollTo({top, left}) { this.scrollTop = top; this.scrollLeft = left; },
+    };
+    const slot = {parentElement: scroller};
+    const currentText = {
+      nodeType: 3, nodeName: "#text", nextSibling: null, text: "Admin view",
+      isEqualNode(other) { return this.text === other.nodeValue; },
+      set nodeValue(value) {
+        this.text = value;
+        // Model scroll anchoring adjusting the viewport when content changes.
+        viewport.scrollTop = scroller.scrollTop = scroller.scrollLeft = 0;
+      },
+    };
+    const nextText = {nodeType: 3, nodeName: "#text", nodeValue: "Viewer"};
+    const document = {
+      scrollingElement: viewport,
+      createElement(tag) {
+        assert.equal(tag, "template");
+        return {content: {childNodes: [nextText]}, set innerHTML(markup) {
+          assert.ok(!markup.includes('data-action="refresh"'));
+        }};
+      },
+    };
+    viewport.getRootNode = () => document;
+    Object.assign(card, {ownerDocument: document, assignedSlot: slot});
+    Object.assign(root, {host: card, ownerDocument: document, firstChild: currentText, children: []});
+    Object.defineProperty(root, "innerHTML", {
+      set() { assert.fail("A live refresh replaced the entire view"); },
+    });
+
+    hass.setRole("viewer");
+
+    assert.equal(root.firstChild, currentText);
+    assert.equal(currentText.text, "Viewer");
+    assert.equal(viewport.scrollTop, 140);
+    assert.equal(scroller.scrollTop, 620);
+    assert.equal(scroller.scrollLeft, 180);
+  } finally {
+    card.disconnectedCallback();
+  }
+});

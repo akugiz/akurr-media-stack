@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.2
+
+- Keep the dashboard at its current scroll position while live data refreshes.
+
 ## 0.1.1
 
 - Support qBittorrent 5.2 Web UI login responses and session cookies.
