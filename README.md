@@ -1,0 +1,110 @@
+# Akurr
+
+One Home Assistant integration and one bundled dashboard card for **qBittorrent, Radarr, Sonarr, Seerr and Torrent.ai through Prowlarr**.
+
+**Version 0.1.0 is a starting point for testing and refining the combined design.** It has an interactive sample-data preview and isolated automated checks. It has not yet been installed or tested against your live Home Assistant and media servers.
+
+The desktop card has a service sidebar and a single main workspace. Narrow cards and phones use a six-button bottom navigation. The layout responds to the card's actual width, including inside Home Assistant's dashboard columns.
+
+## Install with HACS
+
+1. In Home Assistant, open **HACS → ⋮ → Custom repositories**.
+2. Add `https://github.com/akugiz/akurr-media-stack` as an **Integration**.
+3. Open **Akurr** in HACS, download it, and restart Home Assistant. The install includes the dashboard card.
+4. Open **Settings → Devices & services → Add integration → Akurr**. Choose your services and enter the addresses that Home Assistant can reach.
+5. Add **Akurr** from the dashboard card picker. Use a **Panel (1 card)** view for the full desktop layout. Refresh the browser if the card is missing from the picker.
+
+For a manual install, download the repository ZIP from **Code → Download ZIP** and copy `custom_components/akurr` into Home Assistant's `/config/custom_components/`. Restart Home Assistant and continue at step 4.
+
+If you edit cards in YAML, use this configuration.
+
+```yaml
+type: custom:akurr-card
+title: Akurr
+default_page: overview
+show_popular: true
+show_service_status: true
+accent: '#b2edc6'
+```
+
+The integration registers the JavaScript resource automatically in Lovelace storage mode. If you manage resources in YAML, add this module to your existing `lovelace` configuration.
+
+```yaml
+lovelace:
+  resources:
+    - url: /akurr/akurr-card.js?v=0.1.0
+      type: module
+```
+
+## Your connections
+
+| Service | What to enter | Used for |
+| --- | --- | --- |
+| qBittorrent | Web UI base URL, username and password | Transfer totals, per-torrent speeds, progress, ETA, ratio, pause and resume |
+| Radarr | Base URL and API key from Settings → General | Movie library, missing items, queue, history, release search and grabs |
+| Sonarr | Base URL and API key from Settings → General | Series library, missing series, episode picker, queue, history and release grabs |
+| Seerr | Base URL and API key; optional numeric Seerr user ID | Popular titles, search, details, ratings, quality/folder choices, season and 4K requests |
+| Prowlarr | Base URL, API key and numeric Torrent.ai/Torrent.LT indexer ID | Movie, TV and animation feeds with LT and native tracker category filters |
+
+The Prowlarr indexer ID is the number immediately before `/api` in its copied Torznab feed URL. Enter the base server URL separately; do not paste a private feed URL into the card.
+
+For an existing reverse proxy, include its service path, for example `https://example.test/radarr`. The supplied URL must reach the service directly rather than redirecting to another URL or an interactive sign-in page.
+
+Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval, connections and request permissions. A blank optional secret field keeps the existing value. Deselect a service to remove its connection. Multiple Akurr entries are supported; select one in the card editor.
+
+## Pages and actions
+
+| Page | Included in the first version |
+| --- | --- |
+| Overview | Transfer statistics, free space on the qBittorrent download drive, combined queue count, active transfers, recent imports and popular movies |
+| qBittorrent | Status filters, name filtering, individual speeds, progress, ETA, ratios, pause/resume and lifetime traffic totals |
+| Radarr | Activity, full movie library, missing/unmonitored/upcoming views and manual release search |
+| Sonarr | Activity, series library, missing/unmonitored/upcoming views, episode picker and manual release search |
+| Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
+| Torrent.ai | Movie/TV/Animacija feeds, seeder counts, details links, LT and tracker category filters, send to Radarr/Sonarr |
+
+Downloads from the release browser go to **Radarr or Sonarr**, which choose their configured download client and handle imports. First add and monitor the movie or series, for example through Seerr. The manager can reject a release because of monitoring, quality, language or other rules. For animation, choose whether the release belongs to a movie or series.
+
+Only Home Assistant administrators can pause/resume torrents, grab releases and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. All Seerr requests use the account configured in this integration, rather than automatically impersonating each Home Assistant account.
+
+Addresses and API keys stay in the integration configuration on the Home Assistant server. Browser messages contain display data and short-lived release selection tokens. Authenticated requests do not forward credentials through HTTP redirects. Public cover images are loaded from their image providers.
+
+## Refreshes and failure handling
+
+- Downloads refresh every 10 seconds by default; configurable from 5 to 300 seconds.
+- Radarr/Sonarr activity is cached for 30 seconds; libraries load on demand and are cached for 2 minutes.
+- Seerr discovery is cached for 2 minutes. Torrent.ai feed pages refresh every 15 minutes, up to 50 entries per category.
+- All cards share the same integration cache. An unavailable service is marked offline, while other services keep working. Existing cached data remains visible with a stale warning.
+- Small HA sensors expose connected-service count, download/upload speeds, torrent count and manager queue totals. Full libraries are not copied into sensor state attributes.
+
+## Preview and development
+
+Generate the sample-data preview and install ZIP from the repository root.
+
+```sh
+python tools/build.py
+```
+
+Open `akurr-preview.html` from the generated `outputs` folder. Switch between Desktop and Phone to compare the layouts, or try different user permissions.
+
+Run the isolated tests from the same directory.
+
+```sh
+python -m unittest discover -s tests -p test_backend.py -v
+node --test tests/frontend.test.mjs
+python -m compileall -q custom_components tools tests
+```
+
+Backend tests use fake HTTP transports and a loop without network sockets; they check request construction, credential filtering, qBittorrent 4/5 controls, session renewal, Seerr seasons, tracker parsing and manager release selection. They do not prove compatibility with a running Home Assistant. See [the live check list](docs/LIVE_TESTING.md) for the next installation checks.
+
+## Initial scope and known gaps
+
+This first version connects one instance of each service per Akurr entry. It does not import the four old integrations' saved secrets automatically. Enter the connections once in the new setup.
+
+The old integrations and cards can remain installed while you test this one. This package does not modify them or change existing torrents, libraries or download rules during setup.
+
+The Sonarr Missing view lists series whose reported monitored episode totals have a shortfall; the episode picker shows individual episodes. Unknown or absent air dates cannot always be classified as upcoming. Manager history is the latest 20 records. Torrent status counts cover the complete qBittorrent list; library filters operate on the full manager response.
+
+There is no Jellyfin playback panel, disk inventory across the NAS, historical transfer database, automatic duplicate English/Lithuanian requests, multi-server Seerr routing picker or library deletion in this version. We can refine the combined workspace from this starting point.
+
+Built from the ideas and existing work in [torrentai](https://github.com/akugiz/torrentai), [qbittorrent-dow](https://github.com/akugiz/qbittorrent-dow), [home-assistant-radarr-sonarr](https://github.com/akugiz/home-assistant-radarr-sonarr) and [seerr-home-assistant-card](https://github.com/akugiz/seerr-home-assistant-card). MIT license.
