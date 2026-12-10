@@ -2,7 +2,7 @@
 
 One Home Assistant integration and one bundled dashboard card for **qBittorrent, Radarr, Sonarr, Seerr and Torrent.ai through Prowlarr**.
 
-**Version 0.1.0 is a starting point for testing and refining the combined design.** It has an interactive sample-data preview and isolated automated checks. It has not yet been installed or tested against your live Home Assistant and media servers.
+**Akurr is an early release.** The preview uses sample data, and the automated checks use simulated services.
 
 The desktop card has a service sidebar and a single main workspace. Narrow cards and phones use a six-button bottom navigation. The layout responds to the card's actual width, including inside Home Assistant's dashboard columns.
 
@@ -32,7 +32,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.0
+    - url: /akurr/akurr-card.js?v=0.1.1
       type: module
 ```
 

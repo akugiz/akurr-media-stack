@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.1
+
+- Support qBittorrent 5.2 Web UI login responses and session cookies.
+- Distinguish a rejected qBittorrent password from an HTTP 403 during setup.
+
 ## 0.1.0
 
 - First combined Akurr integration and bundled custom card.

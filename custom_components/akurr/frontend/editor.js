@@ -1,4 +1,4 @@
-import {PAGES,esc} from "./helpers.js?v=0.1.0";
+import {PAGES,esc} from "./helpers.js?v=0.1.1";
 
 class AkurrEditor extends HTMLElement {
   constructor(){super();this.attachShadow({mode:"open"});this.shadowRoot.addEventListener("change",e=>this._change(e));}

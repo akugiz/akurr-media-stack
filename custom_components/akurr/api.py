@@ -70,7 +70,7 @@ class JsonClient:
                         )
                     body = await response.text()
                     if raw:
-                        return body, response.cookies
+                        return response.status, body, response.cookies
                     if not body.strip():
                         return None
                     try:
@@ -94,30 +94,41 @@ class JsonClient:
 
 
 class QbitClient(JsonClient):
-    """Keep the SID per configured server, including when HA uses a dummy cookie jar."""
+    """Keep the Web UI session cookies per configured server."""
 
     def __init__(self, session, config):
         super().__init__(session, config, "qbittorrent")
         self.username = config.get("username", "")
         self.password = config.get("password", "")
-        self.sid = None
+        self._session_cookie = ""
         self.version = ""
         self.lock = asyncio.Lock()
         parts = urlsplit(self.base)
         self.headers.update({"Referer": self.base + "/", "Origin": f"{parts.scheme}://{parts.netloc}"})
 
     async def login(self):
-        body, cookies = await super().request("POST", "auth/login", form={
+        self.version = ""
+        self._session_cookie = ""
+        status, body, cookies = await super().request("POST", "auth/login", form={
             "username": self.username, "password": self.password,
         }, raw=True)
-        if body.strip() != "Ok.":
+        reply = body.strip()
+        if status == 200 and reply == "Fails.":
             raise MediaError("qBittorrent rejected the username or password.", 401)
-        if cookies.get("SID"):
-            self.sid = cookies["SID"].value
-        self.version = (await super().request("GET", "app/version", headers=self._cookie(), raw=True))[0].strip()
+        # qBittorrent 5.2 replies with HTTP 204 and may use a port-qualified cookie name.
+        if status != 204 and (status, reply) != (200, "Ok."):
+            raise MediaError("The server did not return a qBittorrent login response. Check the Web UI URL.")
+        self._session_cookie = "; ".join(
+            f"{name}={cookie.coded_value}" for name, cookie in (cookies or {}).items()
+        )
+        _, version, _ = await super().request("GET", "app/version", headers=self._cookie(), raw=True)
+        version = version.strip()
+        if not version.removeprefix("v").split(".", 1)[0].isdigit():
+            raise MediaError("The server did not return a qBittorrent version. Check the Web UI URL.")
+        self.version = version
 
     def _cookie(self):
-        return {"Cookie": f"SID={self.sid}"} if self.sid else {}
+        return {"Cookie": self._session_cookie} if self._session_cookie else {}
 
     async def request(self, method, path, **kwargs):
         async with self.lock:

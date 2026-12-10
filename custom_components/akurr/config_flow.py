@@ -81,7 +81,12 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if service == "prowlarr":
                     await client.request("GET", f"indexer/{values['indexer_id']}")
             except MediaError as err:
-                errors["base"] = "invalid_auth" if err.status in (401, 403) else "cannot_connect"
+                if service == "qbittorrent" and err.status == 403:
+                    errors["base"] = "qbittorrent_forbidden"
+                elif service == "qbittorrent" and err.status == 401:
+                    errors["base"] = "qbittorrent_invalid_auth"
+                else:
+                    errors["base"] = "invalid_auth" if err.status in (401, 403) else "cannot_connect"
                 old = {**old, **user_input}
             else:
                 self._connections[service] = values

@@ -13,15 +13,12 @@
       },
       "qbittorrent": {
         "title": "Connect qBittorrent",
-        "description": "Enable qBittorrent's Web UI and enter its reachable URL, username and password.",
+        "description": "Enter the address and sign-in details you use for qBittorrent's Web UI. When reconfiguring an existing connection, you can leave the password blank to keep it.",
         "data": {
-          "url": "Server URL",
+          "url": "Web UI URL",
           "verify_ssl": "Verify SSL certificate",
-          "username": "Username",
-          "password": "Password (leave blank to keep saved password)",
-          "api_key": "API key (leave blank to keep saved key)",
-          "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
-          "user_id": "Seerr user ID (0 = API key default)"
+          "username": "Web UI username",
+          "password": "Web UI password"
         }
       },
       "radarr": {
@@ -80,7 +77,9 @@
     "error": {
       "no_services": "Select at least one service.",
       "cannot_connect": "Could not connect. Check the URL, port, SSL setting and credentials. Use the actual service URL rather than a redirect.",
-      "invalid_auth": "The service rejected these credentials. Check the API key or username and password."
+      "invalid_auth": "The service rejected these credentials. Check the API key or username and password.",
+      "qbittorrent_invalid_auth": "qBittorrent rejected the login. Enter the username and password that work in its Web UI.",
+      "qbittorrent_forbidden": "qBittorrent's Web UI returned HTTP 403. Check its logs for a temporary block after failed logins or a reverse proxy error."
     },
     "abort": {
       "reconfigure_successful": "Akurr was updated."

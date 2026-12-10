@@ -144,13 +144,23 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(session.calls[0][2]["allow_redirects"])
 
     async def test_qbit_cookie_and_version_specific_control_endpoints(self):
-        for version, endpoint in (("v4.6.7", "pause"), ("v5.1.0", "stop")):
+        cases = (
+            ("v4.6.7", "pause", 200, "Ok.", "SID"),
+            ("v5.1.0", "stop", 200, "Ok.", "SID"),
+            ("v5.2.0", "stop", 204, "", "QBT_SID_8080"),
+        )
+        for version, endpoint, status, body, cookie_name in cases:
             with self.subTest(version=version):
-                session = Session(Response(raw="Ok.", cookies="SID=private-session"), Response(raw=version), Response(raw=""))
+                session_cookie = f"{cookie_name}=private-session"
+                session = Session(
+                    Response(status=status, raw=body, cookies=f"{session_cookie}; Path=/; HttpOnly"),
+                    Response(raw=version), Response(raw=""),
+                )
                 client = QbitClient(session, {"url": "http://media.test/qbit", "username": "admin", "password": "secret"})
                 await client.control("pause", "a" * 40)
                 self.assertTrue(session.calls[-1][1].endswith("torrents/" + endpoint))
-                self.assertEqual(session.calls[-1][2]["headers"]["Cookie"], "SID=private-session")
+                self.assertEqual(session.calls[1][2]["headers"]["Cookie"], session_cookie)
+                self.assertEqual(session.calls[-1][2]["headers"]["Cookie"], session_cookie)
                 self.assertEqual(session.calls[-1][2]["data"], {"hashes": "a" * 40})
 
     async def test_qbit_reauthenticates_after_session_expiry(self):
@@ -160,6 +170,32 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         client = QbitClient(session, {"url": "http://media.test", "username": "admin", "password": "secret"})
         self.assertEqual(await client.request("GET", "transfer/info"), {"dl_info_speed": 42})
         self.assertEqual(session.calls[-1][2]["headers"]["Cookie"], "SID=new")
+
+    async def test_qbit_52_reuses_rotated_session_cookie(self):
+        session = Session(
+            Response(status=204, raw="", cookies="QBT_SID_8080=old"), Response(raw="v5.2.0"),
+            Response(status=401),
+            Response(status=204, raw="", cookies="QBT_SID_8080=new"), Response(raw="v5.2.0"),
+            Response({"dl_info_speed": 42}),
+        )
+        client = QbitClient(session, {"url": "https://media.test/qbit", "username": "admin", "password": "secret"})
+        self.assertEqual(await client.request("GET", "transfer/info"), {"dl_info_speed": 42})
+        self.assertEqual(session.calls[2][2]["headers"]["Cookie"], "QBT_SID_8080=old")
+        self.assertEqual(session.calls[-1][2]["headers"]["Cookie"], "QBT_SID_8080=new")
+
+    async def test_qbit_login_failures_are_reported_without_reading_version(self):
+        for response, expected_status in (
+            (Response(raw="Fails."), 401),
+            (Response(status=401, raw=""), 401),
+            (Response(status=403, raw=""), 403),
+        ):
+            with self.subTest(expected_status=expected_status):
+                session = Session(response)
+                client = QbitClient(session, {"url": "http://media.test", "username": "admin", "password": "secret"})
+                with self.assertRaises(MediaError) as caught:
+                    await client.validate()
+                self.assertEqual(caught.exception.status, expected_status)
+                self.assertEqual(len(session.calls), 1)
 
     async def test_seerr_search_encodes_reserved_characters_and_request_seasons(self):
         session = Session(Response({"results": []}), Response({"id": 1, "status": 1, "secret": "hidden"}))
