@@ -1,0 +1,344 @@
+import {styles} from "./styles.js?v=0.1.0";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.0";
+import "./editor.js?v=0.1.0";
+
+const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",prowlarr:"Fresh releases"};
+const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",prowlarr:"Torrent.ai releases, delivered through your media managers."};
+const CATEGORIES={movies:"Movies",tv:"TV shows",animation:"Animacija"};
+
+export class AkurrCard extends HTMLElement {
+  static getConfigElement(){return document.createElement("akurr-editor");}
+  static getStubConfig(){return {title:"Akurr",default_page:"overview",show_popular:true,show_service_status:true};}
+  constructor(){
+    super();this.attachShadow({mode:"open"});
+    this._page="overview";this._data=null;this._libraries={};this._loadingLibraries=new Set();this._libraryErrors={};
+    this._managerTabs={radarr:"activity",sonarr:"activity"};this._torrentFilter="all";this._torrentQuery="";this._libraryQuery="";
+    this._query="";this._searchType="all";this._searchData=null;this._searching=false;this._searchSeq=0;
+    this._feedCategory="movies";this._ltOnly=false;this._trackerIds=new Set();this._animationManager="radarr";
+    this._pending=new Set();this._sent=new Set();this._generation=0;this._dialogSeq=0;
+    this.shadowRoot.addEventListener("click",e=>this._click(e));
+    this.shadowRoot.addEventListener("input",e=>this._input(e));
+    this.shadowRoot.addEventListener("change",e=>this._change(e));
+    this.shadowRoot.addEventListener("submit",e=>{e.preventDefault();this._runSearch();});
+    this.shadowRoot.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)e.target.style.display="none";},true);
+    this.shadowRoot.addEventListener("cancel",e=>{e.preventDefault();this._closeDialog();},true);
+  }
+  setConfig(config){
+    if(config.accent&&!/^#[0-9a-f]{6}$/i.test(config.accent))throw new Error("Use a six-digit hex accent colour, for example #b2edc6.");
+    if(config.default_page&&!PAGES.some(p=>p.id===config.default_page))throw new Error("Choose a valid default page.");
+    const old=this._config;
+    this._config={title:"Akurr",default_page:"overview",show_popular:true,show_service_status:true,...config};
+    if(!old||old.default_page!==this._config.default_page)this._page=this._config.default_page;
+    if(this._config.accent)this.style.setProperty("--om-accent",this._config.accent);else this.style.removeProperty("--om-accent");
+    this._render();
+    if(old?.entry_id!==this._config.entry_id&&this._hass&&this.isConnected)this._connect();
+  }
+  set hass(value){
+    const changed=this._hass?.connection!==value.connection;
+    this._hass=value;
+    if(this.isConnected&&this._config&&(changed||(!this._unsubscribe&&!this._connecting&&!this._error)))this._connect();
+  }
+  connectedCallback(){if(this._hass&&this._config)this._connect();}
+  disconnectedCallback(){this._generation++;this._unsubscribe?.();this._unsubscribe=null;this._connecting=false;clearTimeout(this._searchTimer);clearTimeout(this._toastTimer);}
+  getCardSize(){return 12;}
+  getGridOptions(){return {columns:"full",rows:"auto",min_columns:6,min_rows:6};}
+  async _connect(){
+    if(!this._hass?.connection||!this._config)return;
+    const generation=++this._generation;
+    this._unsubscribe?.();this._unsubscribe=null;this._connecting=true;this._error=null;this._data=null;
+    this._libraries={};this._libraryErrors={};this._entries=null;this._render();
+    try{
+      const entries=await this._hass.callWS({type:"akurr/entries"});
+      if(generation!==this._generation)return;
+      this._entries=entries;
+      if(!entries.length)throw new Error("Add Akurr under Settings → Devices & services first.");
+      this._entryId=this._config.entry_id||this._chosenEntry||(entries.length===1?entries[0].entry_id:null);
+      if(!this._entryId){this._connecting=false;this._render();return;}
+      const unsub=await this._hass.connection.subscribeMessage(data=>{
+        if(generation!==this._generation)return;
+        this._data=data;this._error=null;this._render();
+        if(["radarr","sonarr"].includes(this._page)&&this._managerTabs[this._page]!=="activity")this._loadLibrary(this._page);
+      },{type:"akurr/subscribe",entry_id:this._entryId});
+      if(generation!==this._generation)unsub();else {this._unsubscribe=unsub;this._connecting=false;this._render();}
+    }catch(error){if(generation===this._generation){this._connecting=false;this._error=error.message||"Could not connect to Akurr.";this._render();}}
+  }
+  _ws(group,args={}){return this._hass.callWS({type:`akurr/${group}`,entry_id:this._entryId,...args});}
+  _service(name){return this._data?.services?.[name];}
+  _serviceData(name){return this._service(name)?.data||{};}
+  _manage(){return this._data?.permissions?.manage;}
+  _canRequest(){return this._data?.permissions?.request;}
+  _nav(page){
+    this._page=page;this._libraryQuery="";this._render();
+    if(["radarr","sonarr"].includes(page)&&this._managerTabs[page]!=="activity")this._loadLibrary(page);
+  }
+  _render(){
+    if(!this._config)return;
+    const active=this.shadowRoot.activeElement;
+    const focus=active?.dataset?.focus;
+    const selection=active instanceof HTMLInputElement?[active.selectionStart,active.selectionEnd]:null;
+    const scrolls=[...this.shadowRoot.querySelectorAll("[data-scroll]")].map(el=>[el.dataset.scroll,el.scrollLeft,el.scrollTop]);
+    const dialogScroll=this.shadowRoot.querySelector("dialog")?.scrollTop||0;
+    const page=PAGES.find(p=>p.id===this._page)||PAGES[0];
+    const connected=Object.values(this._data?.services||{}).filter(s=>s.connected).length;
+    const total=Object.keys(this._data?.services||{}).length;
+    this.shadowRoot.innerHTML=`<style>${styles}</style><ha-card class="${this._config.compact?"compact":""}">
+      <div class="shell"><aside class="sidebar">
+        <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
+        <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${PAGES.map(p=>`<button class="nav-item ${this._page===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${this._page===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${this._data?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.0</span></div></div>
+      </aside><main class="main">
+      <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div><form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}"></form></div>
+      <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[this._page])}</h1><p>${esc(SUBTITLES[this._page])}</p></div><div class="head-actions">${this._data?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
+      ${this._data?this._renderPage():this._setup()}
+      ${this._data&&this._config.show_service_status?`<div class="service-strip">${PAGES.filter(p=>p.id!=="overview"&&this._service(p.id)).map(p=>`<span title="${esc(this._service(p.id).error||"Connected")}"><i class="dot ${this._service(p.id).connected?"online":"offline"}"></i>${esc(p.label)}${this._service(p.id).connected?"":" · offline"}</span>`).join("")}</div>`:""}
+      </main></div></ha-card>${this._dialog?this._renderDialog():""}${this._toast?`<div role="status" class="toast ${this._toast.error?"error":""}">${esc(this._toast.text)}</div>`:""}`;
+    for(const [name,left,top] of scrolls){const el=[...this.shadowRoot.querySelectorAll("[data-scroll]")].find(x=>x.dataset.scroll===name);if(el){el.scrollLeft=left;el.scrollTop=top;}}
+    const dialog=this.shadowRoot.querySelector("dialog");
+    if(dialog){dialog.showModal();dialog.scrollTop=dialogScroll;}
+    if(focus){const el=[...this.shadowRoot.querySelectorAll("[data-focus]")].find(x=>x.dataset.focus===focus);if(el){el.focus({preventScroll:true});if(selection&&el.setSelectionRange)try{el.setSelectionRange(...selection);}catch{}}}
+  }
+  _setup(){
+    if(this._connecting)return `<div class="setup">${empty("Connecting to your media server…","", "refresh")}</div>`;
+    if(this._entries?.length>1&&!this._entryId)return `<div class="setup"><div class="setup-inner">${icon("server")}<h2>Choose your media server</h2><p>Select which Akurr connection to display.</p><select data-change="entry" aria-label="Media server"><option value="">Select a connection</option>${this._entries.map(e=>`<option value="${esc(e.entry_id)}">${esc(e.title)}</option>`).join("")}</select></div></div>`;
+    return `<div class="setup"><div class="setup-inner">${icon("grid")}<h2>Let's bring it together.</h2><p>${esc(this._error||"Connect Akurr in Settings → Devices & services, then reload this card.")}</p><button class="button primary" data-action="retry">Try again</button></div></div>`;
+  }
+  _renderPage(){
+    if(this._page!=="overview"&&!this._service(this._page))return empty(`Connect ${PAGES.find(p=>p.id===this._page).label}`,"Open Settings → Devices & services → Akurr → Reconfigure to add this service.","server");
+    const warning=this._service(this._page)?.error;
+    let html=warning?`<div class="service-warning">${icon("alert")} ${esc(warning)}${this._service(this._page)?.data?"<small>Showing the last successful update.</small>":""}</div>`:"";
+    if(this._page==="overview")html+=this._overview();
+    else if(this._page==="qbittorrent")html+=this._downloads();
+    else if(["radarr","sonarr"].includes(this._page))html+=this._manager(this._page);
+    else if(this._page==="seerr")html+=this._discover();
+    else html+=this._feed();
+    return html;
+  }
+  _stat(label,value,note,name,accent=false){return `<div class="stat"><div class="stat-label">${icon(name)}${esc(label)}</div><div class="stat-value ${accent?"accent":""}">${esc(value)}</div><div class="stat-note">${esc(note)}</div></div>`;}
+  _stats(){
+    const qb=this._serviceData("qbittorrent"),stats=qb.stats||{},counts=qb.counts||{};
+    const queued=(this._serviceData("radarr").queue?.total||0)+(this._serviceData("sonarr").queue?.total||0);
+    return `<div class="stats">${this._stat("Download speed",bytes(stats.dl_info_speed,true),`${counts.downloading??0} downloading`,"download",true)}${this._stat("Upload speed",bytes(stats.up_info_speed,true),`${counts.seeding??0} seeding`,"upload")}${this._stat("Media queue",queued,"Radarr + Sonarr", "queue")}${this._stat("Free space",bytes(stats.free_space_on_disk),"qBittorrent download drive","server")}</div>`;
+  }
+  _overview(){
+    const active=(this._serviceData("qbittorrent").torrents||[]).filter(t=>t.group==="downloading").slice(0,3);
+    const history=[...((this._serviceData("radarr").history?.rows||[]).map(r=>({...r,service:"Radarr"}))),...((this._serviceData("sonarr").history?.rows||[]).map(r=>({...r,service:"Sonarr"})))].sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0)).slice(0,4);
+    const offline=Object.entries(this._data.services).filter(([,s])=>!s.connected);
+    return `${offline.length?`<div class="service-warning">${offline.map(([s])=>esc(PAGES.find(p=>p.id===s)?.label||s)).join(", ")} offline. Other services remain available.</div>`:""}${this._stats()}
+    <div class="two-col"><section class="panel"><div class="panel-head"><h2>Downloading now<span class="count-badge">${this._serviceData("qbittorrent").counts?.downloading??0}</span></h2><button class="text-button" data-action="nav" data-page="qbittorrent">View all ${icon("arrow")}</button></div>${active.length?active.map(t=>this._downloadRow(t)).join(""):empty(this._service("qbittorrent")?this._service("qbittorrent").connected?"All caught up":"qBittorrent is offline":"Connect qBittorrent",this._service("qbittorrent")?.connected?"Your next download will appear here.":"Check your integration connections.")}</section>
+    <section class="panel"><div class="panel-head"><h2>Recent activity</h2><span class="tag">RADARR + SONARR</span></div>${history.length?history.map(r=>this._activityRow(r)).join(""):empty("Nothing here yet","Your recent movie and episode imports appear here.","clock")}</section></div>
+    ${this._config.show_popular?this._posterSection("Popular movies","A little inspiration for tonight.",this._serviceData("seerr").movies||[],"movie"):""}`;
+  }
+  _downloadRow(t,full=false){
+    const paused=t.group==="paused",key=`torrent:${t.hash}`,progress=percent(Number(t.progress)*100);
+    return `<div class="download-row ${full?"torrent-full":""}"><div class="download-top"><div class="file-mark">${icon(t.category?.toLowerCase().includes("tv")?"tv":"film")}</div><div class="download-name"><strong title="${esc(t.name)}">${esc(t.name)}</strong><div class="download-meta"><span>${esc(bytes(t.downloaded))} / ${esc(bytes(t.size))}</span><span>${esc(full?t.state:eta(t.eta)+" left")}</span>${full?`<span>Ratio ${Number(t.ratio||0).toFixed(2)}</span>`:""}</div>${full?`<div class="mobile-stats"><span>↓ ${esc(bytes(t.dlspeed,true))}</span><span>↑ ${esc(bytes(t.upspeed,true))}</span><span>${esc(eta(t.eta))}</span></div>`:""}</div><span class="speed">↓ ${esc(bytes(t.dlspeed,true))}</span>${full?`<span class="up-rate">↑ ${esc(bytes(t.upspeed,true))}</span>`:""}${this._manage()?`<button class="icon-button" data-action="torrent" data-hash="${esc(t.hash)}" data-control="${paused?"resume":"pause"}" title="${paused?"Resume":"Pause"} torrent" aria-label="${paused?"Resume":"Pause"} ${esc(t.name)}" ${this._pending.has(key)?"disabled":""}>${icon(this._pending.has(key)?"refresh":paused?"play":"pause",this._pending.has(key)?"spin":"")}</button>`:""}</div><div class="download-progress"><div class="track" role="progressbar" aria-label="Download progress" aria-valuenow="${progress.toFixed(1)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${progress}%"></span></div><small>${progress.toFixed(0)}%</small></div></div>`;
+  }
+  _activityRow(r){
+    const imported=["downloadFolderImported","episodeFileImported","downloadImported"].includes(r.state);
+    return `<div class="activity-row">${poster(r,"mini")}<div class="activity-title"><strong title="${esc(r.title)}">${esc(r.title)}</strong><small>${esc([r.episode,r.service||r.quality,age(r.date)].filter(Boolean).join(" · "))}</small></div><span class="tag ${imported?"good":""}">${imported?icon("check"):""}${esc(imported?"Imported":r.state||"Queued")}</span></div>`;
+  }
+  _posterSection(title,sub,rows,kind){
+    if(!rows.length)return "";
+    return `<div class="section-head"><div><h2>${esc(title)}</h2><p>${esc(sub)}</p></div><button class="text-button" data-action="discover-type" data-kind="${kind}">Explore ${icon("arrow")}</button></div><div class="posters" data-scroll="popular-${kind}">${rows.map((r,i)=>this._mediaTile(r,`popular-${kind}`,i)).join("")}</div>`;
+  }
+  _mediaTile(row,source,index){
+    return `<button class="media-tile" data-action="media" data-source="${source}" data-index="${index}" title="${esc(row.title)}"><div class="tile-art" style="position:relative">${poster(row)}${Number(row.rating)>0?`<span class="rating">★ ${Math.round(row.rating*10)}%</span>`:""}${row.media_status>=2?`<span class="tag poster-status ${row.media_status===5?"good":""}">${esc(mediaStatus(row.media_status))}</span>`:""}</div><strong>${esc(row.title)}</strong><small>${esc(row.year||"")} ${row.media_type==="tv"?"· TV series":""}</small></button>`;
+  }
+  _downloads(){
+    const qb=this._serviceData("qbittorrent"),counts=qb.counts||{},all=qb.torrents||[];
+    const rows=all.filter(t=>(this._torrentFilter==="all"||t.group===this._torrentFilter)&&String(t.name).toLowerCase().includes(this._torrentQuery.toLowerCase()));
+    return `${this._stats()}<div class="toolbar"><div class="tabs" role="group" aria-label="Torrent filters">${["all","downloading","seeding","paused","errors"].map(f=>`<button class="tab ${this._torrentFilter===f?"active":""}" data-action="torrent-filter" data-filter="${f}" aria-pressed="${this._torrentFilter===f}">${esc(f[0].toUpperCase()+f.slice(1))}<span class="num">${counts[f]||0}</span></button>`).join("")}</div><label class="filter-input">${icon("search")}<input data-focus="torrent-query" data-input="torrent-query" value="${esc(this._torrentQuery)}" placeholder="Filter torrents…" aria-label="Filter torrents"></label></div>
+    <div class="panel">${rows.length?`<div class="table-head"><span>TORRENT / PROGRESS</span><span>DOWNLOAD</span><span>UPLOAD</span><span></span></div>${rows.map(t=>this._downloadRow(t,true)).join("")}`:empty("No matching transfers","Try a different filter or start a download.","download")}</div><div class="discover-label" style="margin-top:16px">Lifetime: ↓ ${esc(bytes(qb.stats?.alltime_dl))} · ↑ ${esc(bytes(qb.stats?.alltime_ul))}</div>`;
+  }
+  _manager(service){
+    const data=this._serviceData(service),tab=this._managerTabs[service];
+    const tabs={activity:"Activity",library:"Library",missing:"Missing",optional:"Unmonitored",unreleased:"Upcoming"};
+    let html=`<div class="toolbar"><div class="tabs" role="group" aria-label="Library view">${Object.entries(tabs).map(([id,label])=>`<button class="tab ${tab===id?"active":""}" data-action="manager-tab" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join("")}</div>${tab!=="activity"?`<label class="filter-input">${icon("search")}<input data-focus="library-query" data-input="library-query" value="${esc(this._libraryQuery)}" placeholder="Filter your library…" aria-label="Filter library"></label>`:""}</div>`;
+    if(tab==="activity")return html+`<div class="subhead">Download queue · ${data.queue?.total||0}</div><div class="panel">${data.queue?.rows?.length?data.queue.rows.map(r=>`<div class="download-row"><div class="activity-row" style="padding:0;border:0">${poster(r,"mini")}<div class="activity-title"><strong>${esc(r.title)}</strong><small>${esc([r.episode,r.quality,r.state,r.eta].filter(Boolean).join(" · "))}</small></div><span class="tag">${r.percent==null?"Queued":percent(r.percent).toFixed(0)+"%"}</span></div>${r.percent!=null?`<div class="download-progress"><div class="track"><span style="width:${percent(r.percent)}%"></span></div></div>`:""}</div>`).join(""):empty("Queue is clear","New downloads will appear here.")}</div><div class="subhead">Recent history <span class="tag">Latest 20</span></div><div class="panel">${data.history?.rows?.length?data.history.rows.map(r=>this._activityRow(r)).join(""):empty("No history yet","", "clock")}</div>`;
+    if(this._loadingLibraries.has(service)&&!this._libraries[service])return html+empty("Loading your library…","", "refresh");
+    if(this._libraryErrors[service])return html+`<div class="inline-error">${esc(this._libraryErrors[service])}</div><button class="button" data-action="reload-library">Try again</button>`;
+    const rows=(this._libraries[service]||[]).filter(r=>(tab==="library"||(tab==="optional"?["optional","unmonitored"].includes(r.category):r.category===tab))&&r.title.toLowerCase().includes(this._libraryQuery.toLowerCase()));
+    this._visibleLibrary=rows;
+    return html+`<div class="discover-label" style="margin-bottom:16px">${rows.length} ${service==="radarr"?"movies":"series"}${service==="sonarr"&&tab==="missing"?" · series with missing monitored episodes":""}</div>${rows.length?`<div class="library-grid">${rows.map((r,i)=>`<button class="media-tile" data-action="library-item" data-index="${i}">${poster(r)}<strong>${esc(r.title)}</strong><small>${esc(r.year||"")}${service==="sonarr"?` · ${r.episodes??0}/${r.total_episodes??0} episodes`:r.has_file?" · Downloaded":""}</small></button>`).join("")}</div>`:empty("Nothing in this view","Try another filter or add a title through Seerr.","film")}`;
+  }
+  async _loadLibrary(service,force=false){
+    if(this._loadingLibraries.has(service)||this._libraries[service]&&!force)return;
+    const generation=this._generation;this._loadingLibraries.add(service);delete this._libraryErrors[service];this._render();
+    try{const rows=await this._ws("data",{kind:"library",service});if(generation===this._generation)this._libraries[service]=rows;}
+    catch(e){if(generation===this._generation)this._libraryErrors[service]=e.message||"Could not load the library.";}
+    finally{this._loadingLibraries.delete(service);if(generation===this._generation)this._render();}
+  }
+  _discover(){
+    let html=`<form class="search-hero" role="search">${icon("search")}<input data-focus="discover-query" data-input="query" aria-label="Find a movie or TV show" placeholder="What would you like to watch?" value="${esc(this._query)}"><button class="button primary" type="submit">Search</button></form>`;
+    if(this._searching)html+=empty("Searching Seerr…","", "search");
+    else if(this._searchError)html+=`<div class="inline-error">${esc(this._searchError)}</div>`;
+    else if(this._searchData){
+      const rows=this._searchData.results.filter(r=>this._searchType==="all"||r.media_type===this._searchType);
+      html+=`<div class="toolbar"><div class="tabs" role="group" aria-label="Media type">${Object.entries({all:"All",movie:"Movies",tv:"TV shows"}).map(([id,label])=>`<button class="tab ${this._searchType===id?"active":""}" data-action="search-type" data-kind="${id}">${label}</button>`).join("")}</div><span class="discover-label">${rows.length} results on this page</span></div>${rows.length?`<div class="library-grid">${rows.map(r=>this._mediaTile(r,"search",this._searchData.results.indexOf(r))).join("")}</div>`:empty("No titles found","Try another name or a different media filter.","search")}<div class="pagination"><button class="button" data-action="search-page" data-page="${this._searchData.page-1}" ${this._searchData.page<=1?"disabled":""}>Previous</button><span>${this._searchData.page} / ${this._searchData.total_pages}</span><button class="button" data-action="search-page" data-page="${this._searchData.page+1}" ${this._searchData.page>=this._searchData.total_pages?"disabled":""}>Next</button></div>`;
+    }else{
+      const data=this._serviceData("seerr");
+      if(this._searchType!=="tv")html+=this._posterSection("Popular movies","For your next movie night.",data.movies||[],"movie");
+      if(this._searchType!=="movie")html+=this._posterSection("Popular TV shows","Just one more episode.",data.tv||[],"tv");
+      if(!data.movies?.length&&!data.tv?.length)html+=empty("Find something to watch","Search for a title above.","search");
+    }
+    return html;
+  }
+  async _runSearch(page=1,live=false){
+    clearTimeout(this._searchTimer);
+    const query=this._query.trim(),seq=++this._searchSeq;
+    if(!live)this._page="seerr";
+    if(query.length<2){this._searchData=null;this._searchError=null;this._searching=false;this._render();return;}
+    this._searching=true;this._searchError=null;this._render();
+    try{const data=await this._ws("data",{kind:"search",query,page});if(seq===this._searchSeq)this._searchData=data;}
+    catch(e){if(seq===this._searchSeq)this._searchError=e.message||"Search failed.";}
+    finally{if(seq===this._searchSeq){this._searching=false;this._render();}}
+  }
+  _feed(){
+    const all=this._serviceData("prowlarr")[this._feedCategory]||[];
+    const rows=all.filter(r=>(!this._ltOnly||isLithuanian(r.title))&&(!this._trackerIds.size||r.tracker_ids?.some(id=>this._trackerIds.has(String(id)))));
+    this._visibleFeed=rows;
+    const selected=[...this._trackerIds];
+    return `<div class="toolbar"><div class="tabs" role="group" aria-label="Release categories">${Object.entries(CATEGORIES).map(([id,label])=>`<button class="tab ${this._feedCategory===id?"active":""}" data-action="feed-category" data-category="${id}">${label}</button>`).join("")}</div><label class="toggle"><input type="checkbox" data-change="lt" ${this._ltOnly?"checked":""}>Lithuanian only</label></div><details class="category-filter" ${this._filterOpen?"open":""}><summary data-action="filter-toggle">Tracker categories · ${selected.length?selected.length+" selected":"All"}</summary><div class="category-options">${Object.entries(TRACKER_GROUPS[this._feedCategory]).map(([group,ids])=>`<div class="category-group"><strong>${group}</strong><div>${Object.entries(ids).map(([id,label])=>`<label class="toggle"><input type="checkbox" data-change="tracker" value="${id}" ${this._trackerIds.has(id)?"checked":""}>${label}</label>`).join("")}</div></div>`).join("")}</div></details>
+    ${this._feedCategory==="animation"?`<label class="field" style="max-width:280px;margin-bottom:16px">Send animation releases to<select data-change="animation-manager"><option value="radarr" ${this._animationManager==="radarr"?"selected":""}>Radarr · movies</option><option value="sonarr" ${this._animationManager==="sonarr"?"selected":""}>Sonarr · series</option></select></label>`:""}<div class="discover-label" style="margin-bottom:13px">${rows.length} releases · Latest 50 per category · Updated every 15 minutes</div><div class="panel">${rows.length?rows.map((r,i)=>{
+      const manager=this._feedCategory==="movies"?"radarr":this._feedCategory==="tv"?"sonarr":this._animationManager,key=`feed:${r.id}`;
+      return `<div class="release-row">${poster(r)}<div class="release-content">${safeUrl(r.details_url)?`<a class="release-title" href="${esc(safeUrl(r.details_url))}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a>`:`<strong class="release-title">${esc(r.title)}</strong>`}<div class="release-details"><span>${esc(age(r.published))}</span><span>${esc(bytes(r.size))}</span><span class="seeders">↑ ${r.seeders??"—"} seeders</span>${isLithuanian(r.title)?'<span class="tag good">LT</span>':""}</div></div>${this._manage()?`<div class="release-action"><button class="button" data-action="feed-grab" data-index="${i}" ${this._pending.has(key)||this._sent.has(key)||!r.id||!this._service(manager)?"disabled":""}>${this._pending.has(key)?"Sending…":this._sent.has(key)?"Sent to "+manager:icon("download")+" "+manager[0].toUpperCase()+manager.slice(1)}</button></div>`:""}</div>`;
+    }).join(""):empty("No matching releases","Try another category or language filter.","spark")}</div><p class="discover-label" style="margin-top:15px">Add and monitor the title in Radarr or Sonarr before grabbing its release.</p>`;
+  }
+  _renderDialog(){
+    const d=this._dialog;
+    return `<dialog aria-labelledby="dialog-title"><header class="dialog-head"><h2 id="dialog-title">${esc(d.kind==="media"?"A closer look":d.kind==="episodes"?"Choose an episode":d.kind==="releases"?"Choose a release":"In your library")}</h2><button class="icon-button" data-action="close-dialog" aria-label="Close details">${icon("close")}</button></header><div class="dialog-body">${d.kind==="media"?this._mediaDialog(d):d.kind==="library"?this._libraryDialog(d):d.kind==="episodes"?this._episodesDialog(d):this._releasesDialog(d)}</div></dialog>`;
+  }
+  _mediaDialog(d){
+    const row=d.row,status=mediaStatus(d.is4k?row.media_status_4k:row.media_status),blocked=["Available","Requested","Processing"].includes(status);
+    const options=d.options||{},seasons=options.seasons||[];
+    return `<div class="media-detail">${poster(row)}<div class="detail-copy"><h3>${esc(row.title)}</h3><div class="detail-meta"><span>${esc(row.year||"")}</span><span>${row.media_type==="tv"?"TV series":"Movie"}</span>${row.rating?`<span>★ ${Math.round(row.rating*10)}%</span>`:""}<span class="tag ${status==="Available"?"good":""}">${esc(status)}</span></div><p>${esc(row.overview||"No overview available.")}</p>${d.ratings?`<div class="detail-meta" style="margin-top:12px">${d.ratings.criticsScore!=null?`Critics ${d.ratings.criticsScore}%`:""}${d.ratings.audienceScore!=null?` · Audience ${d.ratings.audienceScore}%`:""}</div>`:""}</div></div>
+    ${this._canRequest()?`<div class="request-form"><label class="toggle"><input type="checkbox" data-change="request-4k" ${d.is4k?"checked":""} ${d.sending?"disabled":""}>Request 4K version</label>${d.loading?empty("Loading request options…","", "refresh"):`${options.warning?`<p class="discover-label">${esc(options.warning)}</p>`:""}<div class="form-grid"><label class="field">Quality profile<select data-change="profile" ${d.sending?"disabled":""}><option value="">Seerr default</option>${(options.profiles||[]).map(p=>`<option value="${p.id}" ${String(d.profile)===String(p.id)?"selected":""}>${esc(p.name)}</option>`).join("")}</select></label><label class="field">Root folder<select data-change="folder" ${d.sending?"disabled":""}><option value="">Seerr default</option>${(options.folders||[]).map(f=>`<option value="${esc(f)}" ${d.folder===f?"selected":""}>${esc(f)}</option>`).join("")}</select></label></div>${row.media_type==="tv"?`<div class="field">Requestable seasons</div><div class="season-list">${seasons.length?seasons.map(s=>`<label class="season-choice"><input type="checkbox" data-change="season" value="${s}" ${d.seasons?.has(s)?"checked":""} ${d.sending?"disabled":""}>Season ${s}</label>`).join(""):"<span class='discover-label'>No unrequested seasons available.</span>"}</div>`:""}`}${d.error?`<div class="inline-error">${esc(d.error)}</div>`:""}<div class="form-footer"><small>Sent through your configured Seerr account.</small><button class="button primary" data-action="send-request" ${blocked||d.loading||d.sending||(row.media_type==="tv"&&!d.seasons?.size)?"disabled":""}>${d.sending?"Sending…":d.sent?"Request sent":blocked?esc(status):icon("check")+" Send request"}</button></div></div>`:`<p class="discover-label" style="margin-top:22px">Ask an administrator to add you to Akurr's allowed requesters to send requests.</p>`}`;
+  }
+  _libraryDialog(d){
+    const r=d.row;
+    return `<div class="media-detail">${poster(r)}<div class="detail-copy"><h3>${esc(r.title)}</h3><div class="detail-meta">${esc(r.year||"")} <span class="tag ${r.has_file?"good":""}">${r.has_file?"Downloaded":r.monitored?"Monitored":"Unmonitored"}</span></div><p>${esc(r.overview||"No overview available.")}</p>${r.episodes!=null?`<p>${r.episodes} of ${r.total_episodes} episodes downloaded · ${r.missing_episodes} missing</p>`:""}</div></div><div class="form-footer"><small>Downloads are handled by ${esc(d.service)}.</small><button class="button primary" data-action="find-library-releases">${icon("search")} ${d.service==="sonarr"?"Choose episode":"Find releases"}</button></div>`;
+  }
+  _episodesDialog(d){
+    if(d.loading)return empty("Loading episodes…","", "refresh");
+    if(d.error)return `<div class="inline-error">${esc(d.error)}</div>`;
+    return `<button class="back-button" data-action="back-library">← ${esc(d.row.title)}</button>${(d.rows||[]).map((ep,i)=>`<div class="episode-row"><div class="episode-copy"><strong>S${String(ep.season).padStart(2,"0")}E${String(ep.episode).padStart(2,"0")} · ${esc(ep.title)}</strong><small>${ep.has_file?"Downloaded":ep.monitored?"Monitored":"Unmonitored"}</small></div>${ep.has_file?'<span class="tag good">'+icon("check")+'</span>':""}<button class="button" data-action="episode-releases" data-index="${i}">Find releases</button></div>`).join("")||empty("No episodes found")}`;
+  }
+  _releasesDialog(d){
+    let html=`<button class="back-button" data-action="back-library">← ${esc(d.row.title)}</button>`;
+    if(d.loading)return html+empty("Searching your indexers…","This can take a minute. You can close this window while it searches.","search");
+    if(d.error)return html+`<div class="inline-error">${esc(d.error)}</div>`;
+    return html+`<p class="discover-label">${d.rows?.length||0} releases · Download through ${esc(d.service)}${d.episode?` · S${d.episode.season}E${d.episode.episode}`:""}</p>${(d.rows||[]).map((r,i)=>`<div class="release-search-row"><strong class="release-title">${esc(r.title)}</strong><div class="release-details"><span>${esc(r.indexer)}</span><span>${esc(r.quality)}</span><span>${esc(bytes(r.size))}</span><span class="seeders">↑ ${r.seeders??"—"} seeders</span>${r.full_season?'<span class="tag warn">Full season</span>':""}</div>${r.rejections?.length?`<p class="rejections">${r.rejections.map(esc).join(" · ")}</p>`:""}<div class="release-search-bottom"><span class="tag ${r.rejected?"warn":"good"}">${r.rejected?"Profile rejection":"Accepted by profile"}</span>${this._manage()&&r.token?`<button class="button ${r.rejected?"":"primary"}" data-action="grab-release" data-index="${i}" ${this._pending.has(r.token)||this._sent.has(r.token)?"disabled":""}>${this._pending.has(r.token)?"Sending…":this._sent.has(r.token)?"Sent":icon("download")+" Download"}</button>`:""}</div></div>`).join("")||empty("No releases found","Check the manager's indexers and try again.","search")}`;
+  }
+  async _openMedia(row){
+    const seq=++this._dialogSeq;
+    this._dialog={kind:"media",row,is4k:false,loading:true,seasons:new Set()};this._render();
+    const [opts,ratings]=await Promise.allSettled([
+      this._canRequest()?this._ws("data",{kind:"request_options",media_type:row.media_type,media_id:row.id,is_4k:false}):Promise.resolve({}),
+      this._ws("data",{kind:"ratings",media_type:row.media_type,media_id:row.id}),
+    ]);
+    if(seq!==this._dialogSeq||!this._dialog)return;
+    this._dialog.loading=false;
+    if(opts.status==="fulfilled"){this._dialog.options=opts.value;this._dialog.seasons=new Set(opts.value.seasons||[]);}else this._dialog.error=opts.reason.message;
+    if(ratings.status==="fulfilled")this._dialog.ratings=ratings.value;
+    this._render();
+  }
+  _closeDialog(){this._dialogSeq++;this._dialog=null;this._render();}
+  async _loadOptions4k(checked){
+    const d=this._dialog;if(!d||d.sending)return;
+    const seq=++this._dialogSeq;d.is4k=checked;d.loading=true;d.error=null;d.profile="";d.folder="";this._render();
+    try{const options=await this._ws("data",{kind:"request_options",media_type:d.row.media_type,media_id:d.row.id,is_4k:checked});if(seq===this._dialogSeq){d.options=options;d.seasons=new Set(options.seasons||[]);}}
+    catch(e){if(seq===this._dialogSeq)d.error=e.message;}
+    finally{if(seq===this._dialogSeq){d.loading=false;this._render();}}
+  }
+  async _sendRequest(){
+    const d=this._dialog;if(!d||d.sending||d.loading)return;
+    d.sending=true;d.error=null;this._render();
+    const payload={action:"request",media_type:d.row.media_type,media_id:d.row.id,is_4k:d.is4k};
+    if(d.row.media_type==="tv")payload.seasons=[...d.seasons];
+    if(d.options?.server_id!=null)payload.server_id=d.options.server_id;
+    if(d.profile!==undefined&&d.profile!=="")payload.profile_id=Number(d.profile);
+    if(d.folder)payload.root_folder=d.folder;
+    try{await this._ws("action",payload);d.sent=true;d.row[d.is4k?"media_status_4k":"media_status"]=2;this._notify(`Requested ${d.row.title}.`);}
+    catch(e){d.error=e.message||"Could not send request.";}
+    finally{d.sending=false;this._render();}
+  }
+  async _findLibraryReleases(episode=null){
+    const previous=this._dialog;
+    if(!previous)return;
+    const seq=++this._dialogSeq,row=previous.row,service=previous.service;
+    if(service==="sonarr"&&!episode){
+      this._dialog={kind:"episodes",service,row,loading:true};this._render();
+      try{const rows=await this._ws("data",{kind:"episodes",series_id:row.id});if(seq===this._dialogSeq)this._dialog.rows=rows;}
+      catch(e){if(seq===this._dialogSeq)this._dialog.error=e.message;}
+      finally{if(seq===this._dialogSeq){this._dialog.loading=false;this._render();}}
+      return;
+    }
+    this._dialog={kind:"releases",row,service,episode,loading:true};this._render();
+    try{const args={kind:"releases",service,media_id:episode?episode.id:row.id};if(episode)args.series_id=row.id;const rows=await this._ws("data",args);if(seq===this._dialogSeq)this._dialog.rows=rows;}
+    catch(e){if(seq===this._dialogSeq)this._dialog.error=e.message;}
+    finally{if(seq===this._dialogSeq){this._dialog.loading=false;this._render();}}
+  }
+  async _action(key,payload,success){
+    if(this._pending.has(key)||this._sent.has(key))return;
+    this._pending.add(key);this._render();
+    try{await this._ws("action",payload);if(payload.action==="grab"||payload.action==="feed_grab")this._sent.add(key);this._notify(success);if(payload.action==="refresh"){this._libraries={};if(["radarr","sonarr"].includes(this._page)&&this._managerTabs[this._page]!=="activity")this._loadLibrary(this._page,true);}}
+    catch(e){this._notify(e.message||"The action failed.",true);}
+    finally{this._pending.delete(key);this._render();}
+  }
+  _notify(text,error=false){this._toast={text,error};clearTimeout(this._toastTimer);this._toastTimer=setTimeout(()=>{this._toast=null;this._render();},error?10000:4500);this._render();}
+  _click(event){
+    const el=event.target.closest?.("[data-action]");if(!el||el.disabled)return;
+    const a=el.dataset.action;
+    if(a==="nav")this._nav(el.dataset.page);
+    else if(a==="retry")this._connect();
+    else if(a==="refresh")this._action("refresh",{action:"refresh"},"Refreshing your services.");
+    else if(a==="torrent-filter"){this._torrentFilter=el.dataset.filter;this._render();}
+    else if(a==="torrent")this._action(`torrent:${el.dataset.hash}`,{action:"torrent",torrent_action:el.dataset.control,torrent_hash:el.dataset.hash},`Torrent ${el.dataset.control==="pause"?"paused":"resumed"}.`);
+    else if(a==="manager-tab"){this._managerTabs[this._page]=el.dataset.tab;this._libraryQuery="";this._render();if(el.dataset.tab!=="activity")this._loadLibrary(this._page);}
+    else if(a==="reload-library")this._loadLibrary(this._page,true);
+    else if(a==="library-item"){this._dialogSeq++;this._dialog={kind:"library",row:this._visibleLibrary[Number(el.dataset.index)],service:this._page};this._render();}
+    else if(a==="discover-type"){this._searchType=el.dataset.kind;this._searchData=null;this._query="";this._nav("seerr");}
+    else if(a==="search-type"){this._searchType=el.dataset.kind;this._render();}
+    else if(a==="search-page")this._runSearch(Number(el.dataset.page));
+    else if(a==="media"){
+      const source=el.dataset.source,rows=source==="search"?this._searchData?.results:this._serviceData("seerr")[source==="popular-movie"?"movies":"tv"];
+      const row=rows?.[Number(el.dataset.index)];if(row)this._openMedia(row);
+    }
+    else if(a==="feed-category"){this._feedCategory=el.dataset.category;this._trackerIds.clear();this._render();}
+    else if(a==="filter-toggle")this._filterOpen=!this._filterOpen;
+    else if(a==="feed-grab"){
+      const row=this._visibleFeed[Number(el.dataset.index)],service=this._feedCategory==="movies"?"radarr":this._feedCategory==="tv"?"sonarr":this._animationManager;
+      if(row)this._action(`feed:${row.id}`,{action:"feed_grab",category:this._feedCategory,release_id:row.id,service},`Release sent to ${service}.`);
+    }
+    else if(a==="close-dialog")this._closeDialog();
+    else if(a==="send-request")this._sendRequest();
+    else if(a==="find-library-releases")this._findLibraryReleases();
+    else if(a==="episode-releases"){const ep=this._dialog?.rows?.[Number(el.dataset.index)];if(ep)this._findLibraryReleases(ep);}
+    else if(a==="back-library"){const d=this._dialog;this._dialogSeq++;this._dialog={kind:"library",row:d.row,service:d.service};this._render();}
+    else if(a==="grab-release"){const d=this._dialog,r=d?.rows?.[Number(el.dataset.index)];if(r?.token)this._action(r.token,{action:"grab",service:d.service,token:r.token},`Release sent to ${d.service}.`);}
+  }
+  _input(event){
+    const el=event.target,type=el.dataset.input;
+    if(type==="query"){
+      this._query=el.value;clearTimeout(this._searchTimer);
+      if(this._page==="seerr")this._searchTimer=setTimeout(()=>this._runSearch(1,true),450);
+    }else if(type==="torrent-query"){this._torrentQuery=el.value;this._render();}
+    else if(type==="library-query"){this._libraryQuery=el.value;this._render();}
+  }
+  _change(event){
+    const el=event.target,type=el.dataset.change;
+    if(type==="entry"){this._chosenEntry=el.value;this._connect();}
+    else if(type==="lt"){this._ltOnly=el.checked;this._render();}
+    else if(type==="tracker"){el.checked?this._trackerIds.add(el.value):this._trackerIds.delete(el.value);this._render();}
+    else if(type==="animation-manager"){this._animationManager=el.value;this._render();}
+    else if(type==="request-4k")this._loadOptions4k(el.checked);
+    else if(this._dialog){
+      if(type==="profile")this._dialog.profile=el.value;
+      if(type==="folder")this._dialog.folder=el.value;
+      if(type==="season"){el.checked?this._dialog.seasons.add(Number(el.value)):this._dialog.seasons.delete(Number(el.value));this._render();}
+    }
+  }
+}
+
+if(!customElements.get("akurr-card"))customElements.define("akurr-card",AkurrCard);
+window.customCards=window.customCards||[];
+if(!window.customCards.some(c=>c.type==="akurr-card"))window.customCards.push({type:"akurr-card",name:"Akurr",description:"Your whole media stack in one place. Desktop sidebar and phone navigation.",preview:true});

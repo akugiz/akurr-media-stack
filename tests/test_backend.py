@@ -1,0 +1,320 @@
+"""Isolated transport/model tests. These do not replace a live Home Assistant test."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import selectors
+import time
+from pathlib import Path
+from http.cookies import SimpleCookie
+import sys
+from types import ModuleType, SimpleNamespace
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "custom_components" / "akurr"
+# Import production modules without running Home Assistant's integration lifecycle.
+package = ModuleType("akurr_test")
+package.__path__ = [str(PACKAGE)]
+sys.modules["akurr_test"] = package
+if importlib.util.find_spec("aiohttp") is None:
+    aiohttp = ModuleType("aiohttp")
+    aiohttp.ClientError = type("ClientError", (Exception,), {})
+    sys.modules["aiohttp"] = aiohttp
+
+from akurr_test.api import JsonClient, MediaError, QbitClient, SeerrClient, clean_url
+from akurr_test.feed import grab as feed_grab, parse_feed, release_key
+from akurr_test.manager import ReleaseSelections, library
+from akurr_test.models import activity_row, media_result, public_url, torrent_group
+
+
+class Response:
+    def __init__(self, value=None, *, status=200, raw=None, cookies=""):
+        self.status = status
+        self.body = json.dumps(value) if raw is None else raw
+        self.cookies = SimpleCookie(cookies)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+    async def text(self):
+        return self.body
+
+
+class Session:
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def request(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        if not self.responses:
+            raise AssertionError("Unexpected HTTP request")
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+class ModelTests(unittest.TestCase):
+    def test_base_urls_reject_embedded_secrets_and_queries(self):
+        self.assertEqual(clean_url(" https://media.test/radarr/api/v3/ "), "https://media.test/radarr")
+        for value in ("http://user:pass@media.test", "http://media.test?apikey=secret", "file:///etc", "https://media.test/#x", "http://media.test:wrong"):
+            with self.subTest(value=value), self.assertRaises(MediaError):
+                clean_url(value)
+
+    def test_public_links_do_not_leak_tracker_keys(self):
+        for value in ("javascript:alert(1)", "https://tracker.test/a?apikey=secret", "https://user:pass@tracker.test/a"):
+            self.assertIsNone(public_url(value))
+        self.assertIsNone(public_url("https://not-torrent-ai.test/a", tracker_only=True))
+        self.assertEqual(public_url("https://torrent.ai/torrent/12", tracker_only=True), "https://torrent.ai/torrent/12")
+
+    def test_feed_parser_keeps_safe_fields_and_native_category(self):
+        body = b'''<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item>
+        <title>Example 1080p LT/EN</title><guid>private-guid-secret</guid>
+        <pubDate>Thu, 10 Dec 2026 12:00:00 GMT</pubDate><comments>https://torrent.ai/torrent/12</comments>
+        <enclosure url="https://indexer.test/download?apikey=secret" length="1024"/>
+        <category>100074</category><torznab:attr name="seeders" value="42"/>
+        <torznab:attr name="coverurl" value="https://poster.test/a?token=secret"/></item></channel></rss>'''
+        row = parse_feed(body)[0]
+        self.assertEqual(row["seeders"], 42)
+        self.assertEqual(row["size"], 1024)
+        self.assertEqual(row["tracker_ids"], [74])
+        self.assertIsNone(row["poster"])
+        self.assertEqual(row["id"], release_key("private-guid-secret"))
+        self.assertNotIn("secret", json.dumps(row))
+
+    def test_feed_rejects_entity_documents(self):
+        with self.assertRaises(MediaError):
+            parse_feed(b'<!DOCTYPE rss [<!ENTITY x "secret">]><rss><channel><item><title>&x;</title></item></channel></rss>')
+
+    def test_torrent_states_include_qbit_4_and_5_names(self):
+        for state in ("pausedDL", "stoppedDL", "pausedUP", "stoppedUP"):
+            self.assertEqual(torrent_group({"state": state}), "paused")
+        self.assertEqual(torrent_group({"state": "stalledUP"}), "seeding")
+        self.assertEqual(torrent_group({"state": "stalledDL"}), "downloading")
+        self.assertEqual(torrent_group({"state": "missingFiles"}), "errors")
+
+    def test_media_and_activity_models_bound_progress_and_strip_credentials(self):
+        item = media_result({"id": 12, "mediaType": "movie", "title": "Title", "posterPath": "https://bad.test/a", "apiKey": "secret"})
+        self.assertIsNone(item["poster"])
+        self.assertNotIn("secret", json.dumps(item))
+        self.assertIsNone(media_result({"id": 12, "mediaType": "person"}))
+        row = activity_row({"size": 100, "sizeleft": -100}, "queue")
+        self.assertEqual(row["percent"], 100)
+
+
+class NoNetworkSelector(selectors.SelectSelector):
+    """The Windows workspace blocks even loopback sockets; these tests use fake I/O."""
+
+    def select(self, timeout=None):
+        if not self.get_map():
+            if timeout:
+                time.sleep(min(timeout, 0.01))
+            return []
+        return super().select(timeout)
+
+
+class NoNetworkLoop(asyncio.SelectorEventLoop):
+    def __init__(self):
+        super().__init__(selector=NoNetworkSelector())
+
+    def _make_self_pipe(self):
+        self._ssock = self._csock = None
+
+    def _close_self_pipe(self):
+        pass
+
+
+class TransportTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = NoNetworkLoop
+
+    async def test_no_redirects_with_credentials_and_errors_are_sanitized(self):
+        session = Session(Response(status=302, raw="https://bad.test/?apikey=secret"))
+        client = JsonClient(session, {"url": "http://media.test/radarr", "api_key": "secret"}, "radarr")
+        with self.assertRaises(MediaError) as caught:
+            await client.request("GET", "movie")
+        self.assertNotIn("secret", str(caught.exception))
+        self.assertEqual(session.calls[0][1], "http://media.test/radarr/api/v3/movie")
+        self.assertFalse(session.calls[0][2]["allow_redirects"])
+
+    async def test_qbit_cookie_and_version_specific_control_endpoints(self):
+        for version, endpoint in (("v4.6.7", "pause"), ("v5.1.0", "stop")):
+            with self.subTest(version=version):
+                session = Session(Response(raw="Ok.", cookies="SID=private-session"), Response(raw=version), Response(raw=""))
+                client = QbitClient(session, {"url": "http://media.test/qbit", "username": "admin", "password": "secret"})
+                await client.control("pause", "a" * 40)
+                self.assertTrue(session.calls[-1][1].endswith("torrents/" + endpoint))
+                self.assertEqual(session.calls[-1][2]["headers"]["Cookie"], "SID=private-session")
+                self.assertEqual(session.calls[-1][2]["data"], {"hashes": "a" * 40})
+
+    async def test_qbit_reauthenticates_after_session_expiry(self):
+        session = Session(Response(raw="Ok.", cookies="SID=old"), Response(raw="v5.1.0"),
+                          Response(status=403), Response(raw="Ok.", cookies="SID=new"),
+                          Response(raw="v5.1.0"), Response({"dl_info_speed": 42}))
+        client = QbitClient(session, {"url": "http://media.test", "username": "admin", "password": "secret"})
+        self.assertEqual(await client.request("GET", "transfer/info"), {"dl_info_speed": 42})
+        self.assertEqual(session.calls[-1][2]["headers"]["Cookie"], "SID=new")
+
+    async def test_seerr_search_encodes_reserved_characters_and_request_seasons(self):
+        session = Session(Response({"results": []}), Response({"id": 1, "status": 1, "secret": "hidden"}))
+        client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})
+        await client.search("A & B/#")
+        self.assertTrue(session.calls[0][1].endswith("search?query=A%20%26%20B%2F%23&page=1"))
+        result = await client.create_request("tv", 42, seasons=[1, 3], server_id=0, profile_id=2, root_folder="/tv")
+        self.assertEqual(session.calls[1][2]["json"]["seasons"], [1, 3])
+        self.assertEqual(session.calls[1][2]["json"]["serverId"], 0)
+        self.assertNotIn("secret", result)
+
+    async def test_release_selections_are_user_bound_and_single_use(self):
+        class Client:
+            service = "radarr"
+            def __init__(self):
+                self.calls = []
+            async def request(self, method, path, **kwargs):
+                self.calls.append((method, path, kwargs))
+                return [{"guid": "secret-tracker-guid", "indexerId": 7, "title": "Movie", "mappedMovieId": 42}]
+        client = Client()
+        selections = ReleaseSelections()
+        row = (await selections.search(client, 42, "admin-a"))[0]
+        self.assertNotIn("secret-tracker-guid", json.dumps(row))
+        with self.assertRaises(MediaError):
+            await selections.grab(client, row["token"], "admin-b")
+        await selections.grab(client, row["token"], "admin-a")
+        self.assertEqual(client.calls[-1][1], "release")
+        with self.assertRaises(MediaError):
+            await selections.grab(client, row["token"], "admin-a")
+
+    async def test_unmatched_and_read_only_search_results_have_no_download_token(self):
+        class Client:
+            service = "sonarr"
+            async def request(self, *args, **kwargs):
+                return [{"guid": "guid", "indexerId": 7, "title": "Wrong series", "mappedSeriesId": 99}]
+        result = await ReleaseSelections().search(Client(), 123, "admin", series_id=42)
+        self.assertNotIn("token", result[0])
+        result = await ReleaseSelections().search(Client(), 123, None, series_id=99)
+        self.assertNotIn("token", result[0])
+
+    async def test_feed_download_goes_through_manager_and_reports_rejection(self):
+        class Prowlarr:
+            async def request(self, *args, **kwargs):
+                return [{"guid": "secret-guid", "indexerId": 7, "title": "Movie", "downloadUrl": "http://prowlarr/download?apikey=secret"}]
+        class Manager:
+            service = "radarr"
+            async def request(self, method, path, **kwargs):
+                self.path, self.payload = path, kwargs["payload"]
+                return [{"rejected": True, "rejections": ["Profile rejection"]}]
+        target = Manager()
+        with self.assertRaises(MediaError):
+            await feed_grab(Prowlarr(), 7, "movies", release_key("secret-guid"), target)
+        self.assertEqual(target.path, "release/push")
+        self.assertIn("downloadUrl", target.payload)
+
+    async def test_library_missing_and_unmonitored_filters_remain_distinct(self):
+        class Client:
+            service = "radarr"
+            async def request(self, *args, **kwargs):
+                return [{"id": 1, "title": "Missing", "isAvailable": True, "monitored": True, "hasFile": False},
+                        {"id": 2, "title": "Optional", "isAvailable": True, "monitored": False, "hasFile": False},
+                        {"id": 3, "title": "Upcoming", "isAvailable": False, "monitored": True, "hasFile": False}]
+        rows = await library(Client())
+        self.assertEqual({r["title"]: r["category"] for r in rows}, {"Missing": "missing", "Optional": "optional", "Upcoming": "unreleased"})
+
+
+def load_framework_isolated_modules():
+    """Exercise real handlers with identity decorators; HA schemas/lifecycle need live checks."""
+    for name in ("homeassistant", "homeassistant.components", "homeassistant.helpers"):
+        module = ModuleType(name)
+        module.__path__ = []
+        sys.modules[name] = module
+    core = ModuleType("homeassistant.core")
+    core.callback = lambda function: function
+    sys.modules[core.__name__] = core
+    websocket = ModuleType("homeassistant.components.websocket_api")
+    websocket.websocket_command = lambda schema: lambda function: function
+    websocket.async_response = lambda function: function
+    websocket.event_message = lambda message_id, data: {"id": message_id, "type": "event", "event": data}
+    sys.modules[websocket.__name__] = websocket
+    schema = ModuleType("probatio")
+    schema.Required = schema.Optional = lambda key, **kwargs: key
+    for key in ("In", "All", "Any", "Coerce", "Range", "Length", "Match"):
+        setattr(schema, key, lambda *args, **kwargs: object())
+    sys.modules[schema.__name__] = schema
+    aio_client = ModuleType("homeassistant.helpers.aiohttp_client")
+    aio_client.async_get_clientsession = lambda hass: None
+    sys.modules[aio_client.__name__] = aio_client
+    update = ModuleType("homeassistant.helpers.update_coordinator")
+    update.DataUpdateCoordinator = type("DataUpdateCoordinator", (), {})
+    sys.modules[update.__name__] = update
+    import akurr_test.websocket as commands
+    import akurr_test.coordinator as coordinator
+    return commands, coordinator
+
+
+COMMANDS, COORDINATOR = load_framework_isolated_modules()
+
+
+class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = NoNetworkLoop
+
+    async def test_server_rejects_viewer_writes_before_calling_any_upstream_service(self):
+        messages = []
+        coordinator = SimpleNamespace(entry=SimpleNamespace(data={"allowed_requesters": []}))
+        coordinator.client = lambda name: self.fail("An unauthorized write reached a media client")
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        connection = SimpleNamespace(user=SimpleNamespace(id="viewer", is_active=True, is_admin=False),
+                                     send_error=lambda *args: messages.append(args))
+        for action in ("torrent", "grab", "feed_grab", "refresh", "request"):
+            await COMMANDS.ws_action(hass, connection, {"id": 1, "action": action, "entry_id": "entry-1"})
+        self.assertEqual(len(messages), 5)
+        self.assertTrue(all(message[1] == "unauthorized" for message in messages))
+
+    async def test_allowed_household_user_can_request_but_cannot_manage(self):
+        entry = SimpleNamespace(data={"allowed_requesters": ["household"]})
+        coordinator = SimpleNamespace(entry=entry)
+        user = SimpleNamespace(id="household", is_active=True, is_admin=False)
+        self.assertEqual(COMMANDS.permissions(coordinator, user), {"request": True, "manage": False})
+        user.is_active = False
+        self.assertEqual(COMMANDS.permissions(coordinator, user), {"request": False, "manage": False})
+        user.is_active, user.is_admin = True, True
+        self.assertEqual(COMMANDS.permissions(coordinator, user), {"request": True, "manage": True})
+
+    async def test_offline_service_retains_stale_data_without_hiding_other_services(self):
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = SimpleNamespace(entry_id="entry-1", title="Test server")
+        coordinator.clients = {"radarr": None, "seerr": None}
+        coordinator.data = {"services": {"seerr": {"connected": True, "data": {"movies": [1]}}}}
+        async def read(name):
+            if name == "seerr":
+                raise MediaError("Seerr is offline")
+            return {"queue": {"total": 2}}
+        coordinator._read_service = read
+        state = await coordinator._async_update_data()
+        self.assertTrue(state["services"]["radarr"]["connected"])
+        self.assertFalse(state["services"]["seerr"]["connected"])
+        self.assertEqual(state["services"]["seerr"]["data"], {"movies": [1]})
+
+    async def test_shared_cache_coalesces_concurrent_card_reads(self):
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator._cache, coordinator._locks = {}, {}
+        calls = []
+        async def fetch():
+            calls.append(1)
+            await asyncio.sleep(0)
+            return {"movies": [1]}
+        a, b = await asyncio.gather(coordinator.cached("radarr/library", 120, fetch),
+                                    coordinator.cached("radarr/library", 120, fetch))
+        self.assertEqual(a, b)
+        self.assertEqual(len(calls), 1)
+        coordinator.invalidate("radarr")
+        await coordinator.cached("radarr/library", 120, fetch)
+        self.assertEqual(len(calls), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,13 @@
+{
+  "domain": "akurr",
+  "name": "Akurr",
+  "codeowners": ["@akugiz"],
+  "config_flow": true,
+  "dependencies": ["http", "frontend", "lovelace"],
+  "documentation": "https://github.com/akugiz/akurr-media-stack",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/akugiz/akurr-media-stack/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

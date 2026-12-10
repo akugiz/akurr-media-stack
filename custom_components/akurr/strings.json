@@ -1,0 +1,89 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Your media server, together",
+        "description": "Choose your services. Each connection is tested in the next steps. Add or remove services later using Reconfigure. Allowed requesters can send Seerr requests; only Home Assistant administrators can control torrents and grab releases.",
+        "data": {
+          "name": "Name",
+          "services": "Services",
+          "poll_interval": "Download refresh interval (seconds)",
+          "allowed_requesters": "Allowed requesters"
+        }
+      },
+      "qbittorrent": {
+        "title": "Connect qBittorrent",
+        "description": "Enable qBittorrent's Web UI and enter its reachable URL, username and password.",
+        "data": {
+          "url": "Server URL",
+          "verify_ssl": "Verify SSL certificate",
+          "username": "Username",
+          "password": "Password (leave blank to keep saved password)",
+          "api_key": "API key (leave blank to keep saved key)",
+          "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
+          "user_id": "Seerr user ID (0 = API key default)"
+        }
+      },
+      "radarr": {
+        "title": "Connect Radarr",
+        "description": "Use the service's base URL and API key from Settings → General.",
+        "data": {
+          "url": "Server URL",
+          "verify_ssl": "Verify SSL certificate",
+          "username": "Username",
+          "password": "Password (leave blank to keep saved password)",
+          "api_key": "API key (leave blank to keep saved key)",
+          "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
+          "user_id": "Seerr user ID (0 = API key default)"
+        }
+      },
+      "sonarr": {
+        "title": "Connect Sonarr",
+        "description": "Use the service's base URL and API key from Settings → General.",
+        "data": {
+          "url": "Server URL",
+          "verify_ssl": "Verify SSL certificate",
+          "username": "Username",
+          "password": "Password (leave blank to keep saved password)",
+          "api_key": "API key (leave blank to keep saved key)",
+          "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
+          "user_id": "Seerr user ID (0 = API key default)"
+        }
+      },
+      "seerr": {
+        "title": "Connect Seerr",
+        "description": "Enter your Seerr URL and API key. An optional Seerr user ID uses that account's permissions.",
+        "data": {
+          "url": "Server URL",
+          "verify_ssl": "Verify SSL certificate",
+          "username": "Username",
+          "password": "Password (leave blank to keep saved password)",
+          "api_key": "API key (leave blank to keep saved key)",
+          "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
+          "user_id": "Seerr user ID (0 = API key default)"
+        }
+      },
+      "prowlarr": {
+        "title": "Connect Torrent.ai through Prowlarr",
+        "description": "Enter Prowlarr's base URL and API key. The indexer ID is the number before /api in its copied Torznab feed URL. Do not paste the private feed URL here.",
+        "data": {
+          "url": "Server URL",
+          "verify_ssl": "Verify SSL certificate",
+          "username": "Username",
+          "password": "Password (leave blank to keep saved password)",
+          "api_key": "API key (leave blank to keep saved key)",
+          "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
+          "user_id": "Seerr user ID (0 = API key default)"
+        }
+      }
+    },
+    "error": {
+      "no_services": "Select at least one service.",
+      "cannot_connect": "Could not connect. Check the URL, port, SSL setting and credentials. Use the actual service URL rather than a redirect.",
+      "invalid_auth": "The service rejected these credentials. Check the API key or username and password."
+    },
+    "abort": {
+      "reconfigure_successful": "Akurr was updated."
+    }
+  }
+}

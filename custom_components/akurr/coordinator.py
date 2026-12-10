@@ -1,0 +1,92 @@
+"""Independent service refreshes, shared across every open card."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import timedelta
+from time import monotonic
+
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+
+from . import feed, manager
+from .api import MediaError, make_client
+from .const import DOMAIN
+from .models import media_result, torrent_group
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class AkurrCoordinator(DataUpdateCoordinator):
+    def __init__(self, hass, entry):
+        super().__init__(hass, _LOGGER, name=entry.title, update_interval=timedelta(seconds=entry.data.get("poll_interval", 10)))
+        self.entry = entry
+        self.config = entry.data["connections"]
+        self.clients = {name: make_client(async_get_clientsession(hass), name, config)
+                        for name, config in self.config.items()}
+        self.selections = manager.ReleaseSelections()
+        self._cache = {}
+        self._locks = {}
+
+    def client(self, name):
+        if name not in self.clients:
+            raise MediaError(f"Connect {name} in Akurr's integration settings first.")
+        return self.clients[name]
+
+    async def cached(self, key, ttl, factory):
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            stamp, value = self._cache.get(key, (0, None))
+            if value is not None and monotonic() - stamp < ttl:
+                return value
+            value = await factory()
+            self._cache[key] = (monotonic(), value)
+            return value
+
+    def invalidate(self, service):
+        for key in list(self._cache):
+            if key.startswith(service + "/"):
+                self._cache.pop(key, None)
+
+    async def _read_service(self, name):
+        client = self.client(name)
+        if name == "qbittorrent":
+            data = await client.snapshot()
+            counts = {key: 0 for key in ("downloading", "seeding", "paused", "errors", "other")}
+            for row in data["torrents"]:
+                row["group"] = torrent_group(row)
+                counts[row["group"]] += 1
+            data["counts"] = {**counts, "all": len(data["torrents"])}
+            return data
+        if name in ("radarr", "sonarr"):
+            return await self.cached(f"{name}/activity", 30, lambda: manager.activity(client))
+        if name == "prowlarr":
+            return await self.cached("prowlarr/feed", 900, lambda: feed.fetch(client, self.config[name]["indexer_id"]))
+
+        async def seerr_snapshot():
+            movies, shows = await asyncio.gather(
+                client.popular("movie"), client.popular("tv"),
+            )
+            return {
+                "movies": [item for raw in movies[:12] if (item := media_result(raw, "movie"))],
+                "tv": [item for raw in shows[:12] if (item := media_result(raw, "tv"))],
+            }
+        return await self.cached("seerr/discover", 120, seerr_snapshot)
+
+    async def _async_update_data(self):
+        previous = (self.data or {}).get("services", {})
+
+        async def read(name):
+            try:
+                data = await self._read_service(name)
+                return name, {"connected": True, "data": data, "error": None}
+            except (MediaError, ValueError, TypeError, KeyError) as err:
+                # Preserve the last successful data with an explicit stale indicator.
+                error = str(err) if isinstance(err, MediaError) else "The service returned unexpected data."
+                return name, {"connected": False, "data": previous.get(name, {}).get("data"), "error": error}
+
+        services = dict(await asyncio.gather(*(read(name) for name in self.clients)))
+        return {"entry_id": self.entry.entry_id, "title": self.entry.title, "services": services}
+
+    async def library(self, name):
+        return await self.cached(f"{name}/library", 120, lambda: manager.library(self.client(name)))

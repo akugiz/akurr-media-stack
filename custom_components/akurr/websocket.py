@@ -1,0 +1,172 @@
+"""Authenticated card API with explicit permissions for every write operation."""
+
+from __future__ import annotations
+
+try:
+    import probatio as vol
+except ImportError:
+    import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.core import callback
+
+from . import feed, manager
+from .api import MediaError
+from .const import DOMAIN
+from .models import media_result
+
+
+def permissions(coordinator, user):
+    active = bool(user and user.is_active)
+    admin = active and user.is_admin
+    return {"manage": admin, "request": active and (admin or user.id in coordinator.entry.data.get("allowed_requesters", []))}
+
+
+def hub(hass, message):
+    entries = hass.data.get(DOMAIN, {})
+    key = message.get("entry_id")
+    if key:
+        if key in entries:
+            return entries[key]
+        raise MediaError("This Akurr connection is unavailable. Reload the card after integration setup.")
+    if len(entries) != 1:
+        raise MediaError("Select an Akurr integration in the card editor.")
+    return next(iter(entries.values()))
+
+
+def snapshot(coordinator, user):
+    return {**(coordinator.data or {}), "permissions": permissions(coordinator, user)}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "akurr/entries"})
+@callback
+def ws_entries(hass, connection, msg):
+    connection.send_result(msg["id"], [{"entry_id": c.entry.entry_id, "title": c.entry.title, "services": list(c.clients)}
+                                      for c in hass.data.get(DOMAIN, {}).values()])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "akurr/subscribe", vol.Optional("entry_id"): str})
+@callback
+def ws_subscribe(hass, connection, msg):
+    try:
+        coordinator = hub(hass, msg)
+    except MediaError as err:
+        connection.send_error(msg["id"], "not_found", str(err))
+        return
+
+    @callback
+    def update():
+        connection.send_message(websocket_api.event_message(msg["id"], snapshot(coordinator, connection.user)))
+
+    connection.subscriptions[msg["id"]] = coordinator.async_add_listener(update)
+    connection.send_result(msg["id"])
+    update()
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "akurr/data",
+    vol.Optional("entry_id"): str,
+    vol.Required("kind"): vol.In(("library", "search", "episodes", "releases", "request_options", "ratings")),
+    vol.Optional("service"): vol.In(("radarr", "sonarr")),
+    vol.Optional("query"): vol.All(str, vol.Length(min=2, max=200)),
+    vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
+    vol.Optional("media_type"): vol.In(("movie", "tv")),
+    vol.Optional("media_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+    vol.Optional("series_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+    vol.Optional("is_4k", default=False): bool,
+})
+@websocket_api.async_response
+async def ws_data(hass, connection, msg):
+    try:
+        coordinator = hub(hass, msg)
+        kind = msg["kind"]
+        if kind == "library":
+            result = await coordinator.library(msg["service"])
+        elif kind == "episodes":
+            result = await manager.episodes(coordinator.client("sonarr"), msg["series_id"])
+        elif kind == "search":
+            data = await coordinator.client("seerr").search(msg["query"], msg["page"])
+            result = {"page": data.get("page", 1), "total_pages": data.get("totalPages", 1),
+                      "results": [item for raw in data.get("results", []) if (item := media_result(raw))]}
+        elif kind == "releases":
+            result = await coordinator.selections.search(
+                coordinator.client(msg["service"]), msg["media_id"],
+                connection.user.id if permissions(coordinator, connection.user)["manage"] else None,
+                msg.get("series_id"),
+            )
+        elif kind == "request_options":
+            if not permissions(coordinator, connection.user)["request"]:
+                raise MediaError("Ask an administrator to add you to Akurr's allowed requesters.")
+            result = await coordinator.client("seerr").request_options(msg["media_type"], msg["media_id"], msg["is_4k"])
+        else:
+            try:
+                data = await coordinator.client("seerr").request("GET", f"{msg['media_type']}/{msg['media_id']}/ratings")
+                result = {key: data[key] for key in ("criticsScore", "audienceScore")
+                          if type(data.get(key)) in (int, float) and 0 <= data[key] <= 100}
+            except MediaError as err:
+                if err.status != 404:
+                    raise
+                result = {}
+        connection.send_result(msg["id"], result)
+    except (MediaError, KeyError, TypeError, ValueError) as err:
+        connection.send_error(msg["id"], "media_error", str(err) if isinstance(err, MediaError) else "The service returned unexpected data or a required field is missing.")
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "akurr/action",
+    vol.Optional("entry_id"): str,
+    vol.Required("action"): vol.In(("torrent", "request", "grab", "feed_grab", "refresh")),
+    vol.Optional("service"): vol.In(("radarr", "sonarr")),
+    vol.Optional("torrent_action"): vol.In(("pause", "resume")),
+    vol.Optional("torrent_hash"): vol.Match(r"^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$"),
+    vol.Optional("media_type"): vol.In(("movie", "tv")),
+    vol.Optional("media_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+    vol.Optional("is_4k", default=False): bool,
+    vol.Optional("seasons", default="all"): vol.Any("all", vol.All([vol.All(vol.Coerce(int), vol.Range(min=0))], vol.Length(min=1))),
+    vol.Optional("server_id"): vol.All(vol.Coerce(int), vol.Range(min=0)),
+    vol.Optional("profile_id"): vol.All(vol.Coerce(int), vol.Range(min=0)),
+    vol.Optional("root_folder"): vol.All(str, vol.Length(min=1, max=1024)),
+    vol.Optional("token"): vol.All(str, vol.Length(min=20, max=100)),
+    vol.Optional("category"): vol.In(tuple(feed.CATEGORIES)),
+    vol.Optional("release_id"): vol.Match(r"^[a-f0-9]{64}$"),
+})
+@websocket_api.async_response
+async def ws_action(hass, connection, msg):
+    try:
+        coordinator = hub(hass, msg)
+        access = permissions(coordinator, connection.user)
+        if not access["request" if msg["action"] == "request" else "manage"]:
+            connection.send_error(msg["id"], "unauthorized", "You do not have permission for this action.")
+            return
+        action, result = msg["action"], {"ok": True}
+        if action == "torrent":
+            await coordinator.client("qbittorrent").control(msg["torrent_action"], msg["torrent_hash"])
+        elif action == "request":
+            result = await coordinator.client("seerr").create_request(
+                msg["media_type"], msg["media_id"], seasons=msg["seasons"], is_4k=msg["is_4k"],
+                server_id=msg.get("server_id"), profile_id=msg.get("profile_id"), root_folder=msg.get("root_folder"),
+            )
+            coordinator.invalidate("seerr")
+        elif action == "grab":
+            await coordinator.selections.grab(coordinator.client(msg["service"]), msg["token"], connection.user.id)
+            coordinator.invalidate(msg["service"])
+        elif action == "feed_grab":
+            category, service = msg["category"], msg["service"]
+            if category != "animation" and service != ("radarr" if category == "movies" else "sonarr"):
+                raise MediaError("Use Radarr for movies and Sonarr for TV releases.")
+            await feed.grab(coordinator.client("prowlarr"), coordinator.config["prowlarr"]["indexer_id"],
+                            category, msg["release_id"], coordinator.client(service))
+            coordinator.invalidate(service)
+        else:
+            for name in coordinator.clients:
+                coordinator.invalidate(name)
+        connection.send_result(msg["id"], result)
+        # A failed refresh must never turn a confirmed write into an apparent failure.
+        hass.async_create_task(coordinator.async_request_refresh())
+    except (MediaError, KeyError, TypeError, ValueError) as err:
+        connection.send_error(msg["id"], "media_error", str(err) if isinstance(err, MediaError) else "A required field is missing or the service returned unexpected data.")
+
+
+def register_commands(hass):
+    for command in (ws_entries, ws_subscribe, ws_data, ws_action):
+        websocket_api.async_register_command(hass, command)

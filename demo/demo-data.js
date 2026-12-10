@@ -1,0 +1,102 @@
+/* Sample data only. This file is never loaded by Home Assistant. */
+const GiB=1024**3,MiB=1024**2;
+const image=path=>`https://image.tmdb.org/t/p/w342/${path}`;
+const movies=[
+  {id:693134,title:"Dune: Part Two",year:"2024",poster:image("1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg"),rating:8.2,overview:"Paul Atreides unites with Chani and the Fremen while seeking revenge against the conspirators who destroyed his family."},
+  {id:157336,title:"Interstellar",year:"2014",poster:image("gEU2QniE6E77NI6lCU6MxlNBvIx.jpg"),rating:8.5,overview:"A team of explorers travel beyond this galaxy to discover whether mankind has a future among the stars.",media_status:5},
+  {id:1184918,title:"The Wild Robot",year:"2024",poster:image("wTnV3PCVW5O92JMrFvvrRcV39RU.jpg"),rating:8.3,overview:"After a shipwreck, an intelligent robot adapts to a remote island and the animals that call it home."},
+  {id:496243,title:"Parasite",year:"2019",poster:image("7IiTTgloJzvGI1TAYymCfbfl3vT.jpg"),rating:8.5,overview:"The paths of two very different families become intertwined.",media_status:5},
+  {id:286217,title:"The Martian",year:"2015",poster:image("5BHuvQ6p9kfc091Z8RiFNhCwL4b.jpg"),rating:8.0,overview:"An astronaut stranded on Mars must find a way to survive until help arrives."},
+  {id:872585,title:"Oppenheimer",year:"2023",poster:image("ptpr0kGAckfQkJeJIt8st5dglvd.jpg"),rating:8.1,overview:"The story of American scientist J. Robert Oppenheimer and his role in the development of the atomic bomb."},
+  {id:155,title:"The Dark Knight",year:"2008",poster:image("qJ2tW6WMUDux911r6m7haRef0WH.jpg"),rating:8.5,overview:"Batman faces his greatest psychological and physical test as Gotham falls into chaos.",media_status:5},
+  {id:76341,title:"Mad Max: Fury Road",year:"2015",poster:image("8tZYtuWezp8JbcsvHYO0O46tFbo.jpg"),rating:7.6,overview:"Two rebels race across a desert wasteland in search of a way home."},
+].map(m=>({...m,media_type:"movie",media_status:m.media_status||1}));
+const shows=[
+  {id:1396,title:"Breaking Bad",year:"2008",poster:image("3xnWaLQjelJDDF7LT1WBo6f4BRe.jpg"),rating:8.9,overview:"A chemistry teacher's diagnosis leads him into a dangerous new world.",media_status:5},
+  {id:100088,title:"The Last of Us",year:"2023",poster:image("uKvVjHNqB5VmOrdxqAt2F7J78ED.jpg"),rating:8.6,overview:"Two survivors cross a transformed America together."},
+  {id:456,title:"The Simpsons",year:"1989",poster:image("vHqeLzYl3dEAutojCO26g0LIkom.jpg"),rating:8.0,overview:"The everyday adventures of Springfield's most famous family.",media_status:4},
+  {id:1421,title:"Modern Family",year:"2009",poster:image("klL4rp2M4ZgxNsoRo4bYSJv2QZj.jpg"),rating:8.0,overview:"Three very different households navigate family life, one day at a time."},
+  {id:2316,title:"The Office",year:"2005",poster:image("7DJKHzAi83BmQrWLrYYOqcoKfhN.jpg"),rating:8.6,overview:"Everyday life inside a paper company's very ordinary office."},
+  {id:95396,title:"Severance",year:"2022",poster:image("pPHpeI2X1qEd1CS1SeyrdhZ4qnT.jpg"),rating:8.7,overview:"A team of office workers discover the truth behind a procedure that divides work and personal memories."},
+].map(m=>({...m,media_type:"tv",media_status:m.media_status||1}));
+const now=Date.now();
+const ago=m=>new Date(now-m*60000).toISOString();
+const torrent=(n,title,progress,speed,group="downloading",category="movies")=>({hash:String(n).repeat(40),name:title,progress,size:(n+4)*GiB,downloaded:(n+4)*GiB*progress,uploaded:GiB,dlspeed:speed,upspeed:85*1024,eta:progress===1?8640000:Math.round((1-progress)*(n+4)*GiB/(speed||1)),ratio:.32*n,num_seeds:24+n*4,num_leechs:3,category,state:group==="seeding"?"uploading":group==="paused"?"stoppedDL":"downloading",group});
+const torrents=[
+  torrent(1,"Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.HEVC",.68,4.2*MiB),
+  torrent(2,"The.Last.of.Us.S02E03.1080p.WEB.H264",.42,2.7*MiB,"downloading","tv"),
+  torrent(3,"The.Wild.Robot.2024.1080p.BluRay.LT-EN",.14,1.5*MiB),
+  torrent(4,"Interstellar.2014.1080p.BluRay.x265",1,0,"seeding"),
+  torrent(5,"Parasite.2019.1080p.BluRay",.23,0,"paused"),
+  torrent(6,"The.Simpsons.S38E10.1080p.WEB",1,0,"seeding","tv"),
+  torrent(7,"The.Dark.Knight.2008.1080p.BluRay",1,0,"seeding"),
+];
+const history=[
+  {...movies[3],media_id:4,state:"downloadFolderImported",date:ago(8),quality:"Bluray-1080p"},
+  {...shows[2],media_id:3,state:"downloadFolderImported",date:ago(19),episode:"S38E10",quality:"WEB-1080p"},
+  {...movies[6],media_id:7,state:"downloadFolderImported",date:ago(43),quality:"Bluray-1080p"},
+  {...shows[0],media_id:1,state:"downloadFolderImported",date:ago(64),episode:"S02E13",quality:"WEB-1080p"},
+];
+const feedMovies=movies.map((m,i)=>({...m,id:String(i+1).repeat(64),title:`${m.title} (${m.year}) ${i%2?"BDRip":"WEB-DL"} 1080p ${i%3?"LT/EN":"EN"}`,seeders:20+i*13,size:(2+i)*GiB,published:now/1000-i*3600-1300,tracker_ids:i%3?[74]:[54],details_url:"https://torrent.ai/"}));
+const feedTv=shows.map((s,i)=>({...s,id:String(i+1).repeat(64),title:`${s.title}.S01E0${i+1}.1080p.WEB-DL.LT-EN`,seeders:30+i*5,size:2*GiB,published:now/1000-i*3600,tracker_ids:[79]}));
+export const demoLibraries={
+  radarr:movies.map((m,i)=>({...m,id:i+1,has_file:[1,3,6].includes(i),monitored:i!==4,category:[1,3,6].includes(i)?"downloaded":i===4?"optional":i===7?"unreleased":"missing",size:8*GiB})),
+  sonarr:shows.map((s,i)=>({...s,id:i+1,has_file:true,monitored:true,category:i===0?"downloaded":"missing",episodes:i===0?62:12,total_episodes:i===0?62:24,missing_episodes:i===0?0:12,size:40*GiB})),
+};
+const demoReleases=[
+  {title:"1080p.WEB-DL.DDP5.1.H264-LT.EN",indexer:"Torrent.ai",quality:"WEB-1080p",size:4.7*GiB,seeders:85,protocol:"torrent",rejected:false,token:"demo-accepted-release-token-01"},
+  {title:"1080p.BluRay.x265.AAC5.1-LT.EN",indexer:"Torrent.ai",quality:"Bluray-1080p",size:3.1*GiB,seeders:42,protocol:"torrent",rejected:false,token:"demo-accepted-release-token-02"},
+  {title:"2160p.UHD.BluRay.REMUX.DTS-HD",indexer:"Torrent.ai",quality:"Remux-2160p",size:57*GiB,seeders:12,protocol:"torrent",rejected:true,rejections:["Quality is not allowed in the selected profile."],token:"demo-rejected-release-token-03"},
+];
+
+export function createDemoHass(){
+  let role="admin";
+  const subscribers=new Set();
+  const state={entry_id:"akurr-demo",title:"Akurr",services:{
+    qbittorrent:{connected:true,error:null,data:{version:"v5.1.0",stats:{dl_info_speed:8.4*MiB,up_info_speed:512*1024,alltime_dl:4.2*1024**4,alltime_ul:1.6*1024**4,free_space_on_disk:1.24*1024**4},torrents}},
+    radarr:{connected:true,error:null,data:{queue:{total:2,rows:[{...movies[0],percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},{...movies[2],percent:14,state:"downloading",quality:"Bluray-1080p"}]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
+    sonarr:{connected:true,error:null,data:{queue:{total:1,rows:[{...shows[1],percent:42,state:"downloading",episode:"S02E03",quality:"WEB-1080p",eta:"00:09:00"}]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
+    seerr:{connected:true,error:null,data:{movies,tv:shows,requests:[]}},
+    prowlarr:{connected:true,error:null,data:{movies:feedMovies,tv:feedTv,animation:[feedMovies[2]]}},
+  }};
+  const snapshot=()=>{
+    const counts={all:torrents.length,downloading:0,seeding:0,paused:0,errors:0,other:0};
+    for(const t of torrents)counts[t.group]++;
+    state.services.qbittorrent.data.counts=counts;
+    return structuredClone({...state,permissions:{manage:role==="admin",request:role!=="viewer"}});
+  };
+  const update=()=>{for(const callback of subscribers)callback(snapshot());};
+  return {
+    user:{is_admin:true},states:{},
+    connection:{subscribeMessage:async(callback)=>{subscribers.add(callback);callback(snapshot());return ()=>subscribers.delete(callback);}},
+    callWS:async message=>{
+      await new Promise(resolve=>setTimeout(resolve,130));
+      if(message.type==="akurr/entries")return [{entry_id:"akurr-demo",title:"Akurr",services:Object.keys(state.services)}];
+      if(message.type==="akurr/data"){
+        if(message.kind==="library")return structuredClone(demoLibraries[message.service]);
+        if(message.kind==="search")return {page:1,total_pages:1,results:structuredClone([...movies,...shows].filter(m=>m.title.toLowerCase().includes(message.query.toLowerCase())))};
+        if(message.kind==="request_options")return {server_id:0,profiles:[{id:1,name:"HD-1080p"},{id:2,name:"English + Lithuanian"}],folders:["/data/media/movies","/data/media/animation"],seasons:message.media_type==="tv"?[1,2,3]:[]};
+        if(message.kind==="ratings")return {criticsScore:91,audienceScore:94};
+        if(message.kind==="episodes")return Array.from({length:10},(_,i)=>({id:i+100,season:1,episode:i+1,title:i===0?"Pilot":`Episode ${i+1}`,has_file:i<3,monitored:true}));
+        if(message.kind==="releases")return structuredClone(demoReleases);
+      }
+      if(message.type==="akurr/action"){
+        if(role!=="admin"&&!(message.action==="request"&&role==="requester"))throw new Error("You do not have permission for this action.");
+        if(message.action==="torrent"){
+          const row=torrents.find(t=>t.hash===message.torrent_hash);
+          row.group=message.torrent_action==="pause"?"paused":"downloading";row.state=row.group==="paused"?"stoppedDL":"downloading";
+          row.dlspeed=row.group==="paused"?0:4.2*MiB;update();
+        }
+        if(message.action==="request"){
+          const row=[...movies,...shows].find(m=>m.id===message.media_id);
+          if(row)row[message.is_4k?"media_status_4k":"media_status"]=2;
+          state.services.seerr.data.movies=movies;state.services.seerr.data.tv=shows;update();
+        }
+        return {ok:true,id:100,status:1};
+      }
+      throw new Error("Unsupported preview command.");
+    },
+    setRole(next){role=next;update();},
+    toggleOffline(){const s=state.services.seerr;s.connected=!s.connected;s.error=s.connected?null:"Cannot reach Seerr. Check its address and connection.";update();},
+  };
+}

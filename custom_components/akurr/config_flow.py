@@ -1,0 +1,129 @@
+"""One guided setup for every media service, with reconfiguration support."""
+
+from __future__ import annotations
+
+try:
+    import probatio as vol
+except ImportError:
+    import voluptuous as vol
+
+from homeassistant import config_entries
+from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .api import MediaError, clean_url, make_client
+from .const import DOMAIN, LABELS, NAME, SERVICES
+
+
+class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    VERSION = 1
+
+    def __init__(self):
+        self._connections = {}
+        self._selected = []
+        self._pending = []
+        self._name = NAME
+        self._poll = 10
+        self._allowed = []
+        self._reconfigure_entry = None
+
+    async def async_step_user(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            self._name = user_input["name"].strip() or NAME
+            self._selected = list(user_input["services"])
+            self._poll = int(user_input["poll_interval"])
+            self._allowed = user_input.get("allowed_requesters", [])
+            if not self._selected:
+                errors["base"] = "no_services"
+            else:
+                self._connections = {k: v for k, v in self._connections.items() if k in self._selected}
+                self._pending = [s for s in SERVICES if s in self._selected]
+                return await self._next()
+
+        users = [u for u in await self.hass.auth.async_get_users() if u.is_active and not u.system_generated]
+        fields = {
+            vol.Required("name", default=self._name): str,
+            vol.Required("services", default=self._selected or list(SERVICES)): selector.SelectSelector(selector.SelectSelectorConfig(
+                options=[{"value": s, "label": LABELS[s]} for s in SERVICES], multiple=True, mode=selector.SelectSelectorMode.LIST)),
+            vol.Required("poll_interval", default=self._poll): vol.All(vol.Coerce(int), vol.Range(min=5, max=300)),
+        }
+        if users:
+            fields[vol.Optional("allowed_requesters", default=self._allowed)] = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=[{"value": u.id, "label": u.name or u.id} for u in users], multiple=True))
+        return self.async_show_form(step_id="user", data_schema=vol.Schema(fields), errors=errors)
+
+    async def _next(self):
+        if self._pending:
+            return await self._service_step(self._pending[0])
+        data = {"connections": self._connections, "poll_interval": self._poll, "allowed_requesters": self._allowed}
+        if self._reconfigure_entry:
+            self.hass.config_entries.async_update_entry(self._reconfigure_entry, data=data, title=self._name)
+            await self.hass.config_entries.async_reload(self._reconfigure_entry.entry_id)
+            return self.async_abort(reason="reconfigure_successful")
+        return self.async_create_entry(title=self._name, data=data)
+
+    async def _service_step(self, service, user_input=None):
+        errors = {}
+        old = self._connections.get(service, {})
+        if user_input is not None:
+            values = {**old, **user_input}
+            # Empty optional secret fields keep the saved secret during reconfigure.
+            for field in ("api_key", "password"):
+                if not user_input.get(field):
+                    values[field] = old.get(field, "")
+            try:
+                values["url"] = clean_url(values["url"])
+                if service != "qbittorrent" and not values.get("api_key"):
+                    raise MediaError("Enter the service API key.")
+                client = make_client(async_get_clientsession(self.hass), service, values)
+                await client.validate()
+                if service == "prowlarr":
+                    await client.request("GET", f"indexer/{values['indexer_id']}")
+            except MediaError as err:
+                errors["base"] = "invalid_auth" if err.status in (401, 403) else "cannot_connect"
+                old = {**old, **user_input}
+            else:
+                self._connections[service] = values
+                self._pending.remove(service)
+                return await self._next()
+
+        fields = {
+            vol.Required("url", default=old.get("url", "")): str,
+            vol.Required("verify_ssl", default=old.get("verify_ssl", True)): bool,
+        }
+        if service == "qbittorrent":
+            fields[vol.Required("username", default=old.get("username", "admin"))] = str
+            fields[vol.Optional("password")] = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
+        else:
+            fields[vol.Optional("api_key")] = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
+        if service == "prowlarr":
+            fields[vol.Required("indexer_id", default=old.get("indexer_id", 1))] = vol.All(vol.Coerce(int), vol.Range(min=1))
+        if service == "seerr":
+            fields[vol.Optional("user_id", default=old.get("user_id", 0))] = vol.All(vol.Coerce(int), vol.Range(min=0))
+        return self.async_show_form(step_id=service, data_schema=vol.Schema(fields), errors=errors)
+
+    async def async_step_qbittorrent(self, user_input=None):
+        return await self._service_step("qbittorrent", user_input)
+
+    async def async_step_radarr(self, user_input=None):
+        return await self._service_step("radarr", user_input)
+
+    async def async_step_sonarr(self, user_input=None):
+        return await self._service_step("sonarr", user_input)
+
+    async def async_step_seerr(self, user_input=None):
+        return await self._service_step("seerr", user_input)
+
+    async def async_step_prowlarr(self, user_input=None):
+        return await self._service_step("prowlarr", user_input)
+
+    async def async_step_reconfigure(self, user_input=None):
+        self._reconfigure_entry = self._get_reconfigure_entry()
+        data = self._reconfigure_entry.data
+        self._name = self._reconfigure_entry.title
+        self._connections = dict(data["connections"])
+        self._selected = list(self._connections)
+        self._poll = data.get("poll_interval", 10)
+        self._allowed = data.get("allowed_requesters", [])
+        return await self.async_step_user(user_input)

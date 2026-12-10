@@ -1,0 +1,221 @@
+"""Small server-side clients; service credentials never leave Home Assistant."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+from urllib.parse import quote, urlsplit
+
+from aiohttp import ClientError
+
+
+class MediaError(Exception):
+    """An error safe to display in the card."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+def clean_url(value: str) -> str:
+    """Accept only a server base URL, including an optional reverse-proxy path."""
+    value = value.strip().rstrip("/")
+    try:
+        parts = urlsplit(value)
+        if (parts.scheme not in ("http", "https") or not parts.hostname
+                or parts.username is not None or parts.password is not None
+                or parts.query or parts.fragment or any(c.isspace() for c in value)):
+            raise ValueError
+        _ = parts.port
+    except ValueError as err:
+        raise MediaError("Enter an http:// or https:// server URL without credentials or query parameters.") from err
+    for suffix in ("/api/v1", "/api/v2", "/api/v3"):
+        if value.endswith(suffix):
+            value = value[:-len(suffix)]
+    return value
+
+
+class JsonClient:
+    """Bound every request and do not forward credentials through redirects."""
+
+    def __init__(self, session, config: dict, service: str):
+        self.session = session
+        self.service = service
+        self.base = clean_url(config["url"])
+        self.ssl = None if config.get("verify_ssl", True) else False
+        self.headers = {"Accept": "application/json"}
+        if config.get("api_key"):
+            self.headers["X-Api-Key"] = config["api_key"].strip()
+        if service == "seerr" and config.get("user_id"):
+            self.headers["X-API-User"] = str(config["user_id"])
+
+    async def request(self, method: str, path: str, *, params=None, payload=None,
+                      form=None, headers=None, raw=False, timeout=30):
+        version = "v3" if self.service in ("radarr", "sonarr") else "v1"
+        if self.service == "qbittorrent":
+            version = "v2"
+        url = f"{self.base}/api/{version}/{path.lstrip('/')}"
+        try:
+            async with asyncio.timeout(timeout):
+                async with self.session.request(
+                    method, url, params=params, json=payload, data=form,
+                    headers={**self.headers, **(headers or {})}, ssl=self.ssl,
+                    allow_redirects=False,
+                ) as response:
+                    if not 200 <= response.status < 300:
+                        raise MediaError(
+                            f"{self.service}: HTTP {response.status}. Check the connection and permissions.",
+                            response.status,
+                        )
+                    body = await response.text()
+                    if raw:
+                        return body, response.cookies
+                    if not body.strip():
+                        return None
+                    try:
+                        return json.loads(body)
+                    except (ValueError, TypeError) as err:
+                        raise MediaError(f"{self.service} returned an invalid response.") from err
+        except (ClientError, TimeoutError) as err:
+            message = (f"Could not confirm the action in {self.service}. Check its activity before retrying."
+                       if method != "GET" else f"Cannot reach {self.service}. Check its address and connection.")
+            raise MediaError(message) from err
+
+    async def validate(self):
+        path = "auth/me" if self.service == "seerr" else "system/status"
+        result = await self.request("GET", path)
+        if not isinstance(result, dict):
+            raise MediaError(f"{self.service} returned an invalid connection response.")
+        if self.service == "seerr" and self.headers.get("X-API-User"):
+            if str(result.get("id")) != self.headers["X-API-User"]:
+                raise MediaError("Seerr did not return the configured user.")
+        return result
+
+
+class QbitClient(JsonClient):
+    """Keep the SID per configured server, including when HA uses a dummy cookie jar."""
+
+    def __init__(self, session, config):
+        super().__init__(session, config, "qbittorrent")
+        self.username = config.get("username", "")
+        self.password = config.get("password", "")
+        self.sid = None
+        self.version = ""
+        self.lock = asyncio.Lock()
+        parts = urlsplit(self.base)
+        self.headers.update({"Referer": self.base + "/", "Origin": f"{parts.scheme}://{parts.netloc}"})
+
+    async def login(self):
+        body, cookies = await super().request("POST", "auth/login", form={
+            "username": self.username, "password": self.password,
+        }, raw=True)
+        if body.strip() != "Ok.":
+            raise MediaError("qBittorrent rejected the username or password.", 401)
+        if cookies.get("SID"):
+            self.sid = cookies["SID"].value
+        self.version = (await super().request("GET", "app/version", headers=self._cookie(), raw=True))[0].strip()
+
+    def _cookie(self):
+        return {"Cookie": f"SID={self.sid}"} if self.sid else {}
+
+    async def request(self, method, path, **kwargs):
+        async with self.lock:
+            if not self.version:
+                await self.login()
+            try:
+                return await super().request(method, path, headers=self._cookie(), **kwargs)
+            except MediaError as err:
+                if err.status not in (401, 403):
+                    raise
+                await self.login()
+                return await super().request(method, path, headers=self._cookie(), **kwargs)
+
+    async def validate(self):
+        async with self.lock:
+            await self.login()
+        return {"version": self.version}
+
+    async def snapshot(self):
+        info, torrents = await asyncio.gather(
+            self.request("GET", "sync/maindata"),
+            self.request("GET", "torrents/info", params={"sort": "added_on", "reverse": "true"}),
+        )
+        if not isinstance(info, dict) or not isinstance(torrents, list):
+            raise MediaError("qBittorrent returned invalid transfer data.")
+        fields = ("hash", "name", "state", "progress", "size", "downloaded", "uploaded",
+                  "dlspeed", "upspeed", "eta", "ratio", "num_seeds", "num_leechs", "category")
+        return {
+            "version": self.version,
+            "stats": {k: (info.get("server_state") or {}).get(k) for k in (
+                "dl_info_speed", "up_info_speed", "alltime_dl", "alltime_ul", "free_space_on_disk",
+            )},
+            "torrents": [{k: row.get(k) for k in fields} for row in torrents],
+        }
+
+    async def control(self, action: str, torrent_hash: str):
+        if not self.version:
+            await self.validate()
+        modern = self.version.lstrip("v").split(".")[0].isdigit() and int(self.version.lstrip("v").split(".")[0]) >= 5
+        path = ("stop" if action == "pause" else "start") if modern else ("pause" if action == "pause" else "resume")
+        await self.request("POST", f"torrents/{path}", form={"hashes": torrent_hash}, raw=True)
+
+
+class SeerrClient(JsonClient):
+    """Browse and request with the configured Seerr account's permissions."""
+
+    def __init__(self, session, config):
+        super().__init__(session, config, "seerr")
+
+    async def search(self, query: str, page=1):
+        return await self.request("GET", f"search?query={quote(query, safe='')}&page={page}")
+
+    async def popular(self, media_type: str):
+        section = "movies" if media_type == "movie" else "tv"
+        data = await self.request("GET", f"discover/{section}", params={"page": 1, "sortBy": "popularity.desc"})
+        return data.get("results", [])
+
+    async def request_options(self, media_type: str, media_id: int, is_4k=False):
+        options = {"seasons": [], "profiles": [], "folders": [], "server_id": None}
+        if media_type == "tv":
+            show = await self.request("GET", f"tv/{media_id}")
+            info = show.get("mediaInfo") or {}
+            key = "status4k" if is_4k else "status"
+            blocked = {s["seasonNumber"] for s in info.get("seasons", []) if s.get(key) in (2, 3, 4, 5)}
+            for req in info.get("requests", []):
+                if bool(req.get("is4k")) == is_4k and req.get("status") in (1, 2):
+                    blocked.update(s["seasonNumber"] for s in req.get("seasons", []))
+            options["seasons"] = sorted(s["seasonNumber"] for s in show.get("seasons", [])
+                if s.get("seasonNumber", 0) > 0 and s.get("episodeCount") != 0 and s["seasonNumber"] not in blocked)
+        service = "sonarr" if media_type == "tv" else "radarr"
+        try:
+            servers = await self.request("GET", f"service/{service}")
+            server = next((s for s in servers if s.get("isDefault") and bool(s.get("is4k")) == is_4k), None)
+            if server:
+                details = await self.request("GET", f"service/{service}/{server['id']}")
+                options.update(server_id=server["id"], profiles=[{"id": p["id"], "name": p["name"]} for p in details["profiles"]],
+                               folders=[f["path"] for f in details["rootFolders"]])
+        except MediaError:
+            options["warning"] = "Using Seerr defaults; profiles could not be loaded."
+        return options
+
+    async def create_request(self, media_type, media_id, *, seasons="all", is_4k=False,
+                             server_id=None, profile_id=None, root_folder=None):
+        payload: dict[str, Any] = {"mediaType": media_type, "mediaId": media_id, "is4k": is_4k}
+        if media_type == "tv":
+            payload["seasons"] = seasons
+        for key, value in (("serverId", server_id), ("profileId", profile_id), ("rootFolder", root_folder)):
+            if value is not None:
+                payload[key] = value
+        data = await self.request("POST", "request", payload=payload)
+        if not isinstance(data, dict):
+            raise MediaError("Seerr did not confirm the request. Check Seerr before retrying.")
+        return {"id": data.get("id"), "status": data.get("status")}
+
+
+def make_client(session, service, config):
+    if service == "qbittorrent":
+        return QbitClient(session, config)
+    if service == "seerr":
+        return SeerrClient(session, config)
+    return JsonClient(session, config, service)
