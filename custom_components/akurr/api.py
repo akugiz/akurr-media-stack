@@ -9,6 +9,9 @@ from urllib.parse import quote, urlsplit
 
 from aiohttp import ClientError
 
+# Seerr's Admin, Manage Requests and Advanced Requests permission bits.
+SEERR_ADVANCED_REQUEST_PERMISSIONS = 2 | 16 | 8192
+
 
 class MediaError(Exception):
     """An error safe to display in the card."""
@@ -186,9 +189,9 @@ class SeerrClient(JsonClient):
         data = await self.request("GET", f"discover/{section}", params={"page": 1, "sortBy": "popularity.desc"})
         return data.get("results", [])
 
-    async def request_options(self, media_type: str, media_id: int, is_4k=False):
-        options = {"seasons": [], "profiles": [], "folders": [], "server_id": None}
-        if media_type == "tv":
+    async def request_options(self, media_type: str, media_id: int | None = None, is_4k=False):
+        seasons = []
+        if media_type == "tv" and media_id is not None:
             show = await self.request("GET", f"tv/{media_id}")
             info = show.get("mediaInfo") or {}
             key = "status4k" if is_4k else "status"
@@ -196,18 +199,35 @@ class SeerrClient(JsonClient):
             for req in info.get("requests", []):
                 if bool(req.get("is4k")) == is_4k and req.get("status") in (1, 2):
                     blocked.update(s["seasonNumber"] for s in req.get("seasons", []))
-            options["seasons"] = sorted(s["seasonNumber"] for s in show.get("seasons", [])
+            seasons = sorted(s["seasonNumber"] for s in show.get("seasons", [])
                 if s.get("seasonNumber", 0) > 0 and s.get("episodeCount") != 0 and s["seasonNumber"] not in blocked)
-        service = "sonarr" if media_type == "tv" else "radarr"
+        return {**await self.request_destinations(media_type, is_4k), "seasons": seasons}
+
+    async def request_destinations(self, media_type: str, is_4k=False):
+        service = "Sonarr" if media_type == "tv" else "Radarr"
+        path = f"service/{service.lower()}"
+        options = {"profiles": [], "folders": [], "server_id": None}
         try:
-            servers = await self.request("GET", f"service/{service}")
+            servers = await self.request("GET", path)
+            if not isinstance(servers, list):
+                raise MediaError("Seerr returned an invalid server list.")
             server = next((s for s in servers if s.get("isDefault") and bool(s.get("is4k")) == is_4k), None)
-            if server:
-                details = await self.request("GET", f"service/{service}/{server['id']}")
-                options.update(server_id=server["id"], profiles=[{"id": p["id"], "name": p["name"]} for p in details["profiles"]],
-                               folders=[f["path"] for f in details["rootFolders"]])
-        except MediaError:
-            options["warning"] = "Using Seerr defaults; profiles could not be loaded."
+            if server is None:
+                mode = "4K" if is_4k else "standard"
+                return {**options, "warning": f"Choose a default {mode} {service} server in Seerr to load its profiles and folders."}
+            details = await self.request("GET", f"{path}/{server['id']}")
+            if not isinstance(details, dict):
+                raise MediaError("Seerr returned invalid request destinations.")
+            options.update(
+                server_id=server["id"],
+                profiles=[{"id": p["id"], "name": p["name"]} for p in details.get("profiles") or []],
+                folders=[f["path"] for f in details.get("rootFolders") or []],
+            )
+        except MediaError as err:
+            if err.status in (401, 403):
+                options["warning"] = f"Seerr denied access to {service} profiles and folders. Check the configured Seerr user's permissions."
+            else:
+                options["warning"] = f"Seerr could not load {service} profiles and folders. Check its {service} connection."
         return options
 
     async def create_request(self, media_type, media_id, *, seasons="all", is_4k=False,
@@ -215,9 +235,24 @@ class SeerrClient(JsonClient):
         payload: dict[str, Any] = {"mediaType": media_type, "mediaId": media_id, "is4k": is_4k}
         if media_type == "tv":
             payload["seasons"] = seasons
-        for key, value in (("serverId", server_id), ("profileId", profile_id), ("rootFolder", root_folder)):
-            if value is not None:
-                payload[key] = value
+        if profile_id is not None or root_folder is not None:
+            choices = await self.request_destinations(media_type, is_4k)
+            target = choices["server_id"]
+            if target is None or server_id not in (None, target):
+                raise MediaError("The Seerr destination is unavailable or has changed. Reopen this title and choose again.")
+            if profile_id is not None:
+                if profile_id not in {profile["id"] for profile in choices["profiles"]}:
+                    raise MediaError("That quality profile is no longer available. Reopen this title and choose again.")
+                payload["profileId"] = profile_id
+            if root_folder is not None:
+                if root_folder not in choices["folders"]:
+                    raise MediaError("That root folder is no longer available. Reopen this title and choose again.")
+                payload["rootFolder"] = root_folder
+            user = await self.validate()
+            permission_bits = user.get("permissions")
+            if type(permission_bits) is int and not permission_bits & SEERR_ADVANCED_REQUEST_PERMISSIONS:
+                raise MediaError("The configured Seerr user needs Advanced Requests or Manage Requests to choose a profile or folder.", 403)
+            payload["serverId"] = target
         data = await self.request("POST", "request", payload=payload)
         if not isinstance(data, dict):
             raise MediaError("Seerr did not confirm the request. Check Seerr before retrying.")

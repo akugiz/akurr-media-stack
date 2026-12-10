@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {esc,safeUrl,bytes,eta,percent,isLithuanian,mediaStatus,PAGES} from "../custom_components/akurr/frontend/helpers.js";
+import {releaseIndexers, renderReleases, visibleReleases} from "../custom_components/akurr/frontend/library-dialogs.js";
 import {createDemoHass} from "../demo/demo-data.js";
 
 test("titles are escaped before entering HTML",()=>{
@@ -142,4 +143,101 @@ test("a live snapshot keeps the current card and the dashboard's scroll position
   } finally {
     card.disconnectedCallback();
   }
+});
+
+test("the editor lists and saves separate profiles and folders for movies and TV", async () => {
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig({title: "Akurr"});
+  editor.hass = createDemoHass();
+  await editor._load();
+  assert.match(editor.shadowRoot.innerHTML, /Movie defaults \(Radarr\)/);
+  assert.match(editor.shadowRoot.innerHTML, /TV defaults \(Sonarr\)/);
+  assert.match(editor.shadowRoot.innerHTML, /data-key="movie_quality_profile"[\s\S]*English \+ Lithuanian/);
+  assert.match(editor.shadowRoot.innerHTML, /data-key="tv_root_folder"[\s\S]*\/data\/media\/tv/);
+
+  let saved;
+  editor.dispatchEvent = event => { saved = event.detail.config; };
+  editor._change({target: {dataset: {key: "movie_quality_profile"}, value: "English + Lithuanian"}});
+  editor._change({target: {dataset: {key: "tv_root_folder"}, value: "/data/media/tv"}});
+  assert.equal(saved.movie_quality_profile, "English + Lithuanian");
+  assert.equal(saved.tv_root_folder, "/data/media/tv");
+  editor._change({target: {dataset: {key: "movie_quality_profile"}, value: ""}});
+  assert.equal(saved.movie_quality_profile, undefined);
+  assert.equal(saved.tv_root_folder, "/data/media/tv");
+});
+
+test("each Seerr request starts with its card defaults and accepts a per-request override", async () => {
+  const card = await connectedCard();
+  try {
+    card.setConfig({
+      movie_quality_profile: "English + Lithuanian", movie_root_folder: "/data/media/movies",
+      tv_quality_profile: "TV Lithuanian", tv_root_folder: "/data/media/tv",
+    });
+    await card._openMedia(card._serviceData("seerr").movies[0]);
+    assert.equal(card._dialog.profile, "2");
+    assert.equal(card._dialog.folder, "/data/media/movies");
+    await card._loadOptions4k(true);
+    assert.equal(card._dialog.profile, "");
+    assert.equal(card._dialog.folder, "");
+
+    await card._openMedia(card._serviceData("seerr").tv.find(row => row.media_status === 1));
+    assert.equal(card._dialog.profile, "3");
+    assert.equal(card._dialog.folder, "/data/media/tv");
+    card._change({target: {dataset: {change: "profile"}, value: "1"}});
+    let payload;
+    const callWS = card._hass.callWS;
+    card._hass.callWS = message => {
+      if (message.action === "request") payload = message;
+      return callWS(message);
+    };
+    await card._sendRequest();
+    assert.equal(payload.media_type, "tv");
+    assert.equal(payload.server_id, 0);
+    assert.equal(payload.profile_id, 1);
+    assert.equal(payload.root_folder, "/data/media/tv");
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
+test("Radarr shows the downloaded file and removes it only after confirming", async () => {
+  const card = await connectedCard();
+  try {
+    await card._loadLibrary("radarr");
+    const row = card._libraries.radarr.find(movie => movie.has_file);
+    await card._openLibrary(row, "radarr");
+    const [file] = card._dialog.files;
+    assert.match(card.shadowRoot.innerHTML, /Downloaded files/);
+    assert.ok(card.shadowRoot.innerHTML.includes(file.path));
+    assert.match(card.shadowRoot.innerHTML, /HEVC/);
+    await card._deleteMovieFile();
+    assert.equal(card._dialog.files.length, 1);
+    card._reviewFileDeletion(file.id);
+    assert.match(card.shadowRoot.innerHTML, /data-action="confirm-file-delete"/);
+    card._click({target: {closest: () => ({dataset: {action: "cancel-file-delete"}})}});
+    assert.equal(card._dialog.confirmFile, null);
+    assert.equal(card._dialog.files.length, 1);
+    card._reviewFileDeletion(file.id);
+    await card._deleteMovieFile();
+    assert.deepEqual(card._dialog.files, []);
+    assert.equal(card._dialog.row.has_file, false);
+    assert.ok(card._libraries.radarr.some(movie => movie.id === row.id));
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
+test("sorting and filtering releases keeps each download tied to its original result", () => {
+  const rows = [
+    {title: "First", indexer: "First indexer", seeders: 8, token: "one"},
+    {title: "Second", indexer: "Second indexer", seeders: null, token: "two"},
+    {title: "Third", indexer: "First indexer", seeders: 25, token: "three"},
+    {title: "Fourth", indexer: "Second indexer", seeders: 0, token: "four"},
+  ];
+  assert.deepEqual(releaseIndexers(rows), ["First indexer", "Second indexer"]);
+  assert.deepEqual(visibleReleases(rows, null, "seeders_desc").map(({index}) => index), [2, 0, 3, 1]);
+  assert.deepEqual(visibleReleases(rows, null, "seeders_asc").map(({index}) => index), [3, 0, 2, 1]);
+  const markup = renderReleases({rows, service: "radarr", releaseIndexers: new Set(["Second indexer"])}, true, new Set(), new Set());
+  assert.match(markup, /2 of 4 releases/);
+  assert.deepEqual([...markup.matchAll(/data-action="grab-release" data-index="(\d+)"/g)].map(match => Number(match[1])), [3, 1]);
 });

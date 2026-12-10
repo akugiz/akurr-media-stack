@@ -66,7 +66,7 @@ def ws_subscribe(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
-    vol.Required("kind"): vol.In(("library", "search", "episodes", "releases", "request_options", "ratings")),
+    vol.Required("kind"): vol.In(("library", "movie_files", "search", "episodes", "releases", "request_options", "ratings")),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("query"): vol.All(str, vol.Length(min=2, max=200)),
     vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
@@ -82,6 +82,8 @@ async def ws_data(hass, connection, msg):
         kind = msg["kind"]
         if kind == "library":
             result = await coordinator.library(msg["service"])
+        elif kind == "movie_files":
+            result = await manager.movie_files(coordinator.client("radarr"), msg["media_id"])
         elif kind == "episodes":
             result = await manager.episodes(coordinator.client("sonarr"), msg["series_id"])
         elif kind == "search":
@@ -97,7 +99,7 @@ async def ws_data(hass, connection, msg):
         elif kind == "request_options":
             if not permissions(coordinator, connection.user)["request"]:
                 raise MediaError("Ask an administrator to add you to Akurr's allowed requesters.")
-            result = await coordinator.client("seerr").request_options(msg["media_type"], msg["media_id"], msg["is_4k"])
+            result = await coordinator.client("seerr").request_options(msg["media_type"], msg.get("media_id"), msg["is_4k"])
         else:
             try:
                 data = await coordinator.client("seerr").request("GET", f"{msg['media_type']}/{msg['media_id']}/ratings")
@@ -115,12 +117,14 @@ async def ws_data(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "akurr/action",
     vol.Optional("entry_id"): str,
-    vol.Required("action"): vol.In(("torrent", "request", "grab", "feed_grab", "refresh")),
+    vol.Required("action"): vol.In(("torrent", "request", "grab", "feed_grab", "delete_movie_file", "refresh")),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("torrent_action"): vol.In(("pause", "resume")),
     vol.Optional("torrent_hash"): vol.Match(r"^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$"),
     vol.Optional("media_type"): vol.In(("movie", "tv")),
     vol.Optional("media_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+    vol.Optional("file_id"): vol.All(int, vol.Range(min=1)),
+    vol.Optional("file_revision"): vol.Match(r"^[a-f0-9]{64}$"),
     vol.Optional("is_4k", default=False): bool,
     vol.Optional("seasons", default="all"): vol.Any("all", vol.All([vol.All(vol.Coerce(int), vol.Range(min=0))], vol.Length(min=1))),
     vol.Optional("server_id"): vol.All(vol.Coerce(int), vol.Range(min=0)),
@@ -150,6 +154,9 @@ async def ws_action(hass, connection, msg):
         elif action == "grab":
             await coordinator.selections.grab(coordinator.client(msg["service"]), msg["token"], connection.user.id)
             coordinator.invalidate(msg["service"])
+        elif action == "delete_movie_file":
+            await manager.delete_movie_file(coordinator.client("radarr"), msg["media_id"], msg["file_id"], msg["file_revision"])
+            coordinator.invalidate("radarr")
         elif action == "feed_grab":
             category, service = msg["category"], msg["service"]
             if category != "animation" and service != ("radarr" if category == "movies" else "sonarr"):

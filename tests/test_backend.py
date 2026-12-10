@@ -26,7 +26,7 @@ if importlib.util.find_spec("aiohttp") is None:
 
 from akurr_test.api import JsonClient, MediaError, QbitClient, SeerrClient, clean_url
 from akurr_test.feed import grab as feed_grab, parse_feed, release_key
-from akurr_test.manager import ReleaseSelections, library
+from akurr_test.manager import ReleaseSelections, delete_movie_file, library, movie_files
 from akurr_test.models import activity_row, media_result, public_url, torrent_group
 
 
@@ -198,14 +198,86 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(session.calls), 1)
 
     async def test_seerr_search_encodes_reserved_characters_and_request_seasons(self):
-        session = Session(Response({"results": []}), Response({"id": 1, "status": 1, "secret": "hidden"}))
+        session = Session(
+            Response({"results": []}),
+            Response([{"id": 0, "is4k": False, "isDefault": True}]),
+            Response({"profiles": [{"id": 2, "name": "TV HD"}], "rootFolders": [{"path": "/tv"}]}),
+            Response({"id": 1, "permissions": 8192}),
+            Response({"id": 1, "status": 1, "secret": "hidden"}),
+        )
         client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})
         await client.search("A & B/#")
         self.assertTrue(session.calls[0][1].endswith("search?query=A%20%26%20B%2F%23&page=1"))
         result = await client.create_request("tv", 42, seasons=[1, 3], server_id=0, profile_id=2, root_folder="/tv")
-        self.assertEqual(session.calls[1][2]["json"]["seasons"], [1, 3])
-        self.assertEqual(session.calls[1][2]["json"]["serverId"], 0)
+        self.assertEqual(session.calls[-1][2]["json"], {
+            "mediaType": "tv", "mediaId": 42, "is4k": False, "seasons": [1, 3],
+            "serverId": 0, "profileId": 2, "rootFolder": "/tv",
+        })
         self.assertNotIn("secret", result)
+
+    async def test_seerr_editor_loads_default_tv_destination_without_a_series_id(self):
+        session = Session(
+            Response([{"id": 0, "is4k": True, "isDefault": True}, {"id": 2, "is4k": False, "isDefault": True}]),
+            Response({"profiles": [{"id": 9, "name": "TV HD"}], "rootFolders": [{"path": "/tv"}],
+                      "server": {"apiKey": "private"}}),
+        )
+        client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})
+        result = await client.request_options("tv")
+        self.assertEqual([url.rsplit("/api/v1/", 1)[-1] for _, url, _ in session.calls], ["service/sonarr", "service/sonarr/2"])
+        self.assertEqual(result, {"profiles": [{"id": 9, "name": "TV HD"}], "folders": ["/tv"], "server_id": 2, "seasons": []})
+
+    async def test_seerr_rejects_an_unavailable_root_folder_before_sending_the_request(self):
+        session = Session(
+            Response([{"id": 0, "is4k": False, "isDefault": True}]),
+            Response({"profiles": [{"id": 1, "name": "HD"}], "rootFolders": [{"path": "/movies"}]}),
+        )
+        client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})
+        with self.assertRaisesRegex(MediaError, "root folder is no longer available"):
+            await client.create_request("movie", 42, server_id=0, root_folder="/another-folder")
+        self.assertEqual([method for method, _, _ in session.calls], ["GET", "GET"])
+
+    async def test_seerr_does_not_send_a_custom_request_when_the_account_cannot_set_its_destination(self):
+        session = Session(
+            Response([{"id": 0, "is4k": False, "isDefault": True}]),
+            Response({"profiles": [{"id": 1, "name": "HD"}], "rootFolders": [{"path": "/movies"}]}),
+            Response({"id": 4, "permissions": 32}),
+        )
+        client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})
+        with self.assertRaisesRegex(MediaError, "needs Advanced Requests"):
+            await client.create_request("movie", 42, server_id=0, root_folder="/movies")
+        self.assertEqual([method for method, _, _ in session.calls], ["GET", "GET", "GET"])
+
+    async def test_radarr_movie_file_details_and_deletion_use_the_same_file_identity(self):
+        record = {
+            "id": 9, "movieId": 42, "path": "/movies/Example/Example.mkv", "relativePath": "Example.mkv",
+            "originalFilePath": "/downloads/private", "size": 9000, "dateAdded": "2026-01-02T00:00:00Z",
+            "quality": {"quality": {"name": "Bluray-1080p"}}, "languages": [{"name": "Lithuanian"}],
+            "mediaInfo": {"resolution": "1920x1080", "videoCodec": "HEVC", "videoDynamicRangeType": "HDR10",
+                          "audioStreams": [{"language": "lit", "codec": "AC3", "channels": 5.1}],
+                          "subtitleStreams": [{"language": "eng"}, {"language": "eng"}]},
+        }
+        session = Session(
+            Response([record, {**record, "id": 10, "movieId": 43}]),
+            Response({**record, "path": "/movies/Example/Renamed.mkv"}),
+            Response({**record, "movieId": 43}),
+            Response(record), Response(status=204, raw=""),
+        )
+        client = JsonClient(session, {"url": "http://radarr.test", "api_key": "secret"}, "radarr")
+        files = await movie_files(client, 42)
+        self.assertEqual(session.calls[0][2]["params"], {"movieId": 42})
+        self.assertEqual(len(files), 1)
+        file, = files
+        self.assertEqual(file["name"], "Example.mkv")
+        self.assertEqual((file["video_codec"], file["quality"], file["dynamic_range"]), ("HEVC", "Bluray-1080p", "HDR10"))
+        self.assertEqual(file["audio"][0]["channels"], 5.1)
+        self.assertEqual(file["subtitles"], "eng")
+        self.assertNotIn("/downloads/private", json.dumps(file))
+        for _ in range(2):
+            with self.assertRaisesRegex(MediaError, "movie file has changed"):
+                await delete_movie_file(client, 42, 9, file["revision"])
+        await delete_movie_file(client, 42, 9, file["revision"])
+        self.assertEqual([call[:2] for call in session.calls if call[0] == "DELETE"],
+                         [("DELETE", "http://radarr.test/api/v3/moviefile/9")])
 
     async def test_release_selections_are_user_bound_and_single_use(self):
         class Client:
@@ -305,9 +377,10 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
         connection = SimpleNamespace(user=SimpleNamespace(id="viewer", is_active=True, is_admin=False),
                                      send_error=lambda *args: messages.append(args))
-        for action in ("torrent", "grab", "feed_grab", "refresh", "request"):
+        actions = ("torrent", "grab", "feed_grab", "refresh", "request", "delete_movie_file")
+        for action in actions:
             await COMMANDS.ws_action(hass, connection, {"id": 1, "action": action, "entry_id": "entry-1"})
-        self.assertEqual(len(messages), 5)
+        self.assertEqual(len(messages), len(actions))
         self.assertTrue(all(message[1] == "unauthorized" for message in messages))
 
     async def test_allowed_household_user_can_request_but_cannot_manage(self):

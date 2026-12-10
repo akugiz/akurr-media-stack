@@ -52,6 +52,17 @@ const demoReleases=[
 export function createDemoHass(){
   let role="admin";
   const subscribers=new Set();
+  const libraries = structuredClone(demoLibraries);
+  const demoMovieFiles = new Map(libraries.radarr.filter(movie => movie.has_file).map(movie => {
+    const name = `${movie.title} (${movie.year}).mkv`;
+    return [movie.id, [{
+      id: 100 + movie.id, revision: String(movie.id).padStart(64, "0"), name, path: `/data/media/movies/${name}`,
+      size: movie.size, date_added: ago(120), quality: "Bluray-1080p", resolution: "1920x1080",
+      video_codec: "HEVC", dynamic_range: "SDR", languages: ["English", "Lithuanian"],
+      audio: [{language: "English", codec: "AAC", channels: 5.1}, {language: "Lithuanian", codec: "AC3", channels: 2}],
+      subtitles: "English",
+    }]];
+  }));
   const state={entry_id:"akurr-demo",title:"Akurr",services:{
     qbittorrent:{connected:true,error:null,data:{version:"v5.1.0",stats:{dl_info_speed:8.4*MiB,up_info_speed:512*1024,alltime_dl:4.2*1024**4,alltime_ul:1.6*1024**4,free_space_on_disk:1.24*1024**4},torrents}},
     radarr:{connected:true,error:null,data:{queue:{total:2,rows:[{...movies[0],percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},{...movies[2],percent:14,state:"downloading",quality:"Bluray-1080p"}]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
@@ -73,9 +84,19 @@ export function createDemoHass(){
       await new Promise(resolve=>setTimeout(resolve,130));
       if(message.type==="akurr/entries")return [{entry_id:"akurr-demo",title:"Akurr",services:Object.keys(state.services)}];
       if(message.type==="akurr/data"){
-        if(message.kind==="library")return structuredClone(demoLibraries[message.service]);
+        if(message.kind==="library")return structuredClone(libraries[message.service]);
+        if(message.kind==="movie_files")return structuredClone(demoMovieFiles.get(message.media_id) || []);
         if(message.kind==="search")return {page:1,total_pages:1,results:structuredClone([...movies,...shows].filter(m=>m.title.toLowerCase().includes(message.query.toLowerCase())))};
-        if(message.kind==="request_options")return {server_id:0,profiles:[{id:1,name:"HD-1080p"},{id:2,name:"English + Lithuanian"}],folders:["/data/media/movies","/data/media/animation"],seasons:message.media_type==="tv"?[1,2,3]:[]};
+        if(message.kind === "request_options") {
+          const tv = message.media_type === "tv";
+          if (message.is_4k) return {server_id: 1, profiles: [{id: 5, name: "Ultra HD"}], folders: [tv ? "/data/media/tv-4k" : "/data/media/movies-4k"], seasons: tv ? [1, 2, 3] : []};
+          return {
+            server_id: 0,
+            profiles: [{id: 1, name: "HD-1080p"}, {id: tv ? 3 : 2, name: tv ? "TV Lithuanian" : "English + Lithuanian"}],
+            folders: [tv ? "/data/media/tv" : "/data/media/movies", "/data/media/animation"],
+            seasons: tv && message.media_id ? [1, 2, 3] : [],
+          };
+        }
         if(message.kind==="ratings")return {criticsScore:91,audienceScore:94};
         if(message.kind==="episodes")return Array.from({length:10},(_,i)=>({id:i+100,season:1,episode:i+1,title:i===0?"Pilot":`Episode ${i+1}`,has_file:i<3,monitored:true}));
         if(message.kind==="releases")return structuredClone(demoReleases);
@@ -91,6 +112,17 @@ export function createDemoHass(){
           const row=[...movies,...shows].find(m=>m.id===message.media_id);
           if(row)row[message.is_4k?"media_status_4k":"media_status"]=2;
           state.services.seerr.data.movies=movies;state.services.seerr.data.tv=shows;update();
+        }
+        if (message.action === "delete_movie_file") {
+          const files = demoMovieFiles.get(message.media_id) || [];
+          if (!files.some(file => file.id === message.file_id && file.revision === message.file_revision)) {
+            throw new Error("This movie file has changed. Reload the file list and review it again.");
+          }
+          const kept = files.filter(file => file.id !== message.file_id);
+          demoMovieFiles.set(message.media_id, kept);
+          const movie = libraries.radarr.find(item => item.id === message.media_id);
+          movie.has_file = kept.length > 0;
+          movie.category = movie.has_file ? "downloaded" : movie.monitored ? "missing" : "optional";
         }
         return {ok:true,id:100,status:1};
       }

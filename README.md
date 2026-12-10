@@ -32,8 +32,21 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.2
+    - url: /akurr/akurr-card.js?v=0.1.3
       type: module
+```
+
+## Seerr request defaults
+
+Edit the Akurr card and choose a quality profile and root folder under **Movie defaults (Radarr)** and **TV defaults (Sonarr)**. These settings apply to this card. Each new request starts with your choices, and you can change them for that request before sending. If a saved choice is unavailable on the selected Seerr server, that field uses **Seerr default**. The account configured in Seerr needs **Advanced Requests**, **Manage Requests**, or administrator access to use custom profiles or folders.
+
+YAML users can set the same defaults using the exact names and paths from their Seerr servers.
+
+```yaml
+movie_quality_profile: 'HD-1080p'
+movie_root_folder: /data/media/movies
+tv_quality_profile: 'HD-1080p'
+tv_root_folder: /data/media/tv
 ```
 
 ## Your connections
@@ -54,18 +67,20 @@ Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval, connec
 
 ## Pages and actions
 
-| Page | Included in the first version |
+| Page | What you can do |
 | --- | --- |
 | Overview | Transfer statistics, free space on the qBittorrent download drive, combined queue count, active transfers, recent imports and popular movies |
 | qBittorrent | Status filters, name filtering, individual speeds, progress, ETA, ratios, pause/resume and lifetime traffic totals |
-| Radarr | Activity, full movie library, missing/unmonitored/upcoming views and manual release search |
+| Radarr | Activity, movie library, downloaded file paths and formats, individual file deletion, and manual release search |
 | Sonarr | Activity, series library, missing/unmonitored/upcoming views, episode picker and manual release search |
 | Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
 | Torrent.ai | Movie/TV/Animacija feeds, seeder counts, details links, LT and tracker category filters, send to Radarr/Sonarr |
 
 Downloads from the release browser go to **Radarr or Sonarr**, which choose their configured download client and handle imports. First add and monitor the movie or series, for example through Seerr. The manager can reject a release because of monitoring, quality, language or other rules. For animation, choose whether the release belongs to a movie or series.
 
-Only Home Assistant administrators can pause/resume torrents, grab releases and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. All Seerr requests use the account configured in this integration, rather than automatically impersonating each Home Assistant account.
+In **Radarr → Library**, open a movie to see its downloaded files, quality, size, video and audio details, and Radarr path. **Delete file** asks you to review the individual file before Radarr removes it. The movie stays in your library. In **Find releases**, sort by seeders or manager order and choose which indexers to show.
+
+Only Home Assistant administrators can pause or resume torrents, grab releases, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
 
 Addresses and API keys stay in the integration configuration on the Home Assistant server. Browser messages contain display data and short-lived release selection tokens. Authenticated requests do not forward credentials through HTTP redirects. Public cover images are loaded from their image providers.
 
@@ -105,6 +120,6 @@ The old integrations and cards can remain installed while you test this one. Thi
 
 The Sonarr Missing view lists series whose reported monitored episode totals have a shortfall; the episode picker shows individual episodes. Unknown or absent air dates cannot always be classified as upcoming. Manager history is the latest 20 records. Torrent status counts cover the complete qBittorrent list; library filters operate on the full manager response.
 
-There is no Jellyfin playback panel, disk inventory across the NAS, historical transfer database, automatic duplicate English/Lithuanian requests, multi-server Seerr routing picker or library deletion in this version. We can refine the combined workspace from this starting point.
+There is no Jellyfin playback panel, disk inventory across the NAS, historical transfer database, automatic duplicate English/Lithuanian requests or multi-server Seerr routing picker in this version. We can refine the combined workspace from this starting point.
 
 Built from the ideas and existing work in [torrentai](https://github.com/akugiz/torrentai), [qbittorrent-dow](https://github.com/akugiz/qbittorrent-dow), [home-assistant-radarr-sonarr](https://github.com/akugiz/home-assistant-radarr-sonarr) and [seerr-home-assistant-card](https://github.com/akugiz/seerr-home-assistant-card). MIT license.

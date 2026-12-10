@@ -15,6 +15,7 @@ function patchNode(current, next) {
   }
 
   const sameImage = current.localName === "img" && current.getAttribute("src") === next.getAttribute("src");
+  const selected = current.localName === "select" ? next.value : null;
   for (const name of current.getAttributeNames()) {
     // Keep an open modal and the fallback for an image that failed to load.
     if (name === "open" && current.localName === "dialog") continue;
@@ -25,6 +26,9 @@ function patchNode(current, next) {
     if (current.getAttribute(name) !== value) current.setAttribute(name, value);
   }
   patchChildren(current, next);
+  if (current.localName === "input" && (current.type === "checkbox" || current.type === "radio")
+      && current.checked !== next.checked) current.checked = next.checked;
+  if (selected !== null && current.value !== selected) current.value = selected;
 }
 
 function patchChildren(parent, nextParent) {

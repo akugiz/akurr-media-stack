@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.3
+
+- Save separate Seerr quality profiles and root folders for movie and TV requests in the card editor.
+- Show downloaded Radarr files, their paths, and media details. Administrators can confirm deletion of an individual file.
+- Sort release results by seeders and filter by indexer.
+
 ## 0.1.2
 
 - Keep the dashboard at its current scroll position while live data refreshes.

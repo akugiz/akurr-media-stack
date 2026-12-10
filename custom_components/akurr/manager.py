@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from hashlib import sha256
+import json
 import secrets
 from time import monotonic
 
@@ -58,6 +60,60 @@ async def episodes(client, series_id):
         "title": ep.get("title") or "Unknown episode", "has_file": ep.get("hasFile", False),
         "monitored": ep.get("monitored", False), "air_date": ep.get("airDateUtc"),
     } for ep in rows if ep.get("seriesId") == series_id], key=lambda ep: (ep["season"], ep["episode"]))
+
+
+def _file_revision(record):
+    fields = ("id", "movieId", "path", "relativePath", "size", "dateAdded")
+    identity = json.dumps([record.get(name) for name in fields], separators=(",", ":"))
+    return sha256(identity.encode()).hexdigest()
+
+
+def _movie_file_details(record):
+    path = record.get("path") or record.get("relativePath") or ""
+    name = path.replace("\\", "/").rsplit("/", 1)[-1] or "Movie file"
+    info = record.get("mediaInfo") or {}
+    audio = [
+        {field: track.get(field) for field in ("language", "codec", "channels", "title")}
+        for track in info.get("audioStreams") or [] if isinstance(track, dict)
+    ]
+    if not audio and (info.get("audioCodec") or info.get("audioLanguages")):
+        audio = [{"language": info.get("audioLanguages"), "codec": info.get("audioCodec"), "channels": info.get("audioChannels")}]
+    subtitles = sorted({
+        track["language"] for track in info.get("subtitleStreams") or []
+        if isinstance(track, dict) and track.get("language")
+    })
+    return {
+        "id": record["id"], "revision": _file_revision(record), "name": name, "path": path,
+        "size": record.get("size"), "date_added": record.get("dateAdded"),
+        "quality": ((record.get("quality") or {}).get("quality") or {}).get("name"),
+        "resolution": info.get("resolution"), "video_codec": info.get("videoCodec"),
+        "dynamic_range": info.get("videoDynamicRangeType") or info.get("videoDynamicRange"),
+        "languages": [language["name"] for language in record.get("languages") or []
+                      if isinstance(language, dict) and language.get("name")],
+        "audio": audio, "subtitles": ", ".join(subtitles) or info.get("subtitles"),
+    }
+
+
+async def movie_files(client, movie_id):
+    records = await client.request("GET", "moviefile", params={"movieId": movie_id})
+    if not isinstance(records, list):
+        raise MediaError("Radarr returned an invalid movie file list.")
+    return [_movie_file_details(record) for record in records if isinstance(record, dict)
+            and record.get("movieId") == movie_id and type(record.get("id")) is int and record["id"] > 0]
+
+
+async def delete_movie_file(client, movie_id, file_id, revision):
+    """Delete only the file the admin reviewed, through Radarr's file endpoint."""
+    try:
+        record = await client.request("GET", f"moviefile/{file_id}")
+    except MediaError as err:
+        if err.status == 404:
+            raise MediaError("This file is no longer in Radarr. Reload the file list and review it again.") from err
+        raise
+    if (not isinstance(record, dict) or record.get("id") != file_id
+            or record.get("movieId") != movie_id or _file_revision(record) != revision):
+        raise MediaError("This movie file has changed. Reload the file list and review it again.")
+    await client.request("DELETE", f"moviefile/{file_id}", timeout=60)
 
 
 class ReleaseSelections:
