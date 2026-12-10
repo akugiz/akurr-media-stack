@@ -455,6 +455,54 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(state["services"]["seerr"]["connected"])
         self.assertEqual(state["services"]["seerr"]["data"], {"movies": [1]})
 
+    async def test_radarr_movie_progress_and_imported_status_are_matched_by_tmdb_id(self):
+        class Radarr:
+            service = "radarr"
+            imported = False
+            size_left = 150
+            library_reads = 0
+
+            async def request(self, method, path, *, params=None):
+                queue_page = [{"movie": {"tmdbId": 1000 + i}} for i in range(20)]
+                if path == "queue":
+                    return {"totalRecords": 20 if self.imported else 21, "records": queue_page}
+                if path == "queue/details":
+                    return [*queue_page, {"movieId": 42, "movie": {"tmdbId": 321}, "size": 400, "sizeleft": self.size_left}]
+                if path == "history":
+                    return {"totalRecords": 0, "records": []}
+                if path == "movie":
+                    self.library_reads += 1
+                    return [{"id": 42, "tmdbId": 321, "title": "Example", "hasFile": self.imported}]
+                raise AssertionError(f"Unexpected Radarr request: {method} {path}")
+
+        radarr = Radarr()
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.clients = {"radarr": radarr, "seerr": None}
+        coordinator._cache, coordinator._locks = {}, {}
+        coordinator.data = None
+
+        downloading = await coordinator._read_service("radarr")
+        self.assertEqual(downloading["queue"]["movie_progress"]["321"], 62.5)
+        self.assertNotIn("42", downloading["queue"]["movie_progress"])
+        self.assertEqual(len(downloading["queue"]["rows"]), 20)
+        self.assertEqual(downloading["downloaded_movie_ids"], [])
+        coordinator.data = {"services": {"radarr": {"data": downloading}}}
+
+        radarr.size_left = 0
+        coordinator._cache.pop("radarr/activity")
+        waiting_for_import = await coordinator._read_service("radarr")
+        self.assertEqual(waiting_for_import["queue"]["movie_progress"]["321"], 100)
+        self.assertEqual(waiting_for_import["downloaded_movie_ids"], [])
+        self.assertEqual(radarr.library_reads, 1)
+        coordinator.data = {"services": {"radarr": {"data": waiting_for_import}}}
+
+        radarr.imported = True
+        coordinator._cache.pop("radarr/activity")
+        completed = await coordinator._read_service("radarr")
+        self.assertNotIn("321", completed["queue"]["movie_progress"])
+        self.assertEqual(completed["downloaded_movie_ids"], [321])
+        self.assertEqual(radarr.library_reads, 2)
+
     async def test_shared_cache_coalesces_concurrent_card_reads(self):
         coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
         coordinator._cache, coordinator._locks = {}, {}

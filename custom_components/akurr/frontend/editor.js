@@ -1,4 +1,4 @@
-import {PAGES, esc} from "./helpers.js?v=0.1.5";
+import {PAGES, esc} from "./helpers.js?v=0.1.6";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 

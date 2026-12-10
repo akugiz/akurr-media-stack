@@ -1,4 +1,4 @@
-import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.5";
+import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.6";
 
 function audioLabel(track) {
   return [track.language, track.codec, track.channels > 0 ? `${track.channels} ch` : ""]

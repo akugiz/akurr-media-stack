@@ -84,6 +84,45 @@ test("media details load choices and send selected seasons through the card API"
   }finally{card.disconnectedCallback();}
 });
 
+test("movie posters and details show Radarr download status without affecting 4K requests", async () => {
+  const card = await connectedCard();
+  try {
+    card._query = "Interstellar";
+    await card._runSearch();
+    const [downloaded] = card._searchData.results;
+    assert.equal(downloaded.media_status, 3);
+    assert.match(card.shadowRoot.innerHTML, /poster-status good">Downloaded/);
+    await card._openMedia(downloaded);
+    assert.match(card.shadowRoot.innerHTML, /class="tag good">Downloaded/);
+    await card._loadOptions4k(true);
+    assert.match(card.shadowRoot.innerHTML, /class="tag ">Not requested/);
+    assert.match(card.shadowRoot.innerHTML, /data-action="send-request" >/);
+    card._closeDialog();
+
+    card._data.services.radarr.connected = false;
+    card._render({live: true});
+    assert.match(card.shadowRoot.innerHTML, /poster-status warn">In progress</);
+    card._data.services.radarr.connected = true;
+
+    card._query = "Dune";
+    await card._runSearch();
+    const [downloading] = card._searchData.results;
+    assert.match(card.shadowRoot.innerHTML, /poster-status warn">In progress · 68%/);
+    await card._openMedia(downloading);
+    assert.match(card.shadowRoot.innerHTML, /class="tag warn">In progress · 68%/);
+
+    const radarr = card._serviceData("radarr");
+    delete radarr.queue.movie_progress[downloading.id];
+    radarr.downloaded_movie_ids.push(downloading.id);
+    card._render({live: true});
+    assert.match(card.shadowRoot.innerHTML, /poster-status good">Downloaded/);
+    assert.match(card.shadowRoot.innerHTML, /class="tag good">Downloaded/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /In progress · 68%/);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("the preview bundle exposes the same escaped title rendering as the real card",async()=>{
   const card=await connectedCard();
   try{

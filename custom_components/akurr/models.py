@@ -28,6 +28,13 @@ def poster_url(media):
     return next((url for value in candidates if (url := public_url(value)) and not urlsplit(url).query), None)
 
 
+def download_percent(record):
+    size, left = record.get("size"), record.get("sizeleft", record.get("sizeLeft"))
+    if isinstance(size, (int, float)) and size > 0 and isinstance(left, (int, float)):
+        return round(max(0, min(100, 100 * (1 - left / size))), 1)
+    return None
+
+
 def activity_row(record, section):
     movie, show, episode = record.get("movie") or {}, record.get("series") or {}, record.get("episode") or {}
     media = movie or show
@@ -37,13 +44,10 @@ def activity_row(record, section):
         "poster": poster_url(media), "episode": None,
         "state": record.get("eventType") if section == "history" else record.get("trackedDownloadState") or record.get("status"),
         "date": record.get("date"), "quality": ((record.get("quality") or {}).get("quality") or {}).get("name"),
-        "percent": None, "eta": record.get("timeleft"),
+        "percent": download_percent(record), "eta": record.get("timeleft"),
     }
     if episode.get("seasonNumber") is not None and episode.get("episodeNumber") is not None:
         row["episode"] = f"S{episode['seasonNumber']:02}E{episode['episodeNumber']:02}"
-    size, left = record.get("size"), record.get("sizeleft")
-    if isinstance(size, (int, float)) and size > 0 and isinstance(left, (int, float)):
-        row["percent"] = round(max(0, min(100, 100 * (1 - left / size))), 1)
     return row
 
 

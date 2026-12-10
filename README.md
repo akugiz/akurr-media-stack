@@ -32,7 +32,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.5
+    - url: /akurr/akurr-card.js?v=0.1.6
       type: module
 ```
 
@@ -82,6 +82,8 @@ In **Radarr → Library**, open a movie to see its downloaded files, quality, si
 
 In **Sonarr → Library**, open a series and select **Find releases**. Choose a season, then use **Search full season** for season packs or **Search episode** beside an episode. **Release type** lets you see other results from Sonarr, and the seeder sort and indexer filters work for both searches.
 
+In **Discover**, movie posters and details show **Downloaded** when Radarr has imported a file or Seerr reports the movie available. **In progress** shows the percentage available from Radarr's queue. The badges update with the card's live Radarr data.
+
 Only Home Assistant administrators can pause or resume torrents, grab releases, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
 
 Addresses and API keys stay in the integration configuration on the Home Assistant server. Browser messages contain display data and short-lived release selection tokens. Authenticated requests do not forward credentials through HTTP redirects. Public cover images are loaded from their image providers.
@@ -89,7 +91,7 @@ Addresses and API keys stay in the integration configuration on the Home Assista
 ## Refreshes and failure handling
 
 - Downloads refresh every 10 seconds by default; configurable from 5 to 300 seconds.
-- Radarr/Sonarr activity is cached for 30 seconds; libraries load on demand and are cached for 2 minutes.
+- Radarr/Sonarr activity is cached for 30 seconds and libraries for 2 minutes. With Seerr connected, Akurr refreshes the Radarr library for the movie badges and checks it sooner when a movie leaves the queue.
 - Seerr discovery is cached for 2 minutes. Torrent.ai feed pages refresh every 15 minutes, up to 50 entries per category.
 - All cards share the same integration cache. An unavailable service is marked offline, while other services keep working. Existing cached data remains visible with a stale warning.
 - Small HA sensors expose connected-service count, download/upload speeds, torrent count and manager queue totals. Full libraries are not copied into sensor state attributes.

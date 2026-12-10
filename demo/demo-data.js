@@ -3,7 +3,7 @@ const GiB=1024**3,MiB=1024**2;
 const image=path=>`https://image.tmdb.org/t/p/w342/${path}`;
 const movies=[
   {id:693134,title:"Dune: Part Two",year:"2024",poster:image("1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg"),rating:8.2,overview:"Paul Atreides unites with Chani and the Fremen while seeking revenge against the conspirators who destroyed his family."},
-  {id:157336,title:"Interstellar",year:"2014",poster:image("gEU2QniE6E77NI6lCU6MxlNBvIx.jpg"),rating:8.5,overview:"A team of explorers travel beyond this galaxy to discover whether mankind has a future among the stars.",media_status:5},
+  {id:157336,title:"Interstellar",year:"2014",poster:image("gEU2QniE6E77NI6lCU6MxlNBvIx.jpg"),rating:8.5,overview:"A team of explorers travel beyond this galaxy to discover whether mankind has a future among the stars.",media_status:3},
   {id:1184918,title:"The Wild Robot",year:"2024",poster:image("wTnV3PCVW5O92JMrFvvrRcV39RU.jpg"),rating:8.3,overview:"After a shipwreck, an intelligent robot adapts to a remote island and the animals that call it home."},
   {id:496243,title:"Parasite",year:"2019",poster:image("7IiTTgloJzvGI1TAYymCfbfl3vT.jpg"),rating:8.5,overview:"The paths of two very different families become intertwined.",media_status:5},
   {id:286217,title:"The Martian",year:"2015",poster:image("5BHuvQ6p9kfc091Z8RiFNhCwL4b.jpg"),rating:8.0,overview:"An astronaut stranded on Mars must find a way to survive until help arrives."},
@@ -40,7 +40,7 @@ const history=[
 const feedMovies=movies.map((m,i)=>({...m,id:String(i+1).repeat(64),title:`${m.title} (${m.year}) ${i%2?"BDRip":"WEB-DL"} 1080p ${i%3?"LT/EN":"EN"}`,seeders:20+i*13,size:(2+i)*GiB,published:now/1000-i*3600-1300,tracker_ids:i%3?[74]:[54],details_url:"https://torrent.ai/"}));
 const feedTv=shows.map((s,i)=>({...s,id:String(i+1).repeat(64),title:`${s.title}.S01E0${i+1}.1080p.WEB-DL.LT-EN`,seeders:30+i*5,size:2*GiB,published:now/1000-i*3600,tracker_ids:[79]}));
 export const demoLibraries={
-  radarr:movies.map((m,i)=>({...m,id:i+1,has_file:[1,3,6].includes(i),monitored:i!==4,category:[1,3,6].includes(i)?"downloaded":i===4?"optional":i===7?"unreleased":"missing",size:8*GiB})),
+  radarr:movies.map((m,i)=>({...m,id:i+1,tmdb_id:m.id,has_file:[1,3,6].includes(i),monitored:i!==4,category:[1,3,6].includes(i)?"downloaded":i===4?"optional":i===7?"unreleased":"missing",size:8*GiB})),
   sonarr:shows.map((s,i)=>({...s,id:i+1,has_file:true,monitored:true,category:i===0?"downloaded":"missing",episodes:i===0?62:12,total_episodes:i===0?62:24,missing_episodes:i===0?0:12,size:40*GiB})),
 };
 const demoReleases=[
@@ -84,7 +84,7 @@ export function createDemoHass(){
   }));
   const state={entry_id:"akurr-demo",title:"Akurr",services:{
     qbittorrent:{connected:true,error:null,data:{version:"v5.1.0",stats:{dl_info_speed:8.4*MiB,up_info_speed:512*1024,alltime_dl:4.2*1024**4,alltime_ul:1.6*1024**4,free_space_on_disk:1.24*1024**4},torrents}},
-    radarr:{connected:true,error:null,data:{queue:{total:2,rows:[{...movies[0],percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},{...movies[2],percent:14,state:"downloading",quality:"Bluray-1080p"}]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
+    radarr:{connected:true,error:null,data:{queue:{total:2,movie_progress:{[movies[0].id]:68,[movies[2].id]:14},rows:[{...movies[0],percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},{...movies[2],percent:14,state:"downloading",quality:"Bluray-1080p"}]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
     sonarr:{connected:true,error:null,data:{queue:{total:1,rows:[{...shows[1],percent:42,state:"downloading",episode:"S02E03",quality:"WEB-1080p",eta:"00:09:00"}]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
     seerr:{connected:true,error:null,data:{movies,tv:shows,requests:[]}},
     prowlarr:{connected:true,error:null,data:{movies:feedMovies,tv:feedTv,animation:[feedMovies[2]]}},
@@ -93,6 +93,7 @@ export function createDemoHass(){
     const counts={all:torrents.length,downloading:0,seeding:0,paused:0,errors:0,other:0};
     for(const t of torrents)counts[t.group]++;
     state.services.qbittorrent.data.counts=counts;
+    state.services.radarr.data.downloaded_movie_ids = libraries.radarr.filter(movie => movie.has_file).map(movie => movie.tmdb_id);
     return structuredClone({...state,permissions:{manage:role==="admin",request:role!=="viewer"}});
   };
   const update=()=>{for(const callback of subscribers)callback(snapshot());};
@@ -142,6 +143,7 @@ export function createDemoHass(){
           const movie = libraries.radarr.find(item => item.id === message.media_id);
           movie.has_file = kept.length > 0;
           movie.category = movie.has_file ? "downloaded" : movie.monitored ? "missing" : "optional";
+          update();
         }
         return {ok:true,id:100,status:1};
       }

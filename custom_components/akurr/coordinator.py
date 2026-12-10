@@ -59,7 +59,14 @@ class AkurrCoordinator(DataUpdateCoordinator):
             data["counts"] = {**counts, "all": len(data["torrents"])}
             return data
         if name in ("radarr", "sonarr"):
-            return await self.cached(f"{name}/activity", 30, lambda: manager.activity(client))
+            with_movie_progress = name == "radarr" and "seerr" in self.clients
+            data = await self.cached(
+                f"{name}/activity", 30, lambda: manager.activity(client, with_movie_progress=with_movie_progress),
+            )
+            if with_movie_progress:
+                downloaded_ids = await self._downloaded_movies(data["queue"]["movie_progress"])
+                data = {**data, "downloaded_movie_ids": downloaded_ids}
+            return data
         if name == "prowlarr":
             return await self.cached("prowlarr/feed", 900, lambda: feed.fetch(client, self.config[name]["indexer_id"]))
 
@@ -88,5 +95,19 @@ class AkurrCoordinator(DataUpdateCoordinator):
         services = dict(await asyncio.gather(*(read(name) for name in self.clients)))
         return {"entry_id": self.entry.entry_id, "title": self.entry.title, "services": services}
 
-    async def library(self, name):
-        return await self.cached(f"{name}/library", 120, lambda: manager.library(self.client(name)))
+    async def _downloaded_movies(self, movie_progress):
+        previous = (self.data or {}).get("services", {}).get("radarr", {}).get("data") or {}
+        previous_progress = previous.get("queue", {}).get("movie_progress", {})
+        # A movie leaving the queue may have been imported since the cached library snapshot.
+        refresh = bool(previous_progress.keys() - movie_progress.keys())
+        try:
+            movies = await self.library("radarr", force=refresh)
+        except (MediaError, ValueError, TypeError, KeyError):
+            return []
+        return sorted({
+            row["tmdb_id"] for row in movies
+            if row["has_file"] and type(row["tmdb_id"]) is int and row["tmdb_id"] > 0
+        })
+
+    async def library(self, name, *, force=False):
+        return await self.cached(f"{name}/library", 0 if force else 120, lambda: manager.library(self.client(name)))

@@ -9,10 +9,24 @@ import secrets
 from time import monotonic
 
 from .api import MediaError
-from .models import activity_row, poster_url
+from .models import activity_row, download_percent, poster_url
 
 
-async def activity(client):
+def _movie_queue_progress(records):
+    progress = {}
+    for record in records:
+        tmdb_id = (record.get("movie") or {}).get("tmdbId")
+        if type(tmdb_id) is not int or tmdb_id < 1 or record.get("status") == "failed":
+            continue
+        key = str(tmdb_id)
+        percent = download_percent(record)
+        previous = progress.get(key)
+        if previous is None or (percent is not None and percent > previous):
+            progress[key] = percent
+    return progress
+
+
+async def activity(client, *, with_movie_progress=False):
     include = {"includeMovie": "true"} if client.service == "radarr" else {"includeSeries": "true", "includeEpisode": "true"}
 
     async def section(name):
@@ -20,7 +34,18 @@ async def activity(client):
         if name == "history":
             params.update(sortKey="date", sortDirection="descending")
         data = await client.request("GET", name, params=params)
-        return {"total": data.get("totalRecords", 0), "rows": [activity_row(r, name) for r in data.get("records", [])]}
+        records = data.get("records", [])
+        result = {"total": data.get("totalRecords", 0), "rows": [activity_row(r, name) for r in records]}
+        if name == "queue" and with_movie_progress:
+            if result["total"] > len(records):
+                try:
+                    all_records = await client.request("GET", "queue/details", params=include)
+                    if isinstance(all_records, list):
+                        records = all_records
+                except MediaError:
+                    pass  # The activity page and its available progress still work.
+            result["movie_progress"] = _movie_queue_progress(records)
+        return result
 
     queue, history = await asyncio.gather(section("queue"), section("history"))
     return {"queue": queue, "history": history}
@@ -43,7 +68,8 @@ async def library(client):
             missing = 0
             category = ("downloaded" if monitored else "unmonitored") if has_file else "unreleased" if not media.get("isAvailable") else "missing" if monitored else "optional"
         rows.append({
-            "id": media.get("id"), "title": media.get("title") or "Unknown title", "year": media.get("year"),
+            "id": media.get("id"), "tmdb_id": media.get("tmdbId"),
+            "title": media.get("title") or "Unknown title", "year": media.get("year"),
             "poster": poster_url(media), "overview": media.get("overview") or "", "category": category,
             "monitored": monitored, "has_file": has_file, "missing_episodes": missing,
             "episodes": stats.get("episodeFileCount") if is_tv else None,

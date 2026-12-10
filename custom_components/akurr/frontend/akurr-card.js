@@ -1,8 +1,8 @@
-import {styles} from "./styles.js?v=0.1.5";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.5";
-import {updateLiveView} from "./live-view.js?v=0.1.5";
-import {releaseIndexers, renderMovieFiles, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.5";
-import "./editor.js?v=0.1.5";
+import {styles} from "./styles.js?v=0.1.6";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.6";
+import {updateLiveView} from "./live-view.js?v=0.1.6";
+import {releaseIndexers, renderMovieFiles, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.6";
+import "./editor.js?v=0.1.6";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",prowlarr:"Fresh releases"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",prowlarr:"Torrent.ai releases, delivered through your media managers."};
@@ -93,7 +93,7 @@ export class AkurrCard extends HTMLElement {
       <div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${PAGES.map(p=>`<button class="nav-item ${this._page===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${this._page===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${this._data?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.5</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${this._data?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.6</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div><form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}"></form></div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[this._page])}</h1><p>${esc(SUBTITLES[this._page])}</p></div><div class="head-actions">${this._data?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -167,8 +167,27 @@ export class AkurrCard extends HTMLElement {
     if(!rows.length)return "";
     return `<div class="section-head"><div><h2>${esc(title)}</h2><p>${esc(sub)}</p></div><button class="text-button" data-action="discover-type" data-kind="${kind}">Explore ${icon("arrow")}</button></div><div class="posters" data-scroll="popular-${kind}">${rows.map((r,i)=>this._mediaTile(r,`popular-${kind}`,i)).join("")}</div>`;
   }
+  _discoverStatus(row, is4k = false) {
+    const seerrStatus = Number(is4k ? row.media_status_4k : row.media_status);
+    const blocked = [2, 3, 5].includes(seerrStatus);
+    const movie = row.media_type === "movie";
+    const radarr = movie && !is4k ? this._service("radarr") : null;
+    const data = radarr?.connected ? radarr.data : null;
+    if (seerrStatus === 5 || data?.downloaded_movie_ids?.includes(Number(row.id))) {
+      return {label: movie ? "Downloaded" : "Available", tone: "good", blocked};
+    }
+    const queue = data?.queue?.movie_progress;
+    if (queue && Object.hasOwn(queue, row.id)) {
+      const progress = queue[row.id];
+      const amount = Number.isFinite(progress) ? ` · ${Math.floor(progress)}%` : "";
+      return {label: `In progress${amount}`, tone: "warn", blocked};
+    }
+    if (movie && seerrStatus === 3) return {label: "In progress", tone: "warn", blocked};
+    return {label: mediaStatus(seerrStatus), tone: "", blocked};
+  }
   _mediaTile(row,source,index){
-    return `<button class="media-tile" data-action="media" data-source="${source}" data-index="${index}" title="${esc(row.title)}"><div class="tile-art" style="position:relative">${poster(row)}${Number(row.rating)>0?`<span class="rating">★ ${Math.round(row.rating*10)}%</span>`:""}${row.media_status>=2?`<span class="tag poster-status ${row.media_status===5?"good":""}">${esc(mediaStatus(row.media_status))}</span>`:""}</div><strong>${esc(row.title)}</strong><small>${esc(row.year||"")} ${row.media_type==="tv"?"· TV series":""}</small></button>`;
+    const {label, tone} = this._discoverStatus(row);
+    return `<button class="media-tile" data-action="media" data-source="${source}" data-index="${index}" title="${esc(row.title)}"><div class="tile-art" style="position:relative">${poster(row)}${Number(row.rating)>0?`<span class="rating">★ ${Math.round(row.rating*10)}%</span>`:""}${label!=="Not requested"?`<span class="tag poster-status ${tone}">${esc(label)}</span>`:""}</div><strong>${esc(row.title)}</strong><small>${esc(row.year||"")} ${row.media_type==="tv"?"· TV series":""}</small></button>`;
   }
   _downloads(){
     const qb=this._serviceData("qbittorrent"),counts=qb.counts||{},all=qb.torrents||[];
@@ -235,9 +254,10 @@ export class AkurrCard extends HTMLElement {
     return `<dialog aria-labelledby="dialog-title"><header class="dialog-head"><h2 id="dialog-title">${esc(d.kind==="media"?"A closer look":d.kind==="episodes"?"Choose a season or episode":d.kind==="releases"?"Choose a release":"In your library")}</h2><button class="icon-button" data-action="close-dialog" aria-label="Close details">${icon("close")}</button></header><div class="dialog-body">${d.kind==="media"?this._mediaDialog(d):d.kind==="library"?this._libraryDialog(d):d.kind==="episodes"?renderSonarrPicker(d):this._releasesDialog(d)}</div></dialog>`;
   }
   _mediaDialog(d){
-    const row=d.row,status=mediaStatus(d.is4k?row.media_status_4k:row.media_status),blocked=["Available","Requested","Processing"].includes(status);
+    const row = d.row;
+    const {label: status, tone, blocked} = this._discoverStatus(row, d.is4k);
     const options=d.options||{},seasons=options.seasons||[];
-    return `<div class="media-detail">${poster(row)}<div class="detail-copy"><h3>${esc(row.title)}</h3><div class="detail-meta"><span>${esc(row.year||"")}</span><span>${row.media_type==="tv"?"TV series":"Movie"}</span>${row.rating?`<span>★ ${Math.round(row.rating*10)}%</span>`:""}<span class="tag ${status==="Available"?"good":""}">${esc(status)}</span></div><p>${esc(row.overview||"No overview available.")}</p>${d.ratings?`<div class="detail-meta" style="margin-top:12px">${d.ratings.criticsScore!=null?`Critics ${d.ratings.criticsScore}%`:""}${d.ratings.audienceScore!=null?` · Audience ${d.ratings.audienceScore}%`:""}</div>`:""}</div></div>
+    return `<div class="media-detail">${poster(row)}<div class="detail-copy"><h3>${esc(row.title)}</h3><div class="detail-meta"><span>${esc(row.year||"")}</span><span>${row.media_type==="tv"?"TV series":"Movie"}</span>${row.rating?`<span>★ ${Math.round(row.rating*10)}%</span>`:""}<span class="tag ${tone}">${esc(status)}</span></div><p>${esc(row.overview||"No overview available.")}</p>${d.ratings?`<div class="detail-meta" style="margin-top:12px">${d.ratings.criticsScore!=null?`Critics ${d.ratings.criticsScore}%`:""}${d.ratings.audienceScore!=null?` · Audience ${d.ratings.audienceScore}%`:""}</div>`:""}</div></div>
     ${this._canRequest()?`<div class="request-form"><label class="toggle"><input type="checkbox" data-change="request-4k" ${d.is4k?"checked":""} ${d.sending?"disabled":""}>Request 4K version</label>${d.loading?empty("Loading request options…","", "refresh"):`${options.warning?`<p class="discover-label">${esc(options.warning)}</p>`:""}<div class="form-grid"><label class="field">Quality profile<select data-change="profile" ${d.sending?"disabled":""}><option value="">Seerr default</option>${(options.profiles||[]).map(p=>`<option value="${p.id}" ${String(d.profile)===String(p.id)?"selected":""}>${esc(p.name)}</option>`).join("")}</select></label><label class="field">Root folder<select data-change="folder" ${d.sending?"disabled":""}><option value="">Seerr default</option>${(options.folders||[]).map(f=>`<option value="${esc(f)}" ${d.folder===f?"selected":""}>${esc(f)}</option>`).join("")}</select></label></div>${row.media_type==="tv"?`<div class="field">Requestable seasons</div><div class="season-list">${seasons.length?seasons.map(s=>`<label class="season-choice"><input type="checkbox" data-change="season" value="${s}" ${d.seasons?.has(s)?"checked":""} ${d.sending?"disabled":""}>Season ${s}</label>`).join(""):"<span class='discover-label'>No unrequested seasons available.</span>"}</div>`:""}`}${d.error?`<div class="inline-error">${esc(d.error)}</div>`:""}<div class="form-footer"><small>Sent through your configured Seerr account.</small><button class="button primary" data-action="send-request" ${blocked||d.loading||d.sending||(row.media_type==="tv"&&!d.seasons?.size)?"disabled":""}>${d.sending?"Sending…":d.sent?"Request sent":blocked?esc(status):icon("check")+" Send request"}</button></div></div>`:`<p class="discover-label" style="margin-top:22px">Ask an administrator to add you to Akurr's allowed requesters to send requests.</p>`}`;
   }
   _libraryDialog(d){

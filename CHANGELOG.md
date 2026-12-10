@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.6
+
+- Show downloaded movies and their current Radarr queue progress on Seerr posters and title details.
+
 ## 0.1.5
 
 - Keep the keyboard and cursor in place while Seerr search results and Radarr and Sonarr library filters update.
