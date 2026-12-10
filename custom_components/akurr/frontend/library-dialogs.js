@@ -1,4 +1,4 @@
-import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.3";
+import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.4";
 
 function audioLabel(track) {
   return [track.language, track.codec, track.channels > 0 ? `${track.channels} ch` : ""]
@@ -42,6 +42,42 @@ export function renderMovieFiles(dialog, canDelete) {
   return `<section class="movie-files"><div class="section-head"><h2>Downloaded files</h2>${refresh}</div>${error}${content}</section>`;
 }
 
+function seasonLabel(number) {
+  return number === 0 ? "Specials" : `Season ${number}`;
+}
+
+export function sonarrSeasonNumbers(episodes) {
+  return [...new Set(episodes.map(episode => episode.season))].sort((a, b) => a - b);
+}
+
+export function renderSonarrPicker(dialog) {
+  const back = `<button class="back-button" data-action="back-library">← ${esc(dialog.row.title)}</button>`;
+  if (dialog.loading) return back + empty("Loading seasons and episodes…", "", "refresh");
+  if (dialog.error) return `${back}<div class="inline-error" role="alert">${esc(dialog.error)}</div>`;
+  const rows = dialog.rows || [];
+  if (!rows.length) return back + empty("No episodes found", "", "tv");
+
+  const seasons = sonarrSeasonNumbers(rows);
+  const selected = dialog.seasonNumber;
+  const episodes = rows.filter(episode => episode.season === selected);
+  const downloaded = episodes.filter(episode => episode.has_file).length;
+  return `${back}<div class="season-picker-actions">
+    <label class="field">Season<select data-change="sonarr-season">
+      ${seasons.map(number => `<option value="${esc(number)}" ${number === selected ? "selected" : ""}>${esc(seasonLabel(number))}</option>`).join("")}
+    </select></label>
+    <button class="button primary" data-action="season-releases">${icon("search")} ${selected === 0 ? "Search specials" : "Search full season"}</button>
+  </div>
+  <p class="discover-label" role="status">${downloaded} of ${episodes.length} downloaded</p>
+  <div class="section-head"><h2>Single episodes</h2></div>
+  ${episodes.map(episode => `<div class="episode-row" data-live-key="episode-${esc(episode.id)}">
+    <div class="episode-copy">
+      <strong>S${esc(String(episode.season).padStart(2, "0"))}E${esc(String(episode.episode).padStart(2, "0"))} · ${esc(episode.title)}</strong>
+      <small>${episode.has_file ? "Downloaded" : episode.monitored ? "Monitored" : "Unmonitored"}</small>
+    </div>
+    <button class="button" data-action="episode-releases" data-episode-id="${esc(episode.id)}">Search episode</button>
+  </div>`).join("")}`;
+}
+
 function indexerName(release) {
   return typeof release.indexer === "string" && release.indexer.trim() ? release.indexer : "Unknown indexer";
 }
@@ -54,8 +90,9 @@ function seederCount(release) {
   return Number.isFinite(release.seeders) && release.seeders >= 0 ? release.seeders : null;
 }
 
-export function visibleReleases(rows, indexers, sort) {
+export function visibleReleases(rows, indexers, sort, releaseType = "all") {
   const filtered = rows.map((row, index) => ({row, index}))
+    .filter(({row}) => releaseType === "all" || Boolean(row.full_season) === (releaseType === "season_packs"))
     .filter(({row}) => !indexers || indexers.has(indexerName(row)));
   if (sort === "manager") return filtered;
   const direction = sort === "seeders_asc" ? 1 : -1;
@@ -72,15 +109,27 @@ export function renderReleases(dialog, canDownload, pending, sent) {
   const rows = dialog.rows || [];
   if (!rows.length) return empty("No releases found", "Check the manager's indexers and try again.", "search");
   const sort = dialog.releaseSort || "seeders_desc";
+  const releaseType = dialog.releaseType || "all";
   const indexers = releaseIndexers(rows);
   const selected = dialog.releaseIndexers;
-  const results = visibleReleases(rows, selected, sort);
+  const results = visibleReleases(rows, selected, sort, releaseType);
   const sortOptions = [["seeders_desc", "Seeders, high to low"], ["seeders_asc", "Seeders, low to high"], ["manager", "Manager order"]];
+  const typeOptions = [["all", "All releases"], ["season_packs", "Full-season packs"], ["episodes", "Episode releases"]];
   const service = dialog.service === "radarr" ? "Radarr" : "Sonarr";
+  let scope = "";
+  if (dialog.episode) scope = `S${String(dialog.episode.season).padStart(2, "0")}E${String(dialog.episode.episode).padStart(2, "0")}`;
+  else if (dialog.seasonNumber != null) scope = seasonLabel(dialog.seasonNumber);
+  const noPacks = releaseType === "season_packs" && !rows.some(row => row.full_season);
+  const resultCount = results.length === rows.length
+    ? `${results.length} ${results.length === 1 ? "release" : "releases"}`
+    : `${results.length} of ${rows.length} releases`;
   return `<div class="release-filters">
     <label class="field">Sort releases<select data-change="release-sort">
       ${sortOptions.map(([id, label]) => `<option value="${id}" ${sort === id ? "selected" : ""}>${label}</option>`).join("")}
     </select></label>
+    ${dialog.service === "sonarr" ? `<label class="field">Release type<select data-change="release-type">
+      ${typeOptions.map(([id, label]) => `<option value="${id}" ${releaseType === id ? "selected" : ""}>${label}</option>`).join("")}
+    </select></label>` : ""}
     <details class="release-indexers" ${dialog.indexersOpen ? "open" : ""}>
       <summary data-action="toggle-release-indexers">Indexers · ${selected ? `${selected.size} of ${indexers.length}` : "All"}</summary>
       <div class="release-indexer-list" role="group" aria-label="Indexers to show">
@@ -89,7 +138,7 @@ export function renderReleases(dialog, canDownload, pending, sent) {
       </div>
     </details>
   </div>
-  <p class="discover-label" role="status">${results.length}${results.length !== rows.length ? ` of ${rows.length}` : ""} releases · Download through ${service}${dialog.episode ? ` · S${esc(dialog.episode.season)}E${esc(dialog.episode.episode)}` : ""}</p>
+  <p class="discover-label" role="status">${scope ? `${esc(scope)} · ` : ""}${resultCount} · Download through ${service}</p>
   ${results.map(({row, index}) => `<div class="release-search-row" data-live-key="release-${index}">
     <strong class="release-title">${esc(row.title)}</strong>
     <div class="release-details"><span>${esc(indexerName(row))}</span><span>${esc(row.quality)}</span><span>${esc(bytes(row.size))}</span><span class="seeders">↑ ${seederCount(row) ?? "—"} seeders</span>${row.full_season ? '<span class="tag warn">Full season</span>' : ""}</div>
@@ -98,5 +147,7 @@ export function renderReleases(dialog, canDownload, pending, sent) {
       <span class="tag ${row.rejected ? "warn" : "good"}">${row.rejected ? "Profile rejection" : "Accepted by profile"}</span>
       ${canDownload && row.token ? `<button class="button ${row.rejected ? "" : "primary"}" data-action="grab-release" data-index="${index}" ${pending.has(row.token) || sent.has(row.token) ? "disabled" : ""}>${pending.has(row.token) ? "Sending…" : sent.has(row.token) ? "Sent" : icon("download") + " Download"}</button>` : ""}
     </div>
-  </div>`).join("") || empty("No matching releases", "Choose an indexer or show all indexers.", "search")}`;
+  </div>`).join("") || (noPacks
+    ? empty("No full-season packs found", "Choose All releases to see the other results from Sonarr.", "search")
+    : empty("No matching releases", "Change the release type or indexer filters.", "search"))}`;
 }

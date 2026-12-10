@@ -23,5 +23,7 @@ export const styles = `
 .release-indexer-list{display:grid;gap:10px;padding:10px;margin-top:6px;max-height:210px;overflow:auto;background:var(--om-panel);border:1px solid var(--om-line);border-radius:8px}
 .release-indexer-list .toggle{min-width:0;overflow-wrap:anywhere}.release-indexer-list .toggle input{flex-shrink:0}
 .release-indexer-list .button{justify-self:start}
+.season-picker-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px;margin:6px 0 12px}
+.season-picker-actions .button{min-height:38px}
 @container(max-width:480px){.release-filters{grid-template-columns:minmax(0,1fr);gap:10px}.movie-file{padding:10px}}
 `;

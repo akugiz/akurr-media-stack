@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.4
+
+- Pick a season or individual episode for Sonarr interactive searches.
+- Start season searches with full-season packs and filter release types in the results.
+
 ## 0.1.3
 
 - Save separate Seerr quality profiles and root folders for movie and TV requests in the card editor.

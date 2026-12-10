@@ -308,6 +308,53 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         result = await ReleaseSelections().search(Client(), 123, None, series_id=99)
         self.assertNotIn("token", result[0])
 
+    async def test_sonarr_season_search_uses_sonarr_mapping_and_grabs_the_selected_pack(self):
+        candidate = {"indexerId": 7, "title": "Season pack", "fullSeason": True, "episodeRequested": True, "mappedSeriesId": 42}
+        matches = {**candidate, "guid": "selected-guid", "seasonNumber": 4, "mappedEpisodeInfo": [{"id": 88, "seasonNumber": 2}]}
+        wrong_season = {**candidate, "guid": "other-season-guid", "seasonNumber": 2, "mappedSeasonNumber": 3}
+        wrong_series = {**candidate, "guid": "other-series-guid", "mappedSeriesId": 43, "seasonNumber": 2}
+        session = Session(Response([matches, wrong_season, wrong_series]), Response({}))
+        client = JsonClient(session, {"url": "http://sonarr.test", "api_key": "secret"}, "sonarr")
+        selections = ReleaseSelections()
+        rows = await selections.search(client, None, "admin", series_id=42, season_number=2)
+        self.assertEqual(session.calls[0][2]["params"], {"seriesId": 42, "seasonNumber": 2})
+        self.assertTrue(rows[0]["full_season"])
+        self.assertNotIn("selected-guid", json.dumps(rows))
+        self.assertNotIn("token", rows[1])
+        self.assertNotIn("token", rows[2])
+        await selections.grab(client, rows[0]["token"], "admin")
+        self.assertEqual(session.calls[1][0], "POST")
+        self.assertEqual(session.calls[1][2]["json"], {"guid": "selected-guid", "indexerId": 7, "seriesId": 42})
+
+    async def test_sonarr_episode_search_rejects_a_different_mapped_episode(self):
+        current = {"indexerId": 7, "mappedSeriesId": 42, "episodeRequested": True}
+        session = Session(Response([
+            {**current, "guid": "match", "mappedEpisodeInfo": [{"id": 89, "seasonNumber": 2}]},
+            {**current, "guid": "wrong", "mappedEpisodeInfo": [{"id": 90, "seasonNumber": 2}]},
+        ]), Response({}))
+        client = JsonClient(session, {"url": "http://sonarr.test", "api_key": "secret"}, "sonarr")
+        selections = ReleaseSelections()
+        rows = await selections.search(client, 89, "admin", series_id=42)
+        self.assertEqual(session.calls[0][2]["params"], {"episodeId": 89})
+        self.assertIn("token", rows[0])
+        self.assertNotIn("token", rows[1])
+        await selections.grab(client, rows[0]["token"], "admin")
+        self.assertEqual(session.calls[1][2]["json"], {"guid": "match", "indexerId": 7, "episodeId": 89})
+
+    async def test_season_zero_loads_specials_and_incomplete_searches_do_not_call_sonarr(self):
+        session = Session(Response([]))
+        client = JsonClient(session, {"url": "http://sonarr.test", "api_key": "secret"}, "sonarr")
+        selections = ReleaseSelections()
+        with self.assertRaises(MediaError):
+            await selections.search(client, None, "admin", season_number=1)
+        with self.assertRaises(MediaError):
+            await selections.search(client, 20, "admin", series_id=42, season_number=1)
+        with self.assertRaises(MediaError):
+            await selections.search(client, None, "admin", series_id=42)
+        self.assertEqual(session.calls, [])
+        self.assertEqual(await selections.search(client, None, "admin", series_id=42, season_number=0), [])
+        self.assertEqual(session.calls[0][2]["params"], {"seriesId": 42, "seasonNumber": 0})
+
     async def test_feed_download_goes_through_manager_and_reports_rejection(self):
         class Prowlarr:
             async def request(self, *args, **kwargs):

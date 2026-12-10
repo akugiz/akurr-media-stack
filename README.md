@@ -32,7 +32,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.3
+    - url: /akurr/akurr-card.js?v=0.1.4
       type: module
 ```
 
@@ -72,13 +72,15 @@ Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval, connec
 | Overview | Transfer statistics, free space on the qBittorrent download drive, combined queue count, active transfers, recent imports and popular movies |
 | qBittorrent | Status filters, name filtering, individual speeds, progress, ETA, ratios, pause/resume and lifetime traffic totals |
 | Radarr | Activity, movie library, downloaded file paths and formats, individual file deletion, and manual release search |
-| Sonarr | Activity, series library, missing/unmonitored/upcoming views, episode picker and manual release search |
+| Sonarr | Activity, series library, missing/unmonitored/upcoming views and manual release search for whole seasons or individual episodes |
 | Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
 | Torrent.ai | Movie/TV/Animacija feeds, seeder counts, details links, LT and tracker category filters, send to Radarr/Sonarr |
 
 Downloads from the release browser go to **Radarr or Sonarr**, which choose their configured download client and handle imports. First add and monitor the movie or series, for example through Seerr. The manager can reject a release because of monitoring, quality, language or other rules. For animation, choose whether the release belongs to a movie or series.
 
 In **Radarr → Library**, open a movie to see its downloaded files, quality, size, video and audio details, and Radarr path. **Delete file** asks you to review the individual file before Radarr removes it. The movie stays in your library. In **Find releases**, sort by seeders or manager order and choose which indexers to show.
+
+In **Sonarr → Library**, open a series and select **Find releases**. Choose a season, then use **Search full season** for season packs or **Search episode** beside an episode. **Release type** lets you see other results from Sonarr, and the seeder sort and indexer filters work for both searches.
 
 Only Home Assistant administrators can pause or resume torrents, grab releases, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
 

@@ -241,3 +241,62 @@ test("sorting and filtering releases keeps each download tied to its original re
   assert.match(markup, /2 of 4 releases/);
   assert.deepEqual([...markup.matchAll(/data-action="grab-release" data-index="(\d+)"/g)].map(match => Number(match[1])), [3, 1]);
 });
+
+test("Sonarr opens either a season-pack search or a single-episode search from the selected season", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const change = (field, value) => card._change({target: {dataset: {change: field}, value}});
+  try {
+    await card._loadLibrary("sonarr");
+    const [show] = card._libraries.sonarr;
+    const searches = [];
+    const callWS = card._hass.callWS;
+    card._hass.callWS = message => {
+      if (message.kind === "releases") searches.push(message);
+      return callWS(message);
+    };
+
+    await card._openLibrary(show, "sonarr");
+    assert.match(card.shadowRoot.innerHTML, /Find releases/);
+    await click("find-library-releases");
+    assert.match(card.shadowRoot.innerHTML, /Choose a season or episode/);
+    assert.match(card.shadowRoot.innerHTML, /data-episode-id="100"/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-episode-id="200"/);
+    change("sonarr-season", "2");
+    assert.match(card.shadowRoot.innerHTML, /Search full season/);
+    assert.match(card.shadowRoot.innerHTML, /data-episode-id="201"/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-episode-id="100"/);
+
+    await click("season-releases");
+    assert.deepEqual(searches[0], {
+      type: "akurr/data", entry_id: "akurr-demo", kind: "releases", service: "sonarr",
+      series_id: show.id, season_number: 2,
+    });
+    assert.match(card.shadowRoot.innerHTML, /Season 2 · 1 of 2 releases/);
+    assert.match(card.shadowRoot.innerHTML, /S02\.COMPLETE/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /S02E01\.1080p/);
+    change("release-type", "all");
+    assert.match(card.shadowRoot.innerHTML, /S02E01\.1080p/);
+    assert.match(card.shadowRoot.innerHTML, /Sort releases/);
+    assert.match(card.shadowRoot.innerHTML, /Indexers/);
+
+    click("back-sonarr-picker");
+    assert.equal(card._dialog.seasonNumber, 2);
+    await click("episode-releases", {episodeId: "201"});
+    assert.deepEqual(searches[1], {
+      type: "akurr/data", entry_id: "akurr-demo", kind: "releases", service: "sonarr",
+      series_id: show.id, media_id: 201,
+    });
+    assert.match(card.shadowRoot.innerHTML, /S02E02\.1080p/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /S02\.COMPLETE/);
+
+    click("back-sonarr-picker");
+    change("sonarr-season", "0");
+    assert.match(card.shadowRoot.innerHTML, /Search specials/);
+    await click("season-releases");
+    assert.equal(searches[2].season_number, 0);
+    assert.match(card.shadowRoot.innerHTML, /Specials · 1 release ·/);
+  } finally {
+    card.disconnectedCallback();
+  }
+});

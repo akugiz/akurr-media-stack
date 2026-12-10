@@ -116,6 +116,30 @@ async def delete_movie_file(client, movie_id, file_id, revision):
     await client.request("DELETE", f"moviefile/{file_id}", timeout=60)
 
 
+def _sonarr_matches(release, series_id, episode_id, season_number):
+    if release.get("mappedSeriesId") not in (None, 0, series_id) or release.get("episodeRequested") is False:
+        return False
+    mapped = [episode for episode in release.get("mappedEpisodeInfo") or [] if isinstance(episode, dict)]
+    if season_number is None:
+        episode_ids = release.get("episodeIds") or [episode["id"] for episode in mapped if "id" in episode]
+        return not episode_ids or episode_id in episode_ids
+
+    # Use Sonarr's mapped episode data first because scene numbering can differ.
+    mapped_seasons = {episode["seasonNumber"] for episode in mapped if type(episode.get("seasonNumber")) is int}
+    if mapped_seasons:
+        return season_number in mapped_seasons
+    mapped_season = release.get("mappedSeasonNumber")
+    if type(mapped_season) is int and mapped_season >= 0:
+        return season_number == mapped_season
+    parsed_seasons = release.get("seasonNumbers") or []
+    if parsed_seasons:
+        return season_number in parsed_seasons
+    parsed_season = release.get("seasonNumber")
+    if type(parsed_season) is int and parsed_season >= 0:
+        return season_number == parsed_season
+    return release.get("episodeRequested") is True
+
+
 class ReleaseSelections:
     """Bind short-lived opaque download selections to a user and manager."""
 
@@ -129,30 +153,41 @@ class ReleaseSelections:
         if len(self.tokens) > 2000:
             self.tokens = dict(list(self.tokens.items())[-1000:])
 
-    async def search(self, client, media_id, user_id, series_id=None):
-        field = "episodeId" if client.service == "sonarr" else "movieId"
-        rows = await client.request("GET", "release", params={field: media_id}, timeout=90)
+    async def search(self, client, media_id, user_id, series_id=None, *, season_number=None):
+        if season_number is not None:
+            if (client.service != "sonarr" or media_id is not None or type(series_id) is not int
+                    or series_id < 1 or type(season_number) is not int or season_number < 0):
+                raise MediaError("Choose one Sonarr series and season to search.")
+            params = {"seriesId": series_id, "seasonNumber": season_number}
+            grab_target = {"seriesId": series_id}
+        else:
+            if type(media_id) is not int or media_id < 1:
+                raise MediaError("Choose a movie or episode to search.")
+            field = "episodeId" if client.service == "sonarr" else "movieId"
+            params = grab_target = {field: media_id}
+        rows = await client.request("GET", "release", params=params, timeout=90)
+        if not isinstance(rows, list):
+            raise MediaError("The manager returned an invalid release list.")
         self.prune()
         result = []
         for raw in rows:
+            if not isinstance(raw, dict):
+                continue
             row = {k: raw.get(k) for k in ("title", "indexer", "protocol", "size", "seeders", "leechers", "ageHours", "rejected")}
             row["quality"] = ((raw.get("quality") or {}).get("quality") or {}).get("name")
-            row["languages"] = [l.get("name") for l in raw.get("languages", []) if l.get("name")]
+            row["languages"] = [l.get("name") for l in raw.get("languages") or [] if l.get("name")]
             # Do not forward URLs, passkeys, or raw diagnostic objects from a tracker.
-            row["rejections"] = [r for r in raw.get("rejections", []) if isinstance(r, str)
+            row["rejections"] = [r for r in raw.get("rejections") or [] if isinstance(r, str)
                                  and "://" not in r and not any(k in r.lower() for k in ("apikey", "passkey", "token="))]
-            matches = True
             if client.service == "sonarr":
-                matches = raw.get("mappedSeriesId") in (None, 0, series_id) and raw.get("episodeRequested") is not False
-                if raw.get("episodeIds"):
-                    matches = matches and media_id in raw["episodeIds"]
+                matches = _sonarr_matches(raw, series_id, media_id, season_number)
                 row["full_season"] = bool(raw.get("fullSeason"))
             else:
                 matches = raw.get("mappedMovieId") in (None, 0, media_id)
             if user_id and raw.get("guid") and raw.get("indexerId") and matches:
                 token = secrets.token_urlsafe(24)
-                self.tokens[token] = (monotonic() + 600, user_id, client.service,
-                                      {"guid": raw["guid"], "indexerId": raw["indexerId"], field: media_id})
+                payload = {"guid": raw["guid"], "indexerId": raw["indexerId"], **grab_target}
+                self.tokens[token] = (monotonic() + 600, user_id, client.service, payload)
                 row["token"] = token
             result.append(row)
         return result

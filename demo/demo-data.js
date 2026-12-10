@@ -48,6 +48,25 @@ const demoReleases=[
   {title:"1080p.BluRay.x265.AAC5.1-LT.EN",indexer:"Torrent.ai",quality:"Bluray-1080p",size:3.1*GiB,seeders:42,protocol:"torrent",rejected:false,token:"demo-accepted-release-token-02"},
   {title:"2160p.UHD.BluRay.REMUX.DTS-HD",indexer:"Torrent.ai",quality:"Remux-2160p",size:57*GiB,seeders:12,protocol:"torrent",rejected:true,rejections:["Quality is not allowed in the selected profile."],token:"demo-rejected-release-token-03"},
 ];
+const demoEpisodes = [
+  {id: 90, season: 0, episode: 1, title: "Behind the scenes", has_file: false, monitored: false},
+  ...[1, 2].flatMap(season => Array.from({length: 5}, (_, i) => ({
+    id: season * 100 + i, season, episode: i + 1,
+    title: season === 1 && i === 0 ? "Pilot" : `Episode ${i + 1}`,
+    has_file: i < 3, monitored: true,
+  }))),
+];
+
+function demoSonarrReleases(message) {
+  const episode = demoEpisodes.find(row => row.id === message.media_id);
+  const season = message.season_number ?? episode?.season;
+  if (season == null) return [];
+  const label = `S${String(season).padStart(2, "0")}`;
+  const episodeLabel = `E${String(episode?.episode || 1).padStart(2, "0")}`;
+  const single = {...demoReleases[0], title: `${label}${episodeLabel}.1080p.WEB-DL`, token: `demo-sonarr-episode-${label}${episodeLabel}`, full_season: false};
+  const pack = {...demoReleases[1], title: `${label}.COMPLETE.1080p.WEB-DL`, token: `demo-sonarr-season-pack-${label}`, full_season: true};
+  return season > 0 ? [single, pack] : [single];
+}
 
 export function createDemoHass(){
   let role="admin";
@@ -98,8 +117,8 @@ export function createDemoHass(){
           };
         }
         if(message.kind==="ratings")return {criticsScore:91,audienceScore:94};
-        if(message.kind==="episodes")return Array.from({length:10},(_,i)=>({id:i+100,season:1,episode:i+1,title:i===0?"Pilot":`Episode ${i+1}`,has_file:i<3,monitored:true}));
-        if(message.kind==="releases")return structuredClone(demoReleases);
+        if(message.kind==="episodes")return structuredClone(demoEpisodes);
+        if(message.kind==="releases")return structuredClone(message.service === "sonarr" ? demoSonarrReleases(message) : demoReleases);
       }
       if(message.type==="akurr/action"){
         if(role!=="admin"&&!(message.action==="request"&&role==="requester"))throw new Error("You do not have permission for this action.");

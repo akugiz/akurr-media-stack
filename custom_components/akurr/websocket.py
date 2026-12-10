@@ -73,6 +73,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("media_type"): vol.In(("movie", "tv")),
     vol.Optional("media_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
     vol.Optional("series_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+    vol.Optional("season_number"): vol.All(int, vol.Range(min=0)),
     vol.Optional("is_4k", default=False): bool,
 })
 @websocket_api.async_response
@@ -92,9 +93,9 @@ async def ws_data(hass, connection, msg):
                       "results": [item for raw in data.get("results", []) if (item := media_result(raw))]}
         elif kind == "releases":
             result = await coordinator.selections.search(
-                coordinator.client(msg["service"]), msg["media_id"],
+                coordinator.client(msg["service"]), msg.get("media_id"),
                 connection.user.id if permissions(coordinator, connection.user)["manage"] else None,
-                msg.get("series_id"),
+                msg.get("series_id"), season_number=msg.get("season_number"),
             )
         elif kind == "request_options":
             if not permissions(coordinator, connection.user)["request"]:
