@@ -524,7 +524,8 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         return self.monitor_type(self.hass, coordinator, self.store)
 
     async def test_movie_import_notification_survives_restart_and_retries_only_the_other_phone(self):
-        movie = {"id": 17, "title": "Example movie", "year": 2024}
+        poster = "https://images.test/movie.jpg"
+        movie = {"id": 17, "title": "Example movie", "year": 2024, "remotePoster": poster}
         old_import = {"id": 1, "movieId": 17, "movie": movie, "eventType": 3,
                       "date": (self.enabled - timedelta(minutes=3)).isoformat()}
         imported = {**old_import, "id": 2, "date": (self.enabled + timedelta(seconds=30)).isoformat()}
@@ -541,6 +542,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((domain, service), ("notify", "mobile_app_phone"))
         self.assertEqual(notice["message"], "Example movie (2024)")
         self.assertEqual(notice["title"], "Movie ready")
+        self.assertEqual(notice["data"]["image"], poster)
         self.assertEqual(session.calls[1][2]["params"]["eventType"], 3)
         self.assertTrue(session.calls[1][1].endswith("/history/since"))
         self.assertEqual(len(self.saved["pending"]), 1)
@@ -550,13 +552,15 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         await restarted.async_poll(self.enabled + timedelta(minutes=2))
         self.assertEqual(self.send.await_count, 2)
         self.assertEqual(self.send.await_args.args[1], "mobile_app_tablet")
-        self.assertEqual(self.send.await_args.args[2]["data"]["tag"], notice["data"]["tag"])
+        self.assertEqual(self.send.await_args.args[2]["data"], notice["data"])
         self.assertEqual(self.saved["pending"], [])
         self.assertEqual(self.saved["services"]["radarr"]["missing"], [])
 
     async def test_missing_episodes_confirm_files_and_alert_once_when_history_arrives_later(self):
+        poster = "https://images.test/show.jpg"
+        series = {"title": "Example show", "images": [{"coverType": "poster", "remoteUrl": poster}]}
         episode = {"id": 21, "seasonNumber": 1, "episodeNumber": 2, "title": "The missing chapter",
-                   "hasFile": True, "series": {"title": "Example show"}}
+                   "hasFile": True, "series": series}
         showed_file = {"id": 20, "episodeId": 21, "eventType": "downloadFolderImported", "episode": episode,
                        "series": episode["series"], "date": (self.enabled + timedelta(minutes=3)).isoformat()}
         another_import = {**showed_file, "id": 22, "episodeId": 23, "episode": {**episode, "episodeNumber": 3}}
@@ -576,14 +580,17 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.send.assert_not_awaited()
         await monitor.async_poll(self.enabled + timedelta(minutes=3))
         self.assertEqual(self.send.await_args.args[2]["message"], "Example show · S01E02 · The missing chapter")
+        self.assertEqual(self.send.await_args.args[2]["data"]["image"], poster)
         self.assertEqual(session.calls[6][2]["params"]["episodeIds"], [21, 22])
         await monitor.async_poll(self.enabled + timedelta(minutes=4))
         self.assertEqual(self.send.await_count, 2)
         self.assertIn("S01E03", self.send.await_args.args[2]["message"])
         self.assertNotIn("S01E02", self.send.await_args.args[2]["message"])
+        self.assertEqual(self.send.await_args.args[2]["data"]["image"], poster)
 
     async def test_missing_movie_becomes_ready_through_a_library_scan(self):
-        movie = {"id": 17, "title": "Previously missing", "year": 2024, "has_file": False}
+        poster = "https://images.test/new-movie.jpg"
+        movie = {"id": 17, "title": "Previously missing", "year": 2024, "has_file": False, "poster": poster}
         client = JsonClient(Session(Response([]), Response([])), {"url": "http://radarr.test"}, "radarr")
         library = AsyncMock(side_effect=[[movie], [{**movie, "has_file": True}]])
         self.options["notify_phones"] = ["arbitrary_action", "mobile_app_phone"]
@@ -594,10 +601,27 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.send.assert_awaited_once()
         self.assertEqual(self.send.await_args.args[1], "mobile_app_phone")
         self.assertIn("Previously missing", self.send.await_args.args[2]["message"])
+        self.assertEqual(self.send.await_args.args[2]["data"]["image"], poster)
         self.options["notify_movies"] = False
         await monitor.async_poll(self.enabled + timedelta(minutes=4))
         self.assertEqual(library.await_count, 2)
         self.send.assert_awaited_once()
+
+    def test_grouped_notices_attach_only_a_shared_usable_cover(self):
+        from akurr_test.notifications import _phone_notice, _ready_movie
+
+        cover = "https://images.test/show.jpg"
+        first = {"label": "Example show · S01E01", "poster": cover}
+        second = {"label": "Example show · S01E02", "poster": cover}
+        phones, now = ["mobile_app_phone"], self.enabled.timestamp()
+        grouped = _phone_notice("sonarr", {1: first, 2: second}, phones, now)
+        self.assertEqual(grouped["image"], cover)
+        other = _ready_movie({
+            "title": "No cover", "poster": "https://images.test/movie.jpg?api_key=private", "images": [None],
+        })
+        self.assertIsNone(other["poster"])
+        self.assertNotIn("image", _phone_notice("radarr", {1: other}, phones, now))
+        self.assertNotIn("image", _phone_notice("sonarr", {1: first, 2: other}, phones, now))
 
 
 class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):

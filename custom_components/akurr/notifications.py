@@ -12,6 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .api import MediaError
 from .const import DOMAIN
+from .models import poster_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,7 +57,8 @@ def _ready_movie(movie):
     if not isinstance(title, str) or not title.strip():
         return None
     year = movie.get("year")
-    return f"{title.strip()} ({year})" if type(year) is int and year > 0 else title.strip()
+    label = f"{title.strip()} ({year})" if type(year) is int and year > 0 else title.strip()
+    return {"label": label, "poster": poster_url(movie) or poster_url({"remotePoster": movie.get("poster")})}
 
 
 def _ready_episode(episode, series):
@@ -66,7 +68,8 @@ def _ready_episode(episode, series):
     season, number = episode.get("seasonNumber"), episode.get("episodeNumber")
     code = f"S{season:02}E{number:02}" if type(season) is int and type(number) is int else ""
     name = episode.get("title")
-    return " · ".join(part for part in (title.strip(), code, name) if isinstance(part, str) and part.strip())
+    label = " · ".join(part for part in (title.strip(), code, name) if isinstance(part, str) and part.strip())
+    return {"label": label, "poster": poster_url(series)}
 
 
 async def _read_imports(client, state, since, now):
@@ -96,9 +99,9 @@ async def _read_imports(client, state, since, now):
         media_id = row.get("movieId" if movies else "episodeId")
         if type(media_id) is not int or media_id <= 0:
             continue
-        label = _ready_movie(row.get("movie") or {}) if movies else _ready_episode(row.get("episode") or {}, row.get("series") or {})
-        if label:
-            ready[media_id] = label
+        item = _ready_movie(row.get("movie") or {}) if movies else _ready_episode(row.get("episode") or {}, row.get("series") or {})
+        if item:
+            ready[media_id] = item
     return ready, {"history_checked": now, "history_ids": sorted(retained)}
 
 
@@ -128,8 +131,8 @@ async def _read_missing(coordinator, service, previously_missing):
                 continue
             if not movie["has_file"]:
                 missing.add(media_id)
-            elif media_id in previously_missing and (label := _ready_movie(movie)):
-                ready[media_id] = label
+            elif media_id in previously_missing and (item := _ready_movie(movie)):
+                ready[media_id] = item
         return ready, missing
 
     client = coordinator.client(service)
@@ -148,23 +151,27 @@ async def _read_missing(coordinator, service, previously_missing):
             raise MediaError("Sonarr returned invalid episode details.")
         for row in rows:
             if (isinstance(row, dict) and row.get("id") in ids and row.get("hasFile") is True
-                    and (label := _ready_episode(row, row.get("series") or {}))):
-                ready[row["id"]] = label
+                    and (item := _ready_episode(row, row.get("series") or {}))):
+                ready[row["id"]] = item
     return ready, missing
 
 
 def _phone_notice(service, titles, phones, now):
     singular, plural = ("Movie", "movies") if service == "radarr" else ("TV episode", "TV episodes")
-    items = sorted(titles.values(), key=str.casefold)
+    items = sorted(titles.values(), key=lambda item: item["label"].casefold())
     count = len(items)
     title = f"{singular} ready" if count == 1 else f"{count} {plural} ready"
-    lines = items[:5]
+    lines = [item["label"] for item in items[:5]]
     if count > 5:
         lines.append(f"And {count - 5} more")
-    return {
+    notice = {
         "title": title, "message": "\n".join(lines), "phones": phones,
         "tag": f"akurr-{uuid4().hex}", "created": now,
     }
+    cover = items[0]["poster"]
+    if cover and all(item["poster"] == cover for item in items):
+        notice["image"] = cover
+    return notice
 
 
 class ImportNotifications:
@@ -210,12 +217,12 @@ class ImportNotifications:
 
         # A library scan can see a file just before the matching history row arrives.
         recent = {key: when for key, when in state.get("added", {}).items() if when >= now - 2 * _MISSING_INTERVAL}
-        ready = {media_id: title for media_id, title in imports.items() if str(media_id) not in recent}
+        ready = {media_id: item for media_id, item in imports.items() if str(media_id) not in recent}
         for media_id in imports:
             recent.pop(str(media_id), None)
-        for media_id, title in added.items():
+        for media_id, item in added.items():
             if media_id not in imports:
-                ready[media_id] = title
+                ready[media_id] = item
                 recent[str(media_id)] = now
         updated["added"] = recent
         return updated, ready
@@ -257,6 +264,9 @@ class ImportNotifications:
         remaining = []
         for job in state["pending"]:
             retry = []
+            data = {"tag": job["tag"]}
+            if cover := job.get("image"):
+                data["image"] = cover
             for phone in job["phones"]:
                 if self._settings() != settings:
                     return
@@ -265,7 +275,7 @@ class ImportNotifications:
                     continue
                 try:
                     await self._hass.services.async_call("notify", phone, {
-                        "title": job["title"], "message": job["message"], "data": {"tag": job["tag"]},
+                        "title": job["title"], "message": job["message"], "data": data.copy(),
                     }, blocking=True)
                 except HomeAssistantError as err:
                     retry.append(phone)

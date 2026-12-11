@@ -24,7 +24,12 @@ def public_url(value, *, tracker_only=False):
 
 def poster_url(media):
     candidates = [media.get("remotePoster")]
-    candidates.extend(image.get("remoteUrl") for image in media.get("images") or [] if image.get("coverType") == "poster")
+    images = media.get("images")
+    if isinstance(images, list):
+        candidates.extend(
+            image.get("remoteUrl") for image in images
+            if isinstance(image, dict) and image.get("coverType") == "poster"
+        )
     return next((url for value in candidates if (url := public_url(value)) and not urlsplit(url).query), None)
 
 

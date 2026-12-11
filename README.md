@@ -34,7 +34,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.18
+    - url: /akurr/akurr-card.js?v=0.1.19
       type: module
 ```
 
@@ -91,6 +91,8 @@ In **Edit card → Jellyfin → Continue Watching**, choose the Jellyfin profile
 Open **Settings → Devices & services → Akurr → Configure** and select the phones that should receive alerts. Use **Movies ready** and **Episodes ready** to choose which alerts each selected phone gets. The phones must have the Home Assistant Companion App connected and notifications enabled.
 
 Akurr checks Radarr and Sonarr for successful imports about once a minute. It also checks for previously missing files that appear during a library scan. Alerts run through Home Assistant while the dashboard is closed, and several titles found in one check are grouped.
+
+Expand the phone notification to see the movie or series cover when it is available. A grouped alert includes the cover when the titles share one.
 
 ## Pages and actions
 

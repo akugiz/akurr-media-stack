@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.19
+
+- Include movie and series covers in phone notifications when artwork is available.
+
 ## 0.1.18
 
 - Add optional Companion App phone alerts for successful Radarr movie and Sonarr episode imports.
