@@ -35,6 +35,25 @@ const shows=[
   {id:2316,title:"The Office",year:"2005",poster:image("7DJKHzAi83BmQrWLrYYOqcoKfhN.jpg"),rating:8.6,overview:"Everyday life inside a paper company's very ordinary office."},
   {id:95396,title:"Severance",year:"2022",poster:image("pPHpeI2X1qEd1CS1SeyrdhZ4qnT.jpg"),rating:8.7,overview:"A team of office workers discover the truth behind a procedure that divides work and personal memories."},
 ].map(m=>({...m,media_type:"tv",media_status:m.media_status||1}));
+const demoJellyfinProfile = {id: "c".repeat(32), name: "Erin"};
+const demoJellyfinTvLibrary = {id: "d".repeat(32), name: "TV shows"};
+const demoJellyfinId = number => number.toString(16).padStart(32, "0");
+const demoJellyfinShows = shows.map((show, index) => {
+  return {
+    ...show, id: demoJellyfinId(100 + index), library_id: demoJellyfinTvLibrary.id,
+    genre_ids: [demoJellyfinGenres[2].id], genres: ["Drama"],
+    seasons: [1, 2].map(number => ({id: demoJellyfinId(1000 + index * 10 + number), name: `Season ${number}`, number})),
+  };
+});
+function demoJellyfinEpisodes(show, season) {
+  const episodeIdBase = Number.parseInt(show.id, 16) * 100 + season.number * 10;
+  const names = show.title === "Breaking Bad" && season.number === 1 ? ["Pilot", "Cat’s in the Bag…", "…And the Bag’s in the River"] :
+    ["Episode 1", "Episode 2", "Episode 3"];
+  return names.map((title, index) => ({
+    id: demoJellyfinId(episodeIdBase + index),
+    title, media_type: "tv", series: show.title, season_number: season.number, episode_number: index + 1, poster: show.poster,
+  }));
+}
 const now=Date.now();
 const ago=m=>new Date(now-m*60000).toISOString();
 const torrent=(n,title,progress,speed,group="downloading",category="movies")=>({hash:String(n).repeat(40),name:title,progress,size:(n+4)*GiB,downloaded:(n+4)*GiB*progress,uploaded:GiB,dlspeed:speed,upspeed:85*1024,eta:progress===1?8640000:Math.round((1-progress)*(n+4)*GiB/(speed||1)),ratio:.32*n,num_seeds:24+n*4,num_leechs:3,category,state:group==="seeding"?"uploading":group==="paused"?"stoppedDL":"downloading",group});
@@ -149,17 +168,38 @@ export function createDemoHass(){
         if (message.kind.startsWith("jellyfin_") || message.kind === "tv_player_options") {
           if (role !== "admin") throw new Error("The Jellyfin library is available to allowed viewers.");
           if (message.kind === "tv_player_options") return {players: [{id: "demo-tv", name: "Living room TV"}], tvs: []};
-          if (message.kind === "jellyfin_options") return {libraries: demoJellyfinLibraries, genres: demoJellyfinGenres};
+          if (message.kind === "jellyfin_options") return {
+            libraries: message.media_type === "tv" ? [demoJellyfinTvLibrary] : demoJellyfinLibraries,
+            genres: demoJellyfinGenres,
+          };
           if (message.kind === "jellyfin_movie") return demoJellyfinMovies.find(movie => movie.id === message.jellyfin_item);
+          if (message.kind === "jellyfin_resume_users") return [demoJellyfinProfile];
+          if (message.kind === "jellyfin_resume") {
+            if (message.jellyfin_profile !== demoJellyfinProfile.id) return [];
+            const show = demoJellyfinShows[0];
+            return [
+              {...demoJellyfinMovies[0], played_seconds: 2700, progress: 27},
+              {...demoJellyfinEpisodes(show, show.seasons[0])[0], played_seconds: 720, progress: 26},
+            ];
+          }
+          if (["jellyfin_show", "jellyfin_episodes", "jellyfin_next_episode"].includes(message.kind)) {
+            const show = demoJellyfinShows.find(item => item.id === message.jellyfin_item);
+            if (!show) throw new Error("This series is unavailable.");
+            if (message.kind === "jellyfin_show") return show;
+            if (message.kind === "jellyfin_next_episode") return demoJellyfinEpisodes(show, show.seasons[0])[1];
+            const season = show.seasons.find(item => item.id === message.jellyfin_season);
+            return season ? demoJellyfinEpisodes(show, season) : [];
+          }
+          const tv = message.kind === "jellyfin_shows";
           const query = message.movie_query.trim().toLowerCase();
-          const rows = demoJellyfinMovies.filter(movie => movie.title.toLowerCase().includes(query) &&
+          const rows = (tv ? demoJellyfinShows : demoJellyfinMovies).filter(movie => movie.title.toLowerCase().includes(query) &&
             (!message.library_id || movie.library_id === message.library_id) &&
             (!message.genre_id || movie.genre_ids.includes(message.genre_id)));
           if (message.movie_sort === "rating") rows.sort((a, b) => b.rating - a.rating);
           else if (message.movie_sort === "year") rows.sort((a, b) => Number(b.year) - Number(a.year));
           else if (message.movie_sort === "title") rows.sort((a, b) => a.title.localeCompare(b.title));
           const offset = message.offset || 0, page_size = 48;
-          return {movies: rows.slice(offset, offset + page_size), total: rows.length, offset, page_size};
+          return {[tv ? "shows" : "movies"]: rows.slice(offset, offset + page_size), total: rows.length, offset, page_size};
         }
         if (message.kind === "playback_sessions") {
           if (role !== "admin") throw new Error("Playback is available to allowed viewers.");

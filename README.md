@@ -34,7 +34,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.16
+    - url: /akurr/akurr-card.js?v=0.1.17
       type: module
 ```
 
@@ -61,7 +61,7 @@ tv_root_folder: /data/media/tv
 | Seerr | Base URL and API key; optional numeric Seerr user ID | Popular titles, search, details, ratings, quality/folder choices, season and 4K requests |
 | Prowlarr | Base URL, API key and numeric Torrent.ai/Torrent.LT indexer ID | Movie, TV and animation feeds with LT and native tracker category filters |
 | Jellystat 1.x | Base URL and a Jellystat API key | Live Jellyfin streams and recent watch history |
-| Jellyfin | Server base URL and a key from Jellyfin Dashboard → API Keys | Browse the complete movie library and start a movie in a connected Jellyfin app |
+| Jellyfin | Server base URL and a key from Jellyfin Dashboard → API Keys | Browse movies and TV shows, continue watching, and control playback in a connected Jellyfin app |
 
 The Prowlarr indexer ID is the number immediately before `/api` in its copied Torznab feed URL. Enter the base server URL separately; do not paste a private feed URL into the card.
 
@@ -69,12 +69,12 @@ For an existing reverse proxy, include its service path, for example `https://ex
 
 Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval, connections and request permissions. A blank optional secret field keeps the existing value. Deselect a service to remove its connection. Multiple Akurr entries are supported; select one in the card editor.
 
-## Jellyfin movie library and Play on TV
+## Jellyfin library and Play on TV
 
 1. In **Settings → Devices & services → Akurr → Reconfigure**, enable **Jellyfin (Library & Play on TV)**. Enter the Jellyfin server URL and an API key from **Jellyfin Dashboard → API Keys**. If Jellyfin is already connected in Akurr, open the new **Jellyfin** tab.
 2. Open the Jellyfin app on the TV and sign in to that server. In **Edit card → Jellyfin → Play on TV**, select the TV under **Jellyfin device**. Use **Refresh devices** after opening the app.
 3. If you've paired an LG TV with the **LG webOS TV** integration, select it and its Jellyfin app source in the same card settings. From standby, Akurr uses the TV's Home Assistant power action, waits for the TV to finish starting, and opens Jellyfin. Verify that the TV's **Turn on** button in Home Assistant works with your Wake on LAN automation.
-4. Open a movie in the **Jellyfin** tab and press **Play on TV**. You can also play downloaded movies from **Radarr → Library** or **Discover**. If those tabs find several copies in Jellyfin, choose the one you want.
+4. Open a movie in the **Jellyfin** tab and press **Play on TV**, or choose **TV shows**, open a series and pick an episode. Shows imported by Sonarr appear here after Jellyfin scans the TV library. You can also play downloaded movies from **Radarr → Library** or **Discover**. If those tabs find several copies in Jellyfin, choose the one you want.
 
 In **Edit card → Jellyfin → Play on TV**, use **Wake TV when playing** to control automatic power-on. With wake enabled, choose a **Wake automation** such as **Wake LG TV**. Akurr runs the enabled automation with its conditions checked. Choose **Use TV power action** to send Home Assistant's usual power-on request to a paired LG. For other TVs, choose an automation that turns on the TV and opens Jellyfin.
 
@@ -82,7 +82,9 @@ Use **All movies** to browse the full catalogue. Search by title, filter by Jell
 
 Under **Edit card → Jellyfin → Library categories**, customize the shortcuts above the library. You can add, rename, reorder, and remove shortcuts. Each shortcut can filter by library, genre, or both. These settings are saved with that card.
 
-Administrators can browse the movie library by default. Choose **Allowed movie library viewers** under Jellyfin's Akurr setup to share library access with other Home Assistant accounts. The **Tab visibility** setting controls whether the tab appears on an individual card. Play on TV requires administrator access and a Jellyfin app that supports remote playback. Open the TV app manually when automatic app launch is disabled.
+Administrators can browse the library by default. Choose **Allowed library viewers** under Jellyfin's Akurr setup to share library access with other Home Assistant accounts. The **Tab visibility** setting controls whether the tab appears on an individual card. Play on TV requires administrator access and a Jellyfin app that supports remote playback. Open the TV app manually when automatic app launch is disabled.
+
+In **Edit card → Jellyfin → Continue Watching**, choose the Jellyfin profile you use on the TV. Home Assistant administrators can see its in-progress movies and episodes on **Overview** and **Jellyfin**. Open a title and select **Resume on TV** to start from its saved position. A series can also show **Play next episode** for the selected profile.
 
 ## Pages and actions
 
@@ -93,7 +95,7 @@ Administrators can browse the movie library by default. Choose **Allowed movie l
 | Radarr | Activity, movie library, downloaded file paths and formats, individual file deletion, and manual release search |
 | Sonarr | Activity, series library, missing/unmonitored/upcoming views and manual release search for whole seasons or individual episodes |
 | Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
-| Jellyfin | Full movie library, filters, editable category shortcuts, movie details and Play on TV |
+| Jellyfin | Movies, TV shows, season and episode browsing, filters, movie category shortcuts, Continue Watching and Play on TV |
 | Torrent.ai | Movie/TV/Animacija feeds, seeder counts, details links, LT and tracker category filters, send to Radarr/Sonarr |
 | Playback | Current title and device, playback position, cover art, individual audio and video modes, stream bitrate, encoder speed, and recent watch history |
 

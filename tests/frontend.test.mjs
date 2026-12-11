@@ -130,6 +130,11 @@ test("the playback editor saves wake settings and keeps the automation when wake
 
   editor._change({target: {dataset: {key: "wake_tv_on_play"}, type: "checkbox", checked: true}});
   assert.match(editor.shadowRoot.innerHTML, /value="automation[.]wake_lg_tv" selected/);
+  assert.match(editor.shadowRoot.innerHTML, /data-key="jellyfin_resume_profile"[\s\S]*Erin/);
+  editor._change({target: {dataset: {key: "jellyfin_resume_profile"}, value: "c".repeat(32)}});
+  assert.equal(saved.jellyfin_resume_profile, "c".repeat(32));
+  editor._change({target: {dataset: {key: "jellyfin_resume_profile"}, value: ""}});
+  assert.equal(saved.jellyfin_resume_profile, undefined);
 });
 
 test("the production card renders every service page and the full libraries",async()=>{
@@ -174,6 +179,59 @@ test("Jellyfin category filters open movie details and play the library item", a
     assert.equal(state.page.total, 8);
     assert.equal(state.libraryId, "");
     assert.equal(state.genreId, "");
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
+test("Jellyfin browses TV seasons, plays the next episode and resumes the chosen profile", async () => {
+  const card = await connectedCard();
+  const profile = "c".repeat(32);
+  const playback = [];
+  const callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.action === "play_on_tv") playback.push(message);
+    return callWS(message);
+  };
+  const click = dataset => card._click({target: {closest: () => ({dataset})}});
+  card.setConfig({default_page: "radarr", jellyfin_device_id: "demo-tv", jellyfin_resume_profile: profile});
+  try {
+    card._nav("jellyfin");
+    const movieLibrary = card._jellyfinLibrary;
+    movieLibrary.query = "Interstellar";
+    await card._loadJellyfinPage();
+    assert.equal(movieLibrary.page.movies[0].title, "Interstellar");
+
+    click({action: "jellyfin-view", mediaType: "tv"});
+    await card._loadJellyfinPage();
+    assert.match(card.shadowRoot.innerHTML, /Search Jellyfin TV shows/);
+    const show = card._jellyfinLibrary.page.shows.find(row => row.title === "Breaking Bad");
+    await click({action: "jellyfin-show", itemId: show.id});
+    const dialog = card._dialog;
+    await card._change({target: {dataset: {change: "jellyfin-season"}, value: dialog.details.seasons[1].id}});
+    assert.equal(dialog.episodes[0].season_number, 2);
+    assert.match(card.shadowRoot.innerHTML, /Play next episode/);
+    await click({action: "jellyfin-play-episode", itemId: dialog.nextEpisode.id});
+    assert.equal(playback[0].jellyfin_item, dialog.nextEpisode.id);
+    assert.equal(playback[0].media_type, "tv");
+    assert.equal(playback[0].jellyfin_profile, undefined);
+    await click({action: "jellyfin-play-episode", itemId: dialog.episodes[0].id});
+    assert.equal(playback[1].jellyfin_item, dialog.episodes[0].id);
+    card._closeDialog();
+
+    click({action: "jellyfin-view", mediaType: "movie"});
+    assert.equal(card._jellyfinLibrary.query, "Interstellar");
+    card._nav("overview");
+    assert.match(card.shadowRoot.innerHTML, /Continue Watching/);
+    const resume = card._jellyfinResume.items.find(item => item.media_type === "tv");
+    click({action: "jellyfin-resume", itemId: resume.id});
+    assert.match(card.shadowRoot.innerHTML, /Resume on TV/);
+    await card._playOnTv();
+    assert.equal(playback[2].jellyfin_item, resume.id);
+    assert.equal(playback[2].jellyfin_profile, profile);
+    assert.equal(playback[2].media_type, "tv");
+    card._hass.setRole("viewer");
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Continue Watching|Resume on TV/);
   } finally {
     card.disconnectedCallback();
   }

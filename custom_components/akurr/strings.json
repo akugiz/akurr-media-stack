@@ -85,12 +85,12 @@
       },
       "jellyfin": {
         "title": "Connect Jellyfin",
-        "description": "Use your Jellyfin server URL and a key from the Jellyfin Dashboard under API Keys. Choose any additional Home Assistant accounts that can browse this server's movie library.",
+        "description": "Use your Jellyfin server URL and a key from the Jellyfin Dashboard under API Keys. Choose any additional Home Assistant accounts that can browse this server's movie and TV library.",
         "data": {
           "url": "Jellyfin server URL",
           "verify_ssl": "Verify SSL certificate",
           "api_key": "Jellyfin API key (leave blank to keep saved key)",
-          "allowed_library_viewers": "Allowed movie library viewers"
+          "allowed_library_viewers": "Allowed library viewers"
         }
       }
     },

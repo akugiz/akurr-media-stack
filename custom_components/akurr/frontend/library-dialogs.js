@@ -1,14 +1,15 @@
-import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.16";
+import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.17";
 
 export function renderPlayOnTv(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
+  const label = dialog.resumeProfile ? "Resume on TV" : "Play on TV";
   return `<section class="request-form" aria-label="Jellyfin playback">
     ${tvMovies?.length ? `<label class="field">Jellyfin version<select data-change="tv-movie" ${pending ? "disabled" : ""}>
       <option value="">Choose a version</option>
       ${tvMovies.map(movie => `<option value="${esc(movie.id)}" ${movie.id === tvMovie ? "selected" : ""}>${esc(movie.filename || movie.name)}</option>`).join("")}
     </select></label>` : ""}
     <div class="form-footer"><small>Jellyfin playback</small>
-      <button class="button primary" data-action="play-on-tv" ${pending || (tvMovies?.length && !tvMovie) ? "disabled" : ""}>${icon("play")} ${pending ? "Starting…" : "Play on TV"}</button>
+      <button class="button primary" data-action="play-on-tv" ${pending || (tvMovies?.length && !tvMovie) ? "disabled" : ""}>${icon("play")} ${pending ? "Starting…" : label}</button>
     </div>
     ${tvError ? `<p class="inline-error" role="alert">${esc(tvError)}</p>` : ""}
     ${tvMessage ? `<p class="discover-label" role="status">${esc(tvMessage)}</p>` : ""}

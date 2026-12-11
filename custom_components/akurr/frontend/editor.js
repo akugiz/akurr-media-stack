@@ -1,5 +1,5 @@
-import {PAGES, esc, icon} from "./helpers.js?v=0.1.16";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.16";
+import {PAGES, esc, icon} from "./helpers.js?v=0.1.17";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.17";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
@@ -182,6 +182,7 @@ class AkurrEditor extends HTMLElement {
     this._users = null;
     this._tvOptions = null;
     this._jellyfinOptions = null;
+    this._jellyfinProfiles = null;
     this._render();
     const [entries, users] = await Promise.allSettled([
       this._hass.callWS({type: "akurr/entries"}),
@@ -231,10 +232,12 @@ class AkurrEditor extends HTMLElement {
     this._tvError = null;
     this._jellyfinOptions = null;
     this._jellyfinOptionsError = null;
+    this._jellyfinProfiles = null;
+    this._jellyfinProfilesError = null;
     this._tvLoading = Boolean(this._hass?.user?.is_admin && entry?.services?.includes("jellyfin"));
     this._render();
     if (!this._tvLoading) return;
-    const [players, library] = await Promise.allSettled(["tv_player_options", "jellyfin_options"].map(kind =>
+    const [players, library, profiles] = await Promise.allSettled(["tv_player_options", "jellyfin_options", "jellyfin_resume_users"].map(kind =>
       this._hass.callWS({type: "akurr/data", entry_id: entry.entry_id, kind})
     ));
     if (read !== this._tvRead) return;
@@ -242,6 +245,8 @@ class AkurrEditor extends HTMLElement {
     else this._tvError = players.reason?.message || "Could not load Jellyfin players.";
     if (library.status === "fulfilled") this._jellyfinOptions = library.value;
     else this._jellyfinOptionsError = library.reason?.message || "Could not load Jellyfin libraries and genres.";
+    if (profiles.status === "fulfilled") this._jellyfinProfiles = profiles.value;
+    else this._jellyfinProfilesError = profiles.reason?.message || "Could not load Jellyfin profiles.";
     this._tvLoading = false;
     this._render();
   }
@@ -296,6 +301,14 @@ class AkurrEditor extends HTMLElement {
       </div>`).join("")}<div class="category-controls"><button type="button" data-category-action="add">Add category</button>
       <button type="button" data-category-action="reset">Use automatic categories</button></div>` :
       `<div class="category-controls"><button type="button" data-category-action="customize">Customize categories</button></div>`}`;
+  }
+
+  _renderJellyfinResumeSettings() {
+    return `<p>Choose the same Jellyfin profile you use on the TV. Home Assistant administrators can see its progress on Overview and in Jellyfin.</p>
+      ${tvSelect(this._config, "jellyfin_resume_profile", "Jellyfin profile", "Off", this._jellyfinProfiles || [])}
+      ${this._tvLoading ? `<p role="status">Loading Jellyfin profiles…</p>` : ""}
+      ${this._jellyfinProfilesError ? `<p role="alert">${esc(this._jellyfinProfilesError)}</p>
+        <button type="button" class="tv-refresh" data-tv-refresh>Reload profiles</button>` : ""}`;
   }
 
   _editCategories(action, index) {
@@ -372,7 +385,8 @@ class AkurrEditor extends HTMLElement {
     const categories = this._renderJellyfinCategories();
     const jellyfin = tvPlayback && this._renderSection("jellyfin", "Jellyfin", "film", `
       ${this._renderSection("tv-playback", "Play on TV", "play", tvPlayback)}
-      ${categories ? this._renderSection("library-categories", "Library categories", "grid", categories) : ""}`);
+      ${categories ? `${this._renderSection("continue-watching", "Continue Watching", "clock", this._renderJellyfinResumeSettings())}
+        ${this._renderSection("library-categories", "Library categories", "grid", categories)}` : ""}`);
 
     this.shadowRoot.innerHTML = `<style>${EDITOR_CSS}</style>
       ${this._renderSection("general", "General", "grid", `
@@ -416,7 +430,7 @@ class AkurrEditor extends HTMLElement {
     } else if (key) {
       const value = el.type === "checkbox" ? el.checked : el.value;
       this._config = {...this._config, [key]: value};
-      if (value === "" && (["entry_id", "jellyfin_device_id", "webos_tv_entity", "webos_app_source", "tv_wake_automation"].includes(key) ||
+      if (value === "" && (["entry_id", "jellyfin_device_id", "jellyfin_resume_profile", "webos_tv_entity", "webos_app_source", "tv_wake_automation"].includes(key) ||
           key.endsWith("_quality_profile") || key.endsWith("_root_folder"))) {
         delete this._config[key];
       }

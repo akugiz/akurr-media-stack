@@ -1,4 +1,11 @@
 export const styles = `
+.jellyfin-switcher{margin-bottom:14px}
+.resume-shelf{margin-bottom:24px;min-width:0}
+.resume-shelf .section-head{margin-top:0}
+.resume-shelf .posters{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:clamp(104px,17%,148px);gap:14px;overflow-x:auto;padding:5px 0 10px;scrollbar-width:thin;scrollbar-color:#405548 transparent;scroll-snap-type:x proximity}
+.resume-shelf .media-tile{align-self:start;scroll-snap-align:start}
+.resume-shelf .media-tile .track{height:3px;margin-top:5px}
+.resume-shelf .media-tile small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .jellyfin-toolbar{display:grid;grid-template-columns:minmax(0,1.8fr) repeat(3,minmax(0,1fr));align-items:end;gap:12px;margin:16px 0}
 .jellyfin-toolbar>.filter-input{max-width:none;width:100%;min-width:0}
 .tabs.jellyfin-categories{max-width:100%;overflow:auto;flex-wrap:nowrap}

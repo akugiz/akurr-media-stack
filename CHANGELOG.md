@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.17
+
+- Browse Jellyfin TV shows by library, genre and title, open seasons, and play individual episodes on a TV.
+- Select a Jellyfin profile in the card editor to see Continue Watching and resume movies and episodes in the TV app. Open a series to play its next episode.
+
 ## 0.1.16
 
 - Group card settings into expandable General, Appearance, Seerr, Jellyfin and Tab visibility sections.

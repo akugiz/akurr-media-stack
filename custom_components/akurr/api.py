@@ -325,7 +325,7 @@ class JellystatClient(JsonClient):
 
 
 class JellyfinClient(JsonClient):
-    """Find library movies and send native playback commands to Jellyfin apps."""
+    """Browse the library and send native playback commands to Jellyfin apps."""
 
     def __init__(self, session, config):
         super().__init__(session, {**config, "api_key": None}, "jellyfin")
@@ -344,14 +344,15 @@ class JellyfinClient(JsonClient):
             raise MediaError("Jellyfin returned an invalid server response.")
         return result
 
-    async def library_options(self):
+    async def library_options(self, *, media_type="movie"):
+        folder_type, item_type = ("tvshows", "Series") if media_type == "tv" else ("movies", "Movie")
         folders, genres = await asyncio.gather(
             self.request("GET", "Library/MediaFolders", timeout=10),
-            self.request("GET", "Genres", params={"includeItemTypes": "Movie", "enableImages": "false"}, timeout=10),
+            self.request("GET", "Genres", params={"includeItemTypes": item_type, "enableImages": "false"}, timeout=10),
         )
         libraries = [
             item for row in self._items(folders)
-            if (item := jellyfin_library.named_item(row)) and str(row.get("CollectionType") or "").lower() in ("movies", "mixed", "")
+            if (item := jellyfin_library.named_item(row)) and str(row.get("CollectionType") or "").lower() in (folder_type, "mixed", "")
         ]
         categories = [item for row in self._items(genres) if (item := jellyfin_library.named_item(row))]
         return {
@@ -362,13 +363,14 @@ class JellyfinClient(JsonClient):
     @staticmethod
     def _items(data):
         if not isinstance(data, dict) or not isinstance(data.get("Items"), list):
-            raise MediaError("Jellyfin returned an invalid movie library.")
+            raise MediaError("Jellyfin returned an invalid library response.")
         return data["Items"]
 
-    async def library_page(self, *, offset, query, library_id, genre_id, sort):
+    async def library_page(self, *, offset, query, library_id, genre_id, sort, media_type="movie"):
+        item_type, result_key = ("Series", "shows") if media_type == "tv" else ("Movie", "movies")
         sort_by, sort_order = jellyfin_library.MOVIE_SORT[sort]
         params = {
-            "recursive": "true", "includeItemTypes": "Movie", "isPlaceHolder": "false",
+            "recursive": "true", "includeItemTypes": item_type, "isPlaceHolder": "false",
             "enableUserData": "false", "enableImageTypes": "Primary", "imageTypeLimit": 1, "enableTotalRecordCount": "true",
             "startIndex": offset, "limit": jellyfin_library.MOVIES_PER_PAGE, "sortBy": sort_by, "sortOrder": sort_order,
         }
@@ -376,22 +378,77 @@ class JellyfinClient(JsonClient):
             if value:
                 params[key] = value
         data = await self.request("GET", "Items", params=params, timeout=15)
-        movies = [movie for row in self._items(data) if (movie := jellyfin_library.movie_summary(row))]
+        items = [item for row in self._items(data) if (item := jellyfin_library.media_summary(row, item_type))]
         total = data.get("TotalRecordCount")
         if type(total) is not int or total < 0:
-            raise MediaError("Jellyfin returned an invalid movie count.")
-        return {"movies": movies, "total": total, "offset": offset, "page_size": jellyfin_library.MOVIES_PER_PAGE}
+            raise MediaError("Jellyfin returned an invalid library count.")
+        return {result_key: items, "total": total, "offset": offset, "page_size": jellyfin_library.MOVIES_PER_PAGE}
 
     async def library_movie(self, item_id):
-        data = await self.request("GET", "Items", params={
-            "ids": item_id, "includeItemTypes": "Movie", "fields": "Overview,Genres,MediaStreams",
-            "enableUserData": "false", "enableImageTypes": "Primary", "imageTypeLimit": 1,
-        }, timeout=10)
+        return await self.library_item(item_id, "Movie")
+
+    async def library_item(self, item_id, item_type, user_id=None):
+        params = {
+            "ids": item_id, "includeItemTypes": item_type, "fields": "Overview,Genres,MediaStreams",
+            "enableUserData": "true" if user_id else "false", "enableImageTypes": "Primary", "imageTypeLimit": 1,
+        }
+        if user_id:
+            params["userId"] = user_id
+        data = await self.request("GET", "Items", params=params, timeout=10)
         for row in self._items(data):
-            movie = jellyfin_library.movie_details(row)
-            if movie and movie["id"] == item_id:
-                return movie
-        raise MediaError("This movie is unavailable in your Jellyfin library.")
+            item = jellyfin_library.media_details(row, item_type)
+            if item and item["id"] == item_id:
+                if user_id:
+                    item["resume_ticks"] = jellyfin_library.resume_position(row)
+                return item
+        raise MediaError("This title is unavailable in your Jellyfin library.")
+
+    async def library_show(self, series_id):
+        show, data = await asyncio.gather(
+            self.library_item(series_id, "Series"),
+            self.request("GET", f"Shows/{series_id}/Seasons", params={
+                "isMissing": "false", "enableImages": "false", "enableUserData": "false",
+            }, timeout=10),
+        )
+        seasons = []
+        for row in self._items(data):
+            if (season := jellyfin_library.named_item(row)) and row.get("Type") == "Season":
+                seasons.append({**season, "number": jellyfin_library.nonnegative_int(row.get("IndexNumber"))})
+        show["seasons"] = seasons
+        return show
+
+    async def library_episodes(self, series_id, season_id):
+        data = await self.request("GET", f"Shows/{series_id}/Episodes", params={
+            "seasonId": season_id, "isMissing": "false", "enableImages": "false",
+            "enableUserData": "false", "sortBy": "IndexNumber",
+        }, timeout=10)
+        return [episode for row in self._items(data) if (episode := jellyfin_library.episode_summary(row))
+                and jellyfin_library.item_id(row.get("SeriesId")) == series_id]
+
+    async def resume_users(self):
+        data = await self.request("GET", "Users", params={"isDisabled": "false"}, timeout=10)
+        if not isinstance(data, list):
+            raise MediaError("Jellyfin returned an invalid profile list.")
+        return sorted(
+            (user for row in data if (user := jellyfin_library.named_item(row))),
+            key=lambda row: row["name"].casefold(),
+        )
+
+    async def continue_watching(self, user_id):
+        data = await self.request("GET", "UserItems/Resume", params={
+            "userId": user_id, "mediaTypes": "Video", "includeItemTypes": "Movie,Episode",
+            "limit": jellyfin_library.RESUME_LIMIT, "enableUserData": "true",
+            "enableImageTypes": "Primary", "imageTypeLimit": 1, "enableTotalRecordCount": "false",
+        }, timeout=15)
+        return [item for row in self._items(data) if (item := jellyfin_library.resume_item(row))][:jellyfin_library.RESUME_LIMIT]
+
+    async def next_episode(self, series_id, user_id):
+        data = await self.request("GET", "Shows/NextUp", params={
+            "userId": user_id, "seriesId": series_id, "limit": 1, "enableImages": "false",
+            "enableUserData": "false", "enableResumable": "false", "enableTotalRecordCount": "false",
+        }, timeout=10)
+        return next((episode for row in self._items(data) if (episode := jellyfin_library.episode_summary(row))
+                     and jellyfin_library.item_id(row.get("SeriesId")) == series_id), None)
 
     async def poster(self, item_id):
         return await self.request(
@@ -415,7 +472,10 @@ class JellyfinClient(JsonClient):
             if row.get("PlayableMediaTypes") and "Video" not in row["PlayableMediaTypes"]:
                 continue
             label = " · ".join(str(value) for value in (row.get("DeviceName"), row.get("Client")) if value)
-            players.setdefault(device, {"device_id": device, "session_id": session, "name": label or "Jellyfin device"})
+            players.setdefault(device, {
+                "device_id": device, "session_id": session, "name": label or "Jellyfin device",
+                "user_id": jellyfin_library.item_id(row.get("UserId")),
+            })
         return list(players.values())
 
     async def movies(self, tmdb_id, item_id=None):
@@ -451,10 +511,13 @@ class JellyfinClient(JsonClient):
                 return list(matches.values())
             start += len(rows)
 
-    async def play(self, session_id, item_id):
+    async def play(self, session_id, item_id, *, start_position_ticks=0):
+        params = {"playCommand": "PlayNow", "itemIds": item_id}
+        if start_position_ticks:
+            params["startPositionTicks"] = start_position_ticks
         await self.request(
             "POST", f"Sessions/{quote(session_id, safe='')}/Playing",
-            params={"playCommand": "PlayNow", "itemIds": item_id}, timeout=10,
+            params=params, timeout=10,
         )
 
 

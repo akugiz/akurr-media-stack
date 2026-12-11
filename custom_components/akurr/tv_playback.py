@@ -1,4 +1,4 @@
-"""Start a Jellyfin movie in the selected TV app."""
+"""Play Jellyfin movies and episodes in the selected TV app."""
 
 from __future__ import annotations
 
@@ -109,20 +109,31 @@ async def _wait_for_player(client, device_id, auto_open, *, timeout=JELLYFIN_CON
     raise MediaError("Open Jellyfin on the selected TV and sign in to this Jellyfin server, then try again.")
 
 
-async def play_movie(
+async def play_media(
     hass, client, context, *, device_id, tmdb_id=None, item_id=None, tv_entity=None, app_source=None,
-    wake_tv=True, wake_automation=None,
+    wake_tv=True, wake_automation=None, media_type="movie", resume_profile=None,
 ):
+    start_position = 0
     if tmdb_id is None:
         if not item_id:
-            raise MediaError("Choose a Jellyfin movie first.")
-        movies = [await client.library_movie(item_id)]
+            raise MediaError("Choose a Jellyfin title first.")
+        if media_type == "tv" or resume_profile:
+            item_type = "Episode" if media_type == "tv" else "Movie"
+            item = await client.library_item(item_id, item_type, resume_profile)
+            start_position = item.get("resume_ticks", 0)
+            if resume_profile and not start_position:
+                raise MediaError("Jellyfin no longer has a saved position for this title. Open it from the library to start playing.")
+        else:
+            item = await client.library_movie(item_id)
     else:
+        if media_type != "movie" or resume_profile:
+            raise MediaError("Select the exact Jellyfin title before resuming a movie or playing a TV episode.")
         movies = await client.movies(tmdb_id, item_id)
-    if not movies:
-        raise MediaError("This movie was not found in Jellyfin. Check that Jellyfin has scanned it into its library.")
-    if len(movies) > 1:
-        return {"movies": movies}
+        if not movies:
+            raise MediaError("This movie was not found in Jellyfin. Check that Jellyfin has scanned it into its library.")
+        if len(movies) > 1:
+            return {"movies": movies}
+        item = movies[0]
 
     if bool(tv_entity) != bool(app_source):
         raise MediaError("Choose both the LG TV and its Jellyfin app in the card settings.")
@@ -142,10 +153,15 @@ async def play_movie(
             client, device_id, auto_open=bool(tv_entity or wake_automation),
             timeout=JELLYFIN_CONNECT_TIMEOUT + startup_timeout,
         )
+    if resume_profile and player.get("user_id") != resume_profile:
+        raise MediaError("Sign in to the same Jellyfin profile on the TV to resume this title.")
     try:
-        await client.play(player["session_id"], movies[0]["id"])
+        if start_position:
+            await client.play(player["session_id"], item["id"], start_position_ticks=start_position)
+        else:
+            await client.play(player["session_id"], item["id"])
     except MediaError as err:
         if err.status in (400, 403, 404):
-            raise MediaError("Jellyfin could not start playback. Check that the TV's Jellyfin account can play this movie.") from err
+            raise MediaError("Jellyfin could not start playback. Check that the TV's Jellyfin account can play this title.") from err
         raise
     return {"device": player["name"]}

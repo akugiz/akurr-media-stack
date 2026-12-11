@@ -549,6 +549,85 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(results[-1], (3, {"device": "Living room TV"}))
         self.assertEqual(session.calls[-1][2]["params"], {"playCommand": "PlayNow", "itemIds": movie_id})
 
+    async def test_jellyfin_tv_shows_and_playable_season_episodes(self):
+        show_id, season_id, episode_id = "1" * 32, "2" * 32, "3" * 32
+        show = {"Id": show_id, "Type": "Series", "Name": "TV show"}
+        season = {"Id": season_id, "Type": "Season", "IndexNumber": 1, "Name": "Season 1"}
+        episode = {
+            "Id": episode_id, "Type": "Episode", "Name": "Pilot",
+            "SeriesId": show_id, "ParentIndexNumber": 1, "IndexNumber": 1, "SeriesName": "TV show",
+        }
+        session = Session(
+            Response({"Items": [show], "TotalRecordCount": 1}),
+            Response({"Items": [show]}),
+            Response({"Items": [season]}),
+            Response({"Items": [episode, {**episode, "Id": "4" * 32, "LocationType": "Virtual"}]}),
+        )
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        page = await client.library_page(offset=0, query="TV", library_id=None, genre_id=None, sort="title", media_type="tv")
+        self.assertEqual(page["shows"][0]["id"], show_id)
+        self.assertEqual(session.calls[0][2]["params"]["includeItemTypes"], "Series")
+        detail = await client.library_show(show_id)
+        self.assertEqual(detail["seasons"], [{"id": season_id, "name": "Season 1", "number": 1}])
+        self.assertTrue(session.calls[2][1].endswith(f"/Shows/{show_id}/Seasons"))
+        episodes = await client.library_episodes(show_id, season_id)
+        self.assertEqual([item["id"] for item in episodes], [episode_id])
+        self.assertEqual(session.calls[3][2]["params"]["seasonId"], season_id)
+
+    async def test_jellyfin_resume_checks_profile_and_sends_the_saved_position(self):
+        profile, episode_id, series_id = "c" * 32, "e" * 32, "a" * 32
+        episode = {
+            "Id": episode_id, "Type": "Episode", "Name": "Pilot",
+            "SeriesId": series_id, "SeriesName": "TV show", "SeriesPrimaryImageTag": "cover",
+            "UserData": {"PlaybackPositionTicks": 7_200_000_000}, "RunTimeTicks": 28_000_000_000,
+        }
+        latest_position = 8_100_000_000
+        current = {**episode, "UserData": {"PlaybackPositionTicks": latest_position}}
+        player = {"Id": "tv-session", "DeviceId": "lg-device", "SupportsMediaControl": True, "UserId": profile}
+        session = Session(
+            Response({"Items": [episode]}),
+            Response({"Items": [current]}),
+            Response([{**player, "UserId": "f" * 32}]),
+            Response({"Items": [current]}),
+            Response([player]),
+            Response(status=204, raw=""),
+        )
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+
+        async def cached(key, ttl, factory):
+            return await factory()
+
+        entry = SimpleNamespace(entry_id="entry-1", data={"connections": {"jellyfin": {"allowed_library_viewers": ["family"]}}})
+        coordinator = SimpleNamespace(entry=entry, client=lambda name: client, cached=cached)
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        result, errors = [], []
+        connection = SimpleNamespace(
+            user=SimpleNamespace(id="family", is_admin=False, is_active=True), refresh_token_id="token",
+            send_result=lambda *args: result.append(args), send_error=lambda *args: errors.append(args),
+            context=lambda msg: None,
+        )
+        resume = {"id": 1, "kind": "jellyfin_resume", "jellyfin_profile": profile}
+        await COMMANDS.ws_data(hass, connection, resume)
+        self.assertEqual(errors[-1][1], "unauthorized")
+        self.assertFalse(session.calls)
+        connection.user.is_admin = True
+        await COMMANDS.ws_data(hass, connection, resume)
+        item = result[-1][1][0]
+        self.assertEqual(item["played_seconds"], 720)
+        self.assertIn(f"/posters/{series_id}?", item["poster"])
+        self.assertTrue(session.calls[0][1].endswith("/UserItems/Resume"))
+        self.assertEqual(session.calls[0][2]["params"]["userId"], profile)
+
+        action = {"id": 2, "action": "play_on_tv", "device_id": "lg-device",
+                  "jellyfin_item": episode_id, "media_type": "tv", "jellyfin_profile": profile}
+        await COMMANDS.ws_action(hass, connection, action)
+        self.assertIn("same Jellyfin profile", errors[-1][2])
+        self.assertEqual(len(session.calls), 3)
+        await COMMANDS.ws_action(hass, connection, action)
+        self.assertEqual(session.calls[-1][2]["params"], {
+            "playCommand": "PlayNow", "itemIds": episode_id, "startPositionTicks": latest_position,
+        })
+
     def test_playback_data_is_visible_to_admins_and_selected_viewers(self):
         coordinator = SimpleNamespace(
             entry=SimpleNamespace(data={"connections": {"jellystat": {"allowed_viewers": ["family"]}}}),
@@ -686,7 +765,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
                 tv.attributes.clear()
                 events.clear()
                 call.reset_mock()
-                result = await COMMANDS.tv_playback.play_movie(
+                result = await COMMANDS.tv_playback.play_media(
                     hass, client, context, **playback, wake_automation=wake_automation,
                 )
                 self.assertEqual(result, {"device": "Living room TV"})
@@ -706,7 +785,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         tv.state = "off"
         call.reset_mock()
         with self.assertRaisesRegex(MediaError, "Automatic wake is off"):
-            await COMMANDS.tv_playback.play_movie(
+            await COMMANDS.tv_playback.play_media(
                 hass, client, context, **playback, wake_tv=False, wake_automation=automation_id,
             )
         call.assert_not_awaited()
@@ -726,7 +805,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             play=AsyncMock(),
         )
         playback = {"item_id": movie_id, "device_id": "jellyfin-tv", "wake_automation": automation_id}
-        result = await COMMANDS.tv_playback.play_movie(hass, client, None, **playback)
+        result = await COMMANDS.tv_playback.play_media(hass, client, None, **playback)
         self.assertEqual(result, {"device": "Living room TV"})
         call.assert_awaited_once_with(
             "automation", "trigger", {"entity_id": automation_id, "skip_condition": False},
@@ -734,14 +813,14 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         )
         client.play.assert_awaited_once_with("tv-session", movie_id)
         call.reset_mock()
-        await COMMANDS.tv_playback.play_movie(hass, client, None, **playback)
+        await COMMANDS.tv_playback.play_media(hass, client, None, **playback)
         call.assert_not_awaited()
 
         client.players.side_effect = None
         client.players.return_value = []
         hass.states[automation_id].state = "off"
         with self.assertRaisesRegex(MediaError, "Enable the selected wake automation"):
-            await COMMANDS.tv_playback.play_movie(hass, client, None, **playback)
+            await COMMANDS.tv_playback.play_media(hass, client, None, **playback)
         call.assert_not_awaited()
 
     async def test_native_tv_playback_launches_the_app_and_resolves_the_selected_movie_and_device(self):
