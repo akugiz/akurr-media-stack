@@ -71,6 +71,9 @@ class AkurrCoordinator(DataUpdateCoordinator):
             return await self.cached("prowlarr/feed", 900, lambda: feed.fetch(client, self.config[name]["indexer_id"]))
         if name == "jellystat":
             return await self._read_playback(client)
+        if name == "jellyfin":
+            await self.cached("jellyfin/connection", 60, client.validate)
+            return {}
 
         async def seerr_snapshot():
             movies, shows = await asyncio.gather(

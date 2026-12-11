@@ -55,6 +55,47 @@ const {AkurrCard}=await import("../custom_components/akurr/frontend/akurr-card.j
 
 async function connectedCard(){const card=new AkurrCard();card.setConfig({title:"Akurr"});card.hass=createDemoHass();await card._connect();return card;}
 
+test("Play on TV uses the saved device and the selected Jellyfin movie version", async () => {
+  const card = await connectedCard();
+  const requests = [];
+  const callWS = card._hass.callWS;
+  const itemId = "c".repeat(32);
+  const jellyfin = {connected: true, data: {}};
+  card._data.services.jellyfin = jellyfin;
+  card._hass.callWS = async message => {
+    if (message.action !== "play_on_tv") return callWS(message);
+    requests.push(message);
+    return message.jellyfin_item ? {device: "LG TV"} : {movies: [{id: itemId, filename: "Lithuanian edition.mkv"}]};
+  };
+  card.setConfig({jellyfin_device_id: "lg-device", webos_tv_entity: "media_player.lg_tv", webos_app_source: "Jellyfin"});
+  try {
+    await card._loadLibrary("radarr");
+    const movie = card._libraries.radarr.find(row => row.has_file);
+    await card._openLibrary(movie, "radarr");
+    assert.match(card.shadowRoot.innerHTML, /data-action="play-on-tv"/);
+    await card._playOnTv();
+    assert.match(card.shadowRoot.innerHTML, /Lithuanian edition.mkv/);
+    assert.deepEqual(requests[0], {
+      type: "akurr/action", entry_id: "akurr-demo", action: "play_on_tv", tmdb_id: movie.tmdb_id,
+      device_id: "lg-device", tv_entity: "media_player.lg_tv", app_source: "Jellyfin",
+    });
+    card._change({target: {dataset: {change: "tv-movie"}, value: itemId}});
+    await card._playOnTv();
+    assert.equal(requests[1].jellyfin_item, itemId);
+    assert.match(card.shadowRoot.innerHTML, /Play command sent to LG TV/);
+    await card._openMedia({id: movie.tmdb_id, title: movie.title, media_type: "movie", media_status: 5});
+    assert.match(card.shadowRoot.innerHTML, /data-action="play-on-tv"/);
+    card._hass.setRole("requester");
+    card._data.services.jellyfin = jellyfin;
+    card._render();
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="play-on-tv"/);
+    await card._playOnTv();
+    assert.equal(requests.length, 2);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("the production card renders all seven pages and full libraries",async()=>{
   const card=await connectedCard();
   try{

@@ -82,6 +82,15 @@
           "api_key": "Jellystat API key (leave blank to keep saved key)",
           "allowed_viewers": "Allowed playback viewers"
         }
+      },
+      "jellyfin": {
+        "title": "Connect Jellyfin",
+        "description": "Use your Jellyfin server URL and a key from the Jellyfin Dashboard under API Keys. After setup, open the signed-in Jellyfin app on your TV and select it under Play on TV in the Akurr card settings.",
+        "data": {
+          "url": "Jellyfin server URL",
+          "verify_ssl": "Verify SSL certificate",
+          "api_key": "Jellyfin API key (leave blank to keep saved key)"
+        }
       }
     },
     "error": {

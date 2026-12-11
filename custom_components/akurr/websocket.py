@@ -10,7 +10,7 @@ except ImportError:
 from homeassistant.components import websocket_api
 from homeassistant.core import callback
 
-from . import feed, manager
+from . import feed, manager, tv_playback
 from .api import MediaError
 from .const import DOMAIN
 from .models import media_result
@@ -75,7 +75,7 @@ def ws_subscribe(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
-    vol.Required("kind"): vol.In(("library", "movie_files", "search", "episodes", "releases", "request_options", "ratings", "playback_posters", "playback_sessions")),
+    vol.Required("kind"): vol.In(("library", "movie_files", "search", "episodes", "releases", "request_options", "ratings", "playback_posters", "playback_sessions", "tv_player_options")),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("query"): vol.All(str, vol.Length(min=2, max=200)),
     vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
@@ -95,6 +95,11 @@ async def ws_data(hass, connection, msg):
             result = await coordinator.library(msg["service"])
         elif kind == "movie_files":
             result = await manager.movie_files(coordinator.client("radarr"), msg["media_id"])
+        elif kind == "tv_player_options":
+            if not permissions(coordinator, connection.user)["manage"]:
+                connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can set up Play on TV.")
+                return
+            result = await tv_playback.player_options(hass, coordinator.client("jellyfin"))
         elif kind in ("playback_sessions", "playback_posters"):
             if not can_view_playback(coordinator, connection.user):
                 connection.send_error(msg["id"], "unauthorized", "Playback is available to allowed viewers.")
@@ -136,7 +141,7 @@ async def ws_data(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "akurr/action",
     vol.Optional("entry_id"): str,
-    vol.Required("action"): vol.In(("torrent", "request", "grab", "feed_grab", "delete_movie_file", "refresh")),
+    vol.Required("action"): vol.In(("torrent", "request", "grab", "feed_grab", "delete_movie_file", "play_on_tv", "refresh")),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("torrent_action"): vol.In(("pause", "resume")),
     vol.Optional("torrent_hash"): vol.Match(r"^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$"),
@@ -152,6 +157,11 @@ async def ws_data(hass, connection, msg):
     vol.Optional("token"): vol.All(str, vol.Length(min=20, max=100)),
     vol.Optional("category"): vol.In(tuple(feed.CATEGORIES)),
     vol.Optional("release_id"): vol.Match(r"^[a-f0-9]{64}$"),
+    vol.Optional("tmdb_id"): vol.All(int, vol.Range(min=1)),
+    vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
+    vol.Optional("jellyfin_item"): vol.Match(r"^[a-f0-9]{32}$"),
+    vol.Optional("tv_entity"): vol.Match(r"^media_player\.[a-z0-9_]+$"),
+    vol.Optional("app_source"): vol.All(str, vol.Length(min=1, max=200)),
 })
 @websocket_api.async_response
 async def ws_action(hass, connection, msg):
@@ -162,6 +172,14 @@ async def ws_action(hass, connection, msg):
             connection.send_error(msg["id"], "unauthorized", "You do not have permission for this action.")
             return
         action, result = msg["action"], {"ok": True}
+        if action == "play_on_tv":
+            result = await tv_playback.play_movie(
+                hass, coordinator.client("jellyfin"), connection.context(msg),
+                tmdb_id=msg["tmdb_id"], device_id=msg["device_id"], item_id=msg.get("jellyfin_item"),
+                tv_entity=msg.get("tv_entity"), app_source=msg.get("app_source"),
+            )
+            connection.send_result(msg["id"], result)
+            return
         if action == "torrent":
             await coordinator.client("qbittorrent").control(msg["torrent_action"], msg["torrent_hash"])
         elif action == "request":

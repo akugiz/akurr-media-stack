@@ -32,7 +32,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.11
+    - url: /akurr/akurr-card.js?v=0.1.12
       type: module
 ```
 
@@ -59,12 +59,22 @@ tv_root_folder: /data/media/tv
 | Seerr | Base URL and API key; optional numeric Seerr user ID | Popular titles, search, details, ratings, quality/folder choices, season and 4K requests |
 | Prowlarr | Base URL, API key and numeric Torrent.ai/Torrent.LT indexer ID | Movie, TV and animation feeds with LT and native tracker category filters |
 | Jellystat 1.x | Base URL and a Jellystat API key | Live Jellyfin streams and recent watch history |
+| Jellyfin | Server base URL and a key from Jellyfin Dashboard → API Keys | Start a movie in a connected Jellyfin app |
 
 The Prowlarr indexer ID is the number immediately before `/api` in its copied Torznab feed URL. Enter the base server URL separately; do not paste a private feed URL into the card.
 
 For an existing reverse proxy, include its service path, for example `https://example.test/radarr`. The supplied URL must reach the service directly rather than redirecting to another URL or an interactive sign-in page.
 
 Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval, connections and request permissions. A blank optional secret field keeps the existing value. Deselect a service to remove its connection. Multiple Akurr entries are supported; select one in the card editor.
+
+## Play on TV
+
+1. In **Settings → Devices & services → Akurr → Reconfigure**, enable **Jellyfin (Play on TV)**. Enter the Jellyfin server URL and an API key from **Jellyfin Dashboard → API Keys**.
+2. Open the Jellyfin app on the TV and sign in to that server. In **Edit card → Play on TV**, select the TV under **Jellyfin device**. Use **Refresh devices** after opening the app.
+3. If you've paired an LG TV with the **LG webOS TV** integration, select it and its Jellyfin app source in the same card settings. With your TV on, Akurr can open the selected app and wait for it to connect.
+4. Open a downloaded movie in **Radarr → Library** or **Discover** and press **Play on TV**. If Jellyfin has separate copies of the movie, choose the one you want. Playback runs in the TV app.
+
+Play on TV requires a Home Assistant administrator and a Jellyfin app that supports Jellyfin remote playback. Jellyfin matches the movie using its TMDB metadata. Open the TV app manually when automatic app launch is disabled.
 
 ## Pages and actions
 

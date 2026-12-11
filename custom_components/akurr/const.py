@@ -2,8 +2,8 @@
 
 DOMAIN = "akurr"
 NAME = "Akurr"
-VERSION = "0.1.11"
-SERVICES = ("qbittorrent", "radarr", "sonarr", "seerr", "prowlarr", "jellystat")
+VERSION = "0.1.12"
+SERVICES = ("qbittorrent", "radarr", "sonarr", "seerr", "prowlarr", "jellystat", "jellyfin")
 LABELS = {
     "qbittorrent": "qBittorrent",
     "radarr": "Radarr",
@@ -11,6 +11,7 @@ LABELS = {
     "seerr": "Seerr",
     "prowlarr": "Torrent.ai / Prowlarr",
     "jellystat": "Jellystat (Playback)",
+    "jellyfin": "Jellyfin (Play on TV)",
 }
 CARD_PATH = "/akurr/akurr-card.js"
 CARD_URL = f"{CARD_PATH}?v={VERSION}"

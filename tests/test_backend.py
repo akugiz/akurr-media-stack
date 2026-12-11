@@ -12,6 +12,7 @@ from http.cookies import SimpleCookie
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "custom_components" / "akurr"
@@ -24,7 +25,7 @@ if importlib.util.find_spec("aiohttp") is None:
     aiohttp.ClientError = type("ClientError", (Exception,), {})
     sys.modules["aiohttp"] = aiohttp
 
-from akurr_test.api import JellystatClient, JsonClient, MediaError, QbitClient, SeerrClient, clean_url
+from akurr_test.api import JellyfinClient, JellystatClient, JsonClient, MediaError, QbitClient, SeerrClient, clean_url
 from akurr_test.feed import grab as feed_grab, parse_feed, release_key
 from akurr_test.manager import ReleaseSelections, delete_movie_file, library, movie_files
 from akurr_test.models import activity_row, media_result, public_url, torrent_group
@@ -456,6 +457,12 @@ def load_framework_isolated_modules():
     core = ModuleType("homeassistant.core")
     core.callback = lambda function: function
     sys.modules[core.__name__] = core
+    exceptions = ModuleType("homeassistant.exceptions")
+    exceptions.HomeAssistantError = type("HomeAssistantError", (Exception,), {})
+    sys.modules[exceptions.__name__] = exceptions
+    registry = ModuleType("homeassistant.helpers.entity_registry")
+    registry.async_get = lambda hass: hass.entity_registry
+    sys.modules[registry.__name__] = registry
     websocket = ModuleType("homeassistant.components.websocket_api")
     websocket.websocket_command = lambda schema: lambda function: function
     websocket.async_response = lambda function: function
@@ -574,11 +581,66 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
         connection = SimpleNamespace(user=SimpleNamespace(id="viewer", is_active=True, is_admin=False),
                                      send_error=lambda *args: messages.append(args))
-        actions = ("torrent", "grab", "feed_grab", "refresh", "request", "delete_movie_file")
+        actions = ("torrent", "grab", "feed_grab", "refresh", "request", "delete_movie_file", "play_on_tv")
         for action in actions:
             await COMMANDS.ws_action(hass, connection, {"id": 1, "action": action, "entry_id": "entry-1"})
         self.assertEqual(len(messages), len(actions))
         self.assertTrue(all(message[1] == "unauthorized" for message in messages))
+
+    async def test_native_tv_playback_launches_the_app_and_resolves_the_selected_movie_and_device(self):
+        wrong_movie = {"Id": "a" * 32, "Type": "Movie", "Name": "Same title", "ProviderIds": {"Tmdb": "111"}}
+        movie = {
+            "Id": "b" * 32, "Type": "Movie", "Name": "Translated title", "ProviderIds": {"Tmdb": "222"},
+            "Path": r"C:\Movies\Translated title.mkv",
+        }
+        version = {**movie, "Id": "c" * 32, "Path": "/data/movies/Second version.mkv"}
+        player = {"Id": "current-tv-session", "DeviceId": "lg-device", "DeviceName": "Living room TV",
+                  "Client": "Jellyfin for WebOS", "SupportsMediaControl": True, "IsActive": True}
+        session = Session(
+            Response({"Items": [wrong_movie, movie, version]}),
+            Response({"Items": [version]}),
+            Response([]),
+            Response([{**player, "DeviceId": "other-device"}, player]),
+            Response(status=204, raw=""),
+        )
+        client = JellyfinClient(session, {"url": "https://media.test/jellyfin", "api_key": "test-key"})
+        coordinator = SimpleNamespace(entry=SimpleNamespace(data={}), client=lambda name: client)
+        tv = SimpleNamespace(name="Living room TV", state="on", attributes={"source": "HDMI 1", "source_list": ["Jellyfin"]})
+        open_app = AsyncMock()
+        hass = SimpleNamespace(
+            data={"akurr": {"entry-1": coordinator}},
+            states={"media_player.lg_tv": tv},
+            entity_registry=SimpleNamespace(async_get={"media_player.lg_tv": SimpleNamespace(platform="webostv")}.get),
+            services=SimpleNamespace(async_call=open_app),
+        )
+        context = object()
+        results = []
+        conn = SimpleNamespace(
+            user=SimpleNamespace(id="admin", is_admin=True, is_active=True),
+            context=lambda msg: context, send_result=lambda *args: results.append(args),
+            send_error=lambda *args: self.fail(args),
+        )
+        msg = {"id": 1, "entry_id": "entry-1", "action": "play_on_tv", "tmdb_id": 222, "device_id": "lg-device",
+               "tv_entity": "media_player.lg_tv", "app_source": "Jellyfin"}
+        await COMMANDS.ws_action(hass, conn, msg)
+        open_app.assert_not_called()
+        self.assertEqual(results[0][1]["movies"], [
+            {"id": movie["Id"], "name": movie["Name"], "filename": "Translated title.mkv"},
+            {"id": version["Id"], "name": version["Name"], "filename": "Second version.mkv"},
+        ])
+        await COMMANDS.ws_action(hass, conn, {**msg, "id": 2, "jellyfin_item": version["Id"]})
+        open_app.assert_awaited_once_with(
+            "media_player", "select_source",
+            {"entity_id": "media_player.lg_tv", "source": "Jellyfin"}, blocking=True, context=context,
+        )
+        self.assertEqual(results[1], (2, {"device": "Living room TV · Jellyfin for WebOS"}))
+        for call in session.calls[2:4]:
+            self.assertEqual(call[2]["params"], {"deviceId": "lg-device"})
+        method, url, kwargs = session.calls[4]
+        self.assertEqual((method, url), ("POST", "https://media.test/jellyfin/Sessions/current-tv-session/Playing"))
+        self.assertEqual(kwargs["params"], {"playCommand": "PlayNow", "itemIds": version["Id"]})
+        self.assertIn('Token="test-key"', kwargs["headers"]["Authorization"])
+        self.assertFalse(kwargs["allow_redirects"])
 
     async def test_allowed_household_user_can_request_but_cannot_manage(self):
         entry = SimpleNamespace(data={"allowed_requesters": ["household"]})

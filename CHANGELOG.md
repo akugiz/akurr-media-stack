@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.12
+
+- Start downloaded movies in a TV's Jellyfin app from Radarr and Discover.
+- Choose a Jellyfin device in the card editor and optionally open the app on a paired LG webOS TV.
+
 ## 0.1.11
 
 - Refresh Now Playing every second while Playback is visible, using a separate session check.

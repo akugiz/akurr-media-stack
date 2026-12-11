@@ -7,9 +7,11 @@ from base64 import b64encode
 import json
 from typing import Any
 from urllib.parse import quote, urlsplit
+from uuid import UUID
 
 from aiohttp import ClientError
 
+from .const import VERSION
 from .playback import HISTORY_LIMIT, history_rows, session_row
 
 # Seerr's Admin, Manage Requests and Advanced Requests permission bits.
@@ -318,6 +320,86 @@ class JellystatClient(JsonClient):
         await self.sessions()
 
 
+class JellyfinClient(JsonClient):
+    """Find library movies and send native playback commands to Jellyfin apps."""
+
+    def __init__(self, session, config):
+        super().__init__(session, {**config, "api_key": None}, "jellyfin")
+        key = quote(config["api_key"].strip(), safe="")
+        self.headers["Authorization"] = (
+            'MediaBrowser Client="Akurr", Device="Home Assistant", DeviceId="akurr-home-assistant", '
+            f'Version="{VERSION}", Token="{key}"'
+        )
+
+    def _url(self, path):
+        return f"{self.base}/{path}"
+
+    async def validate(self):
+        result = await self.request("GET", "System/Info", timeout=10)
+        if not isinstance(result, dict) or not result.get("Id"):
+            raise MediaError("Jellyfin returned an invalid server response.")
+        return result
+
+    async def players(self, device_id=None):
+        data = await self.request("GET", "Sessions", params={"deviceId": device_id} if device_id else None, timeout=5)
+        if not isinstance(data, list):
+            raise MediaError("Jellyfin returned invalid playback devices.")
+        players = {}
+        for row in data:
+            if not isinstance(row, dict) or row.get("SupportsMediaControl") is not True or row.get("IsActive") is False:
+                continue
+            device, session = row.get("DeviceId"), row.get("Id")
+            if not isinstance(device, str) or not device or not isinstance(session, str) or not session:
+                continue
+            if device_id is not None and device != device_id:
+                continue
+            if row.get("PlayableMediaTypes") and "Video" not in row["PlayableMediaTypes"]:
+                continue
+            label = " · ".join(str(value) for value in (row.get("DeviceName"), row.get("Client")) if value)
+            players.setdefault(device, {"device_id": device, "session_id": session, "name": label or "Jellyfin device"})
+        return list(players.values())
+
+    async def movies(self, tmdb_id, item_id=None):
+        params = {
+            "recursive": "true", "includeItemTypes": "Movie", "fields": "ProviderIds,Path",
+            "enableImages": "false", "enableUserData": "false", "isPlaceHolder": "false", "hasTmdbId": "true",
+            "enableTotalRecordCount": "false", "sortBy": "SortName", "limit": 500,
+        }
+        if item_id is not None:
+            params["ids"] = item_id
+        matches, start = {}, 0
+        while True:
+            data = await self.request("GET", "Items", params={**params, "startIndex": start}, timeout=10)
+            if not isinstance(data, dict) or not isinstance(rows := data.get("Items"), list):
+                raise MediaError("Jellyfin returned an invalid movie library.")
+            for row in rows:
+                if not isinstance(row, dict) or row.get("Type") != "Movie" or row.get("IsPlaceHolder"):
+                    continue
+                providers = row.get("ProviderIds") or {}
+                if not isinstance(providers, dict) or not any(
+                    key.casefold() == "tmdb" and str(value) == str(tmdb_id) for key, value in providers.items()
+                ):
+                    continue
+                try:
+                    movie_id = UUID(row.get("Id", "")).hex
+                except (ValueError, AttributeError, TypeError):
+                    continue
+                if item_id is not None and item_id != movie_id:
+                    continue
+                path = row.get("Path")
+                filename = path.replace("\\", "/").rsplit("/", 1)[-1] if isinstance(path, str) else ""
+                matches[movie_id] = {"id": movie_id, "name": row.get("Name") or "Movie", "filename": filename}
+            if item_id is not None or len(rows) < params["limit"]:
+                return list(matches.values())
+            start += len(rows)
+
+    async def play(self, session_id, item_id):
+        await self.request(
+            "POST", f"Sessions/{quote(session_id, safe='')}/Playing",
+            params={"playCommand": "PlayNow", "itemIds": item_id}, timeout=10,
+        )
+
+
 def make_client(session, service, config):
     if service == "qbittorrent":
         return QbitClient(session, config)
@@ -325,4 +407,6 @@ def make_client(session, service, config):
         return SeerrClient(session, config)
     if service == "jellystat":
         return JellystatClient(session, config)
+    if service == "jellyfin":
+        return JellyfinClient(session, config)
     return JsonClient(session, config, service)

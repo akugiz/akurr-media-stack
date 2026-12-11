@@ -46,7 +46,7 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self._next()
 
         users = await self._account_options()
-        default_services = self._selected or [name for name in SERVICES if name != "jellystat"]
+        default_services = self._selected or [name for name in SERVICES if name not in ("jellystat", "jellyfin")]
         fields = {
             vol.Required("name", default=self._name): str,
             vol.Required("services", default=default_services): selector.SelectSelector(selector.SelectSelectorConfig(
@@ -134,6 +134,9 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_jellystat(self, user_input=None):
         return await self._service_step("jellystat", user_input)
+
+    async def async_step_jellyfin(self, user_input=None):
+        return await self._service_step("jellyfin", user_input)
 
     async def async_step_reconfigure(self, user_input=None):
         self._reconfigure_entry = self._get_reconfigure_entry()
