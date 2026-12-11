@@ -1,8 +1,118 @@
-import {PAGES, esc} from "./helpers.js?v=0.1.15";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.15";
+import {PAGES, esc, icon} from "./helpers.js?v=0.1.16";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.16";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
+
+const EDITOR_CSS = `
+  :host {
+    display: block;
+    color: var(--primary-text-color);
+    font-family: inherit;
+  }
+  .settings-section {
+    margin: 0 0 10px;
+    border: 1px solid var(--divider-color, #555);
+    border-radius: 12px;
+    background: var(--card-background-color, #222);
+  }
+  .settings-section > summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+    padding: 0 14px;
+    border-radius: 11px;
+    font-size: 14px;
+    font-weight: 600;
+    list-style: none;
+    cursor: pointer;
+  }
+  .settings-section > summary::-webkit-details-marker { display: none; }
+  .settings-section > summary:hover, .settings-section[open] > summary {
+    background: var(--secondary-background-color, #252525);
+  }
+  .settings-section > summary:focus-visible {
+    outline: 2px solid var(--primary-color, #b2edc6);
+    outline-offset: -2px;
+  }
+  .settings-section[open] > summary { border-radius: 11px 11px 0 0; }
+  .settings-section > summary .icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    color: var(--primary-color, #b2edc6);
+  }
+  .settings-section > summary::after {
+    content: "";
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin-inline-start: auto;
+    margin-inline-end: 4px;
+    border: solid var(--secondary-text-color, #aaa);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .settings-section[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+  .section-body {
+    padding: 0 14px;
+    border-top: 1px solid var(--divider-color, #555);
+    display: flow-root;
+  }
+  .section-body > .settings-section:first-child { margin-top: 10px; }
+  .field { display: flex; flex-direction: column; gap: 7px; margin: 14px 0; font-size: 13px; }
+  .field input, .field select {
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid var(--divider-color, #555);
+    border-radius: 8px;
+    background: var(--card-background-color, #222);
+    color: inherit;
+    font: inherit;
+  }
+  .field input[type="color"] { padding: 3px 6px; cursor: pointer; }
+  .toggle { display: flex; align-items: center; gap: 9px; margin: 14px 0; font-size: 13px; }
+  input[type="checkbox"] { accent-color: var(--primary-color); }
+  p { font-size: 12px; line-height: 1.6; color: var(--secondary-text-color); }
+  fieldset {
+    min-width: 0;
+    margin: 14px 0;
+    padding: 0 12px;
+    border: 1px solid var(--divider-color, #555);
+    border-radius: 10px;
+  }
+  legend { padding: 0 5px; font-size: 13px; font-weight: 600; }
+  .visibility-mode {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+    align-items: center;
+    margin: 11px 0;
+  }
+  .visibility-mode select { padding: 8px; }
+  .visibility-users {
+    max-height: 160px;
+    overflow: auto;
+    margin: 0 0 12px;
+    padding: 0 10px;
+    border: 1px solid var(--divider-color, #555);
+    border-radius: 8px;
+  }
+  .visibility-users .toggle { margin: 10px 0; overflow-wrap: anywhere; }
+  .tv-refresh, .category-controls button {
+    padding: 8px 10px;
+    border: 1px solid var(--divider-color, #555);
+    border-radius: 8px;
+    background: var(--card-background-color, #222);
+    color: inherit;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .tv-refresh:disabled, .category-controls button:disabled { opacity: .6; cursor: default; }
+  .category-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  .jellyfin-category-row { border-bottom: 1px solid var(--divider-color, #555); padding-bottom: 4px; }
+`;
 
 function defaultSelect(config, key, label, values = []) {
   const saved = config[key] || "";
@@ -45,6 +155,7 @@ class AkurrEditor extends HTMLElement {
     this._connectionsRead = 0;
     this._choicesRead = 0;
     this._tvRead = 0;
+    this._openSections = new Set(["general"]);
   }
 
   setConfig(config) {
@@ -138,7 +249,7 @@ class AkurrEditor extends HTMLElement {
   _renderTvPlayback() {
     if (!this._hass?.user?.is_admin) return "";
     if (!this._selectedEntry()?.services?.includes("jellyfin")) {
-      return this._entries ? `<fieldset><legend>Play on TV</legend><p>Enable <b>Jellyfin (Library &amp; Play on TV)</b> in Akurr's integration settings to pick a TV here.</p></fieldset>` : "";
+      return this._entries ? `<p>Enable <b>Jellyfin (Library &amp; Play on TV)</b> in Akurr's integration settings to pick a TV here.</p>` : "";
     }
     const config = this._config;
     const {players = [], tvs = []} = this._tvOptions || {};
@@ -152,10 +263,7 @@ class AkurrEditor extends HTMLElement {
         name: `${state.attributes.friendly_name || state.entity_id}${state.state === "off" ? " (disabled)" : ""}`,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
-    return `<fieldset>
-      <legend>Play on TV</legend>
-      <style>.tv-refresh{font:inherit;font-size:12px;padding:8px 12px;color:inherit;background:var(--card-background-color,#222);border:1px solid var(--divider-color,#555);border-radius:8px}.tv-refresh:disabled{opacity:.6}</style>
-      <p>Open Jellyfin on your TV and sign in to find it here.</p>
+    return `<p>Open Jellyfin on your TV and sign in to find it here.</p>
       <button type="button" class="tv-refresh" data-tv-refresh ${this._tvLoading ? "disabled" : ""}>${this._tvLoading ? "Finding devices…" : "Refresh devices"}</button>
       ${this._tvError ? `<p role="alert">${esc(this._tvError)}</p>` : ""}
       ${tvSelect(config, "jellyfin_device_id", "Jellyfin device", "Disabled", players)}
@@ -167,18 +275,14 @@ class AkurrEditor extends HTMLElement {
       ${autoWake ? `${tvSelect(config, "tv_wake_automation", "Wake automation", pairedLg ? "Use TV power action" : "Choose an automation", automations)}
         <p>Choose an enabled automation that wakes your TV. Akurr checks its conditions. ${pairedLg ?
           "Use TV power action sends the usual Home Assistant power-on request to your LG." :
-          "Include opening Jellyfin in the automation so Akurr can connect to the TV app."}</p>` : ""}` : ""}
-    </fieldset>`;
+          "Include opening Jellyfin in the automation so Akurr can connect to the TV app."}</p>` : ""}` : ""}`;
   }
 
   _renderJellyfinCategories() {
     if (!this._hass?.user?.is_admin || !this._selectedEntry()?.services?.includes("jellyfin")) return "";
     const categories = this._config.jellyfin_categories;
     const {libraries = [], genres = []} = this._jellyfinOptions || {};
-    return `<fieldset>
-      <legend>Jellyfin categories</legend>
-      <style>.category-controls{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.category-controls button{font:inherit;font-size:12px;padding:8px 10px;color:inherit;background:var(--card-background-color,#222);border:1px solid var(--divider-color,#555);border-radius:8px}.category-controls button:disabled{opacity:.5}.jellyfin-category-row{border-bottom:1px solid var(--divider-color,#555);padding-bottom:4px}</style>
-      <p>Save shortcuts for a library, a genre, or both. All movies is always available.</p>
+    return `<p>Save shortcuts for a library, a genre, or both. All movies is always available.</p>
       ${this._jellyfinOptionsError ? `<p role="alert">${esc(this._jellyfinOptionsError)}</p>` : ""}
       ${Array.isArray(categories) ? `${categories.map((category, index) => `<div class="jellyfin-category-row">
         <label class="field">Category name<input data-category-field="name" data-category-index="${index}" maxlength="60" value="${esc(category.name)}"></label>
@@ -191,8 +295,7 @@ class AkurrEditor extends HTMLElement {
         </div>
       </div>`).join("")}<div class="category-controls"><button type="button" data-category-action="add">Add category</button>
       <button type="button" data-category-action="reset">Use automatic categories</button></div>` :
-      `<div class="category-controls"><button type="button" data-category-action="customize">Customize categories</button></div>`}
-    </fieldset>`;
+      `<div class="category-controls"><button type="button" data-category-action="customize">Customize categories</button></div>`}`;
   }
 
   _editCategories(action, index) {
@@ -217,7 +320,7 @@ class AkurrEditor extends HTMLElement {
   _renderDefaults() {
     const message = this._choicesEntry ? !this._choices && "Loading profiles and folders from Seerr…"
       : this._entries ? "Select an Akurr connection with Seerr to load its profiles and folders." : "Loading Akurr connections…";
-    return `<div class="request-defaults">${message ? `<p role="status">${esc(message)}</p>` : ""}
+    return `${message ? `<p role="status">${esc(message)}</p>` : ""}
       ${REQUEST_TYPES.map(([type, title]) => {
         const options = this._choices?.[type] || {};
         return `<fieldset><legend>${title}</legend>
@@ -225,11 +328,11 @@ class AkurrEditor extends HTMLElement {
           ${defaultSelect(this._config, `${type}_root_folder`, "Root folder", options.folders)}
           ${options.warning ? `<p role="status">${esc(options.warning)}</p>` : ""}
         </fieldset>`;
-      }).join("")}</div>`;
+      }).join("")}`;
   }
 
   _renderTabVisibility() {
-    return `<fieldset class="tab-visibility"><legend>Tab visibility</legend>${PAGES.map(page => {
+    return PAGES.map(page => {
       const rule = this._config.tab_visibility?.[page.id];
       const mode = rule?.mode ?? "everyone";
       const selected = Array.isArray(rule?.users) ? rule.users : [];
@@ -237,25 +340,52 @@ class AkurrEditor extends HTMLElement {
       return `<label class="field visibility-mode">${page.label}<select data-visibility-tab="${page.id}">${TAB_MODES.map(([value, name]) =>
         `<option value="${value}" ${value === mode ? "selected" : ""}>${name}</option>`).join("")}</select></label>
         ${mode === "users" ? `<div class="visibility-users" role="group" aria-label="${esc(page.label)} users">${accounts || `<p role="status">${this._users ? "No Home Assistant accounts available." : "Loading Home Assistant accounts…"}</p>`}</div>` : ""}`;
-    }).join("")}</fieldset>`;
+    }).join("");
+  }
+
+  _renderSection(id, title, iconName, content) {
+    return `<details class="settings-section" data-settings-section="${id}"${this._openSections.has(id) ? " open" : ""}>
+      <summary>${icon(iconName)}${title}</summary>
+      <div class="section-body">${content}</div>
+    </details>`;
   }
 
   _render() {
     if (!this._config) return;
+    for (const section of this.shadowRoot.querySelectorAll("details[data-settings-section]")) {
+      const id = section.dataset.settingsSection;
+      if (section.open) this._openSections.add(id);
+      else this._openSections.delete(id);
+    }
+
     const c = this._config;
-    this.shadowRoot.innerHTML=`<style>:host{display:block;color:var(--primary-text-color);font-family:inherit}.field{display:flex;flex-direction:column;gap:7px;margin:17px 0;font-size:13px}.field input,.field select{font:inherit;border:1px solid var(--divider-color,#555);border-radius:8px;padding:12px;background:var(--card-background-color,#222);color:inherit}.toggle{display:flex;align-items:center;gap:9px;margin:16px 0;font-size:13px}p{font-size:12px;line-height:1.6;color:var(--secondary-text-color)}input[type=checkbox]{accent-color:var(--primary-color)}</style>
-    <p>One card for your whole server. For the full PC layout, add it to a <b>Panel (1 card)</b> dashboard view. Narrow cards automatically use the phone layout.</p>
-    <label class="field">Title<input data-key="title" value="${esc(c.title)}"></label>
-    <label class="field">Akurr connection<select data-key="entry_id"><option value="">Automatic (when one connection exists)</option>${(this._entries||[]).map(e=>`<option value="${esc(e.entry_id)}" ${c.entry_id===e.entry_id?"selected":""}>${esc(e.title)}</option>`).join("")}</select></label>
-    <label class="field">Starting page<select data-key="default_page">${PAGES.map(p=>`<option value="${p.id}" ${c.default_page===p.id?"selected":""}>${esc(p.label)}</option>`).join("")}</select></label>
-    <label class="field">Accent colour<input data-key="accent" type="color" value="${esc(c.accent||"#b2edc6")}"></label>
-    ${[["show_popular","Show popular movies on Overview"],["show_service_status","Show service status strip"],["compact","Compact lists"]].map(([key,label])=>`<label class="toggle"><input data-key="${key}" type="checkbox" ${c[key]?"checked":""}>${label}</label>`).join("")}
-    <style>fieldset{min-width:0;border:1px solid var(--divider-color,#555);border-radius:10px;margin:14px 0;padding:0 12px 4px}legend{padding:0 5px;font-weight:600}.request-defaults select{min-width:0}.visibility-mode{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);align-items:center;margin:11px 0}.visibility-mode select{min-width:0;padding:8px}.visibility-users{max-height:160px;overflow:auto;padding:0 10px;margin:0 0 12px;border:1px solid var(--divider-color,#555);border-radius:8px}.visibility-users .toggle{margin:10px 0;overflow-wrap:anywhere}</style>
-    ${this._renderTvPlayback()}
-    ${this._renderJellyfinCategories()}
-    ${this._renderTabVisibility()}
-    ${this._renderDefaults()}
-    <p>Service addresses, keys and requester permissions are edited under <b>Settings → Devices & services → Akurr → Reconfigure</b>.</p>`;
+    const connections = (this._entries || []).map(({entry_id, title}) =>
+      `<option value="${esc(entry_id)}" ${c.entry_id === entry_id ? "selected" : ""}>${esc(title)}</option>`).join("");
+    const pages = PAGES.map(({id, label}) =>
+      `<option value="${id}" ${c.default_page === id ? "selected" : ""}>${esc(label)}</option>`).join("");
+    const displayOptions = [
+      ["show_popular", "Show popular movies on Overview"],
+      ["show_service_status", "Show service status strip"],
+      ["compact", "Compact lists"],
+    ].map(([key, label]) => `<label class="toggle"><input data-key="${key}" type="checkbox" ${c[key] ? "checked" : ""}>${label}</label>`).join("");
+    const tvPlayback = this._renderTvPlayback();
+    const categories = this._renderJellyfinCategories();
+    const jellyfin = tvPlayback && this._renderSection("jellyfin", "Jellyfin", "film", `
+      ${this._renderSection("tv-playback", "Play on TV", "play", tvPlayback)}
+      ${categories ? this._renderSection("library-categories", "Library categories", "grid", categories) : ""}`);
+
+    this.shadowRoot.innerHTML = `<style>${EDITOR_CSS}</style>
+      ${this._renderSection("general", "General", "grid", `
+        <label class="field">Title<input data-key="title" value="${esc(c.title)}"></label>
+        <label class="field">Akurr connection<select data-key="entry_id"><option value="">Automatic (when one connection exists)</option>${connections}</select></label>
+        <label class="field">Starting page<select data-key="default_page">${pages}</select></label>`)}
+      ${this._renderSection("appearance", "Appearance", "spark", `
+        <label class="field">Accent colour<input data-key="accent" type="color" value="${esc(c.accent || "#b2edc6")}"></label>
+        ${displayOptions}`)}
+      ${this._renderSection("seerr", "Seerr", "search", this._renderDefaults())}
+      ${jellyfin}
+      ${this._renderSection("tab-visibility", "Tab visibility", "queue", this._renderTabVisibility())}
+      <p>Service addresses, keys and requester permissions are edited under <b>Settings → Devices &amp; services → Akurr → Reconfigure</b>.</p>`;
   }
 
   _change(event) {

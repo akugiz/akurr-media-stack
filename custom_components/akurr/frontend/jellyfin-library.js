@@ -1,4 +1,4 @@
-import {empty, esc, icon, poster} from "./helpers.js?v=0.1.15";
+import {empty, esc, icon, poster} from "./helpers.js?v=0.1.16";
 
 const JELLYFIN_SORT_OPTIONS = [
   ["title", "Title A–Z"], ["added", "Recently added"], ["year", "Newest release"], ["rating", "Highest rated"],

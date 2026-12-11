@@ -637,6 +637,35 @@ test("clearing either search keeps focus, clears both fields and discards an in-
   }
 });
 
+test("settings sections stay open or closed when the editor redraws", async () => {
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig({title: "Akurr"});
+  editor.hass = createDemoHass();
+  await editor._load();
+
+  const openSections = () => [...editor.shadowRoot.innerHTML.matchAll(/data-settings-section="([^"]+)" open>/g)]
+    .map(match => match[1]);
+  assert.deepEqual(openSections(), ["general"]);
+  const toggled = {
+    general: false,
+    seerr: true,
+    jellyfin: true,
+    "tv-playback": true,
+    "library-categories": false,
+  };
+  editor.shadowRoot.querySelectorAll = selector => selector === "details[data-settings-section]"
+    ? Object.entries(toggled).map(([id, open]) => ({dataset: {settingsSection: id}, open}))
+    : [];
+  await editor._loadTvPlayers();
+  assert.deepEqual(openSections(), ["seerr", "jellyfin", "tv-playback"]);
+
+  toggled.seerr = false;
+  toggled["tv-playback"] = false;
+  toggled["library-categories"] = true;
+  editor.setConfig({title: "My media"});
+  assert.deepEqual(openSections(), ["jellyfin", "library-categories"]);
+});
+
 test("the editor lists Home Assistant accounts and saves per-tab visibility choices", async () => {
   const editor = AkurrCard.getConfigElement();
   editor.setConfig({title: "Akurr"});
@@ -647,7 +676,7 @@ test("the editor lists Home Assistant accounts and saves per-tab visibility choi
   const mode = (tab, value) => editor._change({target: {dataset: {visibilityTab: tab}, value}});
   const user = (value, checked) => editor._change({target: {dataset: {visibilityTab: "seerr"}, type: "checkbox", value, checked}});
 
-  assert.match(editor.shadowRoot.innerHTML, /<legend>Tab visibility<\/legend>/);
+  assert.match(editor.shadowRoot.innerHTML, /data-settings-section="tab-visibility">/);
   mode("qbittorrent", "admins");
   mode("seerr", "users");
   assert.match(editor.shadowRoot.innerHTML, /Seerr users[\s\S]*Household requester/);
@@ -664,7 +693,7 @@ test("the editor lists and saves separate profiles and folders for movies and TV
   editor.setConfig({title: "Akurr"});
   editor.hass = createDemoHass();
   await editor._load();
-  assert.match(editor.shadowRoot.innerHTML, /Movie defaults \(Radarr\)/);
+  assert.match(editor.shadowRoot.innerHTML, /data-settings-section="seerr">[\s\S]*Movie defaults \(Radarr\)/);
   assert.match(editor.shadowRoot.innerHTML, /TV defaults \(Sonarr\)/);
   assert.match(editor.shadowRoot.innerHTML, /data-key="movie_quality_profile"[\s\S]*English \+ Lithuanian/);
   assert.match(editor.shadowRoot.innerHTML, /data-key="tv_root_folder"[\s\S]*\/data\/media\/tv/);

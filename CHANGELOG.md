@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.16
+
+- Group card settings into expandable General, Appearance, Seerr, Jellyfin and Tab visibility sections.
+- Add the Akurr integration icon for Home Assistant 2026.3 and later.
+
 ## 0.1.15
 
 - Add a per-card automatic wake switch, an optional Home Assistant wake automation picker, and help text under Play on TV.

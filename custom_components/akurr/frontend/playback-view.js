@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, percent, safeUrl} from "./helpers.js?v=0.1.15";
+import {age, empty, esc, icon, percent, safeUrl} from "./helpers.js?v=0.1.16";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
