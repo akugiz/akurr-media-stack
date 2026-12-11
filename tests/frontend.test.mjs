@@ -67,7 +67,8 @@ test("Play on TV uses the saved device and the selected Jellyfin movie version",
     requests.push(message);
     return message.jellyfin_item ? {device: "LG TV"} : {movies: [{id: itemId, filename: "Lithuanian edition.mkv"}]};
   };
-  card.setConfig({jellyfin_device_id: "lg-device", webos_tv_entity: "media_player.lg_tv", webos_app_source: "Jellyfin"});
+  const tvConfig = {jellyfin_device_id: "lg-device", webos_tv_entity: "media_player.lg_tv", webos_app_source: "Jellyfin"};
+  card.setConfig(tvConfig);
   try {
     await card._loadLibrary("radarr");
     const movie = card._libraries.radarr.find(row => row.has_file);
@@ -83,6 +84,13 @@ test("Play on TV uses the saved device and the selected Jellyfin movie version",
     await card._playOnTv();
     assert.equal(requests[1].jellyfin_item, itemId);
     assert.match(card.shadowRoot.innerHTML, /Play command sent to LG TV/);
+    card.setConfig({...tvConfig, tv_wake_automation: "automation.wake_lg_tv"});
+    await card._playOnTv();
+    assert.equal(requests[2].wake_automation, "automation.wake_lg_tv");
+    card.setConfig({...tvConfig, tv_wake_automation: "automation.wake_lg_tv", wake_tv_on_play: false});
+    await card._playOnTv();
+    assert.equal(requests[3].wake_tv, false);
+    assert.equal(requests[3].wake_automation, undefined);
     await card._openMedia({id: movie.tmdb_id, title: movie.title, media_type: "movie", media_status: 5});
     assert.match(card.shadowRoot.innerHTML, /data-action="play-on-tv"/);
     card._hass.setRole("requester");
@@ -90,10 +98,38 @@ test("Play on TV uses the saved device and the selected Jellyfin movie version",
     card._render();
     assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="play-on-tv"/);
     await card._playOnTv();
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 4);
   } finally {
     card.disconnectedCallback();
   }
+});
+
+test("the playback editor saves wake settings and keeps the automation when wake is off", async () => {
+  const editor = AkurrCard.getConfigElement();
+  const hass = createDemoHass();
+  const automation = "automation.wake_lg_tv";
+  hass.states[automation] = {entity_id: automation, state: "on", attributes: {friendly_name: "Wake LG TV"}};
+  editor.setConfig({
+    jellyfin_device_id: "demo-tv", webos_tv_entity: "media_player.lg_tv", webos_app_source: "Jellyfin",
+  });
+  editor.hass = hass;
+  await editor._load();
+  let saved;
+  editor.dispatchEvent = event => { saved = event.detail.config; };
+
+  assert.match(editor.shadowRoot.innerHTML, /data-key="wake_tv_on_play" checked/);
+  assert.match(editor.shadowRoot.innerHTML, /Wake LG TV/);
+  assert.match(editor.shadowRoot.innerHTML, /Use TV power action/);
+  editor._change({target: {dataset: {key: "tv_wake_automation"}, value: automation}});
+  assert.equal(saved.tv_wake_automation, automation);
+
+  editor._change({target: {dataset: {key: "wake_tv_on_play"}, type: "checkbox", checked: false}});
+  assert.equal(saved.wake_tv_on_play, false);
+  assert.equal(saved.tv_wake_automation, automation);
+  assert.doesNotMatch(editor.shadowRoot.innerHTML, /data-key="tv_wake_automation"/);
+
+  editor._change({target: {dataset: {key: "wake_tv_on_play"}, type: "checkbox", checked: true}});
+  assert.match(editor.shadowRoot.innerHTML, /value="automation[.]wake_lg_tv" selected/);
 });
 
 test("the production card renders every service page and the full libraries",async()=>{

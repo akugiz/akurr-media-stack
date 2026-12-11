@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.15
+
+- Add a per-card automatic wake switch, an optional Home Assistant wake automation picker, and help text under Play on TV.
+
 ## 0.1.14
 
 - Wake the selected LG webOS TV through its Home Assistant power action, then open Jellyfin and start the movie when the TV is ready.

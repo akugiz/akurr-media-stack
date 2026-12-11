@@ -2,7 +2,7 @@
 
 DOMAIN = "akurr"
 NAME = "Akurr"
-VERSION = "0.1.14"
+VERSION = "0.1.15"
 SERVICES = ("qbittorrent", "radarr", "sonarr", "seerr", "prowlarr", "jellystat", "jellyfin")
 LABELS = {
     "qbittorrent": "qBittorrent",

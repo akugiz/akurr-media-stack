@@ -11,6 +11,7 @@ from .api import MediaError
 
 TV_STANDBY_STATES = ("off", "standby", "unavailable", "unknown")
 TV_STARTUP_TIMEOUT = 30
+JELLYFIN_CONNECT_TIMEOUT = 20
 
 
 def _webos_tv(hass, entity_id):
@@ -35,12 +36,28 @@ async def player_options(hass, client):
     }
 
 
-async def _wake_tv(hass, tv, entity_id, source, context):
+async def _run_wake_automation(hass, entity_id, context):
+    automation = hass.states.get(entity_id)
+    if automation is None or automation.state != "on":
+        raise MediaError("Enable the selected wake automation or choose another one in the card settings.")
+    try:
+        await hass.services.async_call(
+            "automation", "trigger", {"entity_id": entity_id, "skip_condition": False},
+            blocking=False, context=context,
+        )
+    except HomeAssistantError as err:
+        raise MediaError("Home Assistant could not run the selected TV wake automation.") from err
+
+
+async def _wake_tv(hass, tv, entity_id, source, context, wake_automation):
     try:
         async with asyncio.timeout(TV_STARTUP_TIMEOUT):
-            await hass.services.async_call(
-                "media_player", "turn_on", {"entity_id": entity_id}, blocking=True, context=context,
-            )
+            if wake_automation:
+                await _run_wake_automation(hass, wake_automation, context)
+            else:
+                await hass.services.async_call(
+                    "media_player", "turn_on", {"entity_id": entity_id}, blocking=True, context=context,
+                )
             while True:
                 state = hass.states.get(entity_id)
                 if state is not None and state.state not in TV_STANDBY_STATES:
@@ -48,17 +65,22 @@ async def _wake_tv(hass, tv, entity_id, source, context):
                         return state
                 await asyncio.sleep(0.5)
     except TimeoutError as err:
-        raise MediaError(f"Timed out waiting for {tv.name} to start. Try its Home Assistant power button to check Wake on LAN.") from err
+        hint = "Check the selected automation's conditions and actions." if wake_automation else (
+            "Try its Home Assistant power button to check Wake on LAN."
+        )
+        raise MediaError(f"Timed out waiting for {tv.name} to start. {hint}") from err
     except HomeAssistantError as err:
         raise MediaError(f"Home Assistant could not turn on {tv.name}. Check its Wake on LAN automation.") from err
 
 
-async def _open_app(hass, entity_id, source, context):
+async def _open_app(hass, entity_id, source, context, *, wake_tv, wake_automation):
     tv = _webos_tv(hass, entity_id)
     if tv is None:
         raise MediaError("Select an LG webOS TV in the Akurr card settings.")
     if tv.state in TV_STANDBY_STATES:
-        tv = await _wake_tv(hass, tv, entity_id, source, context)
+        if not wake_tv:
+            raise MediaError(f"Automatic wake is off. Turn on {tv.name} and then try Play on TV again.")
+        tv = await _wake_tv(hass, tv, entity_id, source, context, wake_automation)
     if tv.attributes.get("source") == source:
         return
     if source not in (tv.attributes.get("source_list") or []):
@@ -72,9 +94,9 @@ async def _open_app(hass, entity_id, source, context):
         raise MediaError("Home Assistant could not open the app on your LG TV.") from err
 
 
-async def _wait_for_player(client, device_id, auto_open):
+async def _wait_for_player(client, device_id, auto_open, *, timeout=JELLYFIN_CONNECT_TIMEOUT):
     try:
-        async with asyncio.timeout(20):
+        async with asyncio.timeout(timeout):
             while True:
                 players = await client.players(device_id)
                 if players:
@@ -87,7 +109,10 @@ async def _wait_for_player(client, device_id, auto_open):
     raise MediaError("Open Jellyfin on the selected TV and sign in to this Jellyfin server, then try again.")
 
 
-async def play_movie(hass, client, context, *, device_id, tmdb_id=None, item_id=None, tv_entity=None, app_source=None):
+async def play_movie(
+    hass, client, context, *, device_id, tmdb_id=None, item_id=None, tv_entity=None, app_source=None,
+    wake_tv=True, wake_automation=None,
+):
     if tmdb_id is None:
         if not item_id:
             raise MediaError("Choose a Jellyfin movie first.")
@@ -101,9 +126,22 @@ async def play_movie(hass, client, context, *, device_id, tmdb_id=None, item_id=
 
     if bool(tv_entity) != bool(app_source):
         raise MediaError("Choose both the LG TV and its Jellyfin app in the card settings.")
+    wake_automation = wake_automation if wake_tv else None
+    player = None
     if tv_entity:
-        await _open_app(hass, tv_entity, app_source, context)
-    player = await _wait_for_player(client, device_id, auto_open=bool(tv_entity))
+        await _open_app(hass, tv_entity, app_source, context, wake_tv=wake_tv, wake_automation=wake_automation)
+    elif wake_automation:
+        players = await client.players(device_id)
+        if players:
+            player = players[0]
+        else:
+            await _run_wake_automation(hass, wake_automation, context)
+    if player is None:
+        startup_timeout = TV_STARTUP_TIMEOUT if wake_automation and not tv_entity else 0
+        player = await _wait_for_player(
+            client, device_id, auto_open=bool(tv_entity or wake_automation),
+            timeout=JELLYFIN_CONNECT_TIMEOUT + startup_timeout,
+        )
     try:
         await client.play(player["session_id"], movies[0]["id"])
     except MediaError as err:

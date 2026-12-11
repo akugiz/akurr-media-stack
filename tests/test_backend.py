@@ -649,13 +649,14 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_native_tv_playback_wakes_the_lg_and_waits_for_its_app_sources(self):
         movie_id = "d" * 32
         entity_id = "media_player.lg_tv"
+        automation_id = "automation.wake_lg_tv"
         context = object()
         tv = SimpleNamespace(name="Living room TV", state="off", attributes={})
         events = []
 
         async def service(domain, action, data, **kwargs):
             events.append(action)
-            if action == "turn_on":
+            if action in ("turn_on", "trigger"):
                 loop = asyncio.get_running_loop()
                 loop.call_soon(setattr, tv, "state", "on")
                 loop.call_later(0.01, tv.attributes.update, {"source": "HDMI 1", "source_list": ["Jellyfin"]})
@@ -673,21 +674,75 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
 
         call = AsyncMock(side_effect=service)
         hass = SimpleNamespace(
-            states={entity_id: tv},
+            states={entity_id: tv, automation_id: SimpleNamespace(state="on")},
             entity_registry=SimpleNamespace(async_get={entity_id: SimpleNamespace(platform="webostv")}.get),
             services=SimpleNamespace(async_call=call),
         )
         client = SimpleNamespace(library_movie=AsyncMock(return_value={"id": movie_id}), players=players, play=play)
-        result = await COMMANDS.tv_playback.play_movie(
-            hass, client, context, item_id=movie_id, device_id="lg-device", tv_entity=entity_id, app_source="Jellyfin",
+        playback = {"item_id": movie_id, "device_id": "lg-device", "tv_entity": entity_id, "app_source": "Jellyfin"}
+        for wake_automation in (None, automation_id):
+            with self.subTest(wake_automation=wake_automation):
+                tv.state = "off"
+                tv.attributes.clear()
+                events.clear()
+                call.reset_mock()
+                result = await COMMANDS.tv_playback.play_movie(
+                    hass, client, context, **playback, wake_automation=wake_automation,
+                )
+                self.assertEqual(result, {"device": "Living room TV"})
+                domain, action, data = call.await_args_list[0].args
+                if wake_automation:
+                    self.assertEqual((domain, action), ("automation", "trigger"))
+                    self.assertEqual(data, {"entity_id": automation_id, "skip_condition": False})
+                else:
+                    self.assertEqual((domain, action), ("media_player", "turn_on"))
+                    self.assertEqual(data, {"entity_id": entity_id})
+                self.assertEqual(call.await_args_list[0].kwargs["context"], context)
+                self.assertEqual(events, [action, "select_source", "find_player", "play"])
+                self.assertEqual(call.await_args_list[1].args, (
+                    "media_player", "select_source", {"entity_id": entity_id, "source": "Jellyfin"},
+                ))
+
+        tv.state = "off"
+        call.reset_mock()
+        with self.assertRaisesRegex(MediaError, "Automatic wake is off"):
+            await COMMANDS.tv_playback.play_movie(
+                hass, client, context, **playback, wake_tv=False, wake_automation=automation_id,
+            )
+        call.assert_not_awaited()
+
+    async def test_wake_automation_runs_when_the_jellyfin_player_needs_to_connect(self):
+        movie_id = "d" * 32
+        automation_id = "automation.wake_tv"
+        player = {"session_id": "tv-session", "name": "Living room TV"}
+        call = AsyncMock()
+        hass = SimpleNamespace(
+            states={automation_id: SimpleNamespace(state="on")},
+            services=SimpleNamespace(async_call=call),
         )
+        client = SimpleNamespace(
+            library_movie=AsyncMock(return_value={"id": movie_id}),
+            players=AsyncMock(side_effect=[[], [player], [player]]),
+            play=AsyncMock(),
+        )
+        playback = {"item_id": movie_id, "device_id": "jellyfin-tv", "wake_automation": automation_id}
+        result = await COMMANDS.tv_playback.play_movie(hass, client, None, **playback)
         self.assertEqual(result, {"device": "Living room TV"})
-        self.assertEqual(events, ["turn_on", "select_source", "find_player", "play"])
-        self.assertEqual(call.await_args_list[0].args, ("media_player", "turn_on", {"entity_id": entity_id}))
-        self.assertEqual(call.await_args_list[0].kwargs, {"blocking": True, "context": context})
-        self.assertEqual(call.await_args_list[1].args, (
-            "media_player", "select_source", {"entity_id": entity_id, "source": "Jellyfin"},
-        ))
+        call.assert_awaited_once_with(
+            "automation", "trigger", {"entity_id": automation_id, "skip_condition": False},
+            blocking=False, context=None,
+        )
+        client.play.assert_awaited_once_with("tv-session", movie_id)
+        call.reset_mock()
+        await COMMANDS.tv_playback.play_movie(hass, client, None, **playback)
+        call.assert_not_awaited()
+
+        client.players.side_effect = None
+        client.players.return_value = []
+        hass.states[automation_id].state = "off"
+        with self.assertRaisesRegex(MediaError, "Enable the selected wake automation"):
+            await COMMANDS.tv_playback.play_movie(hass, client, None, **playback)
+        call.assert_not_awaited()
 
     async def test_native_tv_playback_launches_the_app_and_resolves_the_selected_movie_and_device(self):
         wrong_movie = {"Id": "a" * 32, "Type": "Movie", "Name": "Same title", "ProviderIds": {"Tmdb": "111"}}

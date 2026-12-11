@@ -1,11 +1,11 @@
-import {styles} from "./styles.js?v=0.1.14";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.14";
-import {updateLiveView} from "./live-view.js?v=0.1.14";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.14";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.14";
-import {playbackPosterIds, renderNowPlaying, renderPlayback} from "./playback-view.js?v=0.1.14";
-import {jellyfinShortcuts, newJellyfinLibrary, renderJellyfinLibrary, renderJellyfinMovie} from "./jellyfin-library.js?v=0.1.14";
-import "./editor.js?v=0.1.14";
+import {styles} from "./styles.js?v=0.1.15";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.15";
+import {updateLiveView} from "./live-view.js?v=0.1.15";
+import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.15";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.15";
+import {playbackPosterIds, renderNowPlaying, renderPlayback} from "./playback-view.js?v=0.1.15";
+import {jellyfinShortcuts, newJellyfinLibrary, renderJellyfinLibrary, renderJellyfinMovie} from "./jellyfin-library.js?v=0.1.15";
+import "./editor.js?v=0.1.15";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Movie library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse your Jellyfin movies and play them on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -150,7 +150,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.14</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.15</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -588,12 +588,17 @@ export class AkurrCard extends HTMLElement {
     const key = "play-on-tv";
     if (!this._canPlayOnTv() || (!jellyfinItem && (!Number.isSafeInteger(tmdbId) || tmdbId < 1)) || this._pending.has(key) ||
         (dialog.tvMovies?.length && !dialog.tvMovie)) return;
-    const {jellyfin_device_id: deviceId, webos_tv_entity: tvEntity, webos_app_source: appSource} = this._config;
+    const {
+      jellyfin_device_id: deviceId, webos_tv_entity: tvEntity, webos_app_source: appSource,
+      wake_tv_on_play: wakeTv, tv_wake_automation: wakeAutomation,
+    } = this._config;
     const payload = {action: "play_on_tv", device_id: deviceId};
     if (jellyfinItem) payload.jellyfin_item = jellyfinItem;
     else payload.tmdb_id = tmdbId;
     if (dialog.tvMovie) payload.jellyfin_item = dialog.tvMovie;
     if (tvEntity && appSource) Object.assign(payload, {tv_entity: tvEntity, app_source: appSource});
+    if (wakeTv === false) payload.wake_tv = false;
+    else if (wakeAutomation) payload.wake_automation = wakeAutomation;
     this._pending.add(key);
     dialog.tvError = null;
     dialog.tvMessage = null;

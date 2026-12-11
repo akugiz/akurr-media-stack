@@ -1,5 +1,5 @@
-import {PAGES, esc} from "./helpers.js?v=0.1.14";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.14";
+import {PAGES, esc} from "./helpers.js?v=0.1.15";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.15";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
@@ -143,6 +143,15 @@ class AkurrEditor extends HTMLElement {
     const config = this._config;
     const {players = [], tvs = []} = this._tvOptions || {};
     const sources = tvs.find(tv => tv.id === config.webos_tv_entity)?.sources || [];
+    const autoWake = config.wake_tv_on_play !== false;
+    const pairedLg = Boolean(config.webos_tv_entity && config.webos_app_source);
+    const automations = Object.values(this._hass.states || {})
+      .filter(state => state.entity_id.startsWith("automation."))
+      .map(state => ({
+        id: state.entity_id,
+        name: `${state.attributes.friendly_name || state.entity_id}${state.state === "off" ? " (disabled)" : ""}`,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
     return `<fieldset>
       <legend>Play on TV</legend>
       <style>.tv-refresh{font:inherit;font-size:12px;padding:8px 12px;color:inherit;background:var(--card-background-color,#222);border:1px solid var(--divider-color,#555);border-radius:8px}.tv-refresh:disabled{opacity:.6}</style>
@@ -150,9 +159,15 @@ class AkurrEditor extends HTMLElement {
       <button type="button" class="tv-refresh" data-tv-refresh ${this._tvLoading ? "disabled" : ""}>${this._tvLoading ? "Finding devices…" : "Refresh devices"}</button>
       ${this._tvError ? `<p role="alert">${esc(this._tvError)}</p>` : ""}
       ${tvSelect(config, "jellyfin_device_id", "Jellyfin device", "Disabled", players)}
-      ${config.jellyfin_device_id ? tvSelect(config, "webos_tv_entity", "Wake an LG webOS TV and open the app", "Open the app manually", tvs) : ""}
+      ${config.jellyfin_device_id ? tvSelect(config, "webos_tv_entity", "LG webOS TV for opening Jellyfin", "Open the app manually", tvs) : ""}
       ${config.jellyfin_device_id && config.webos_tv_entity ?
         tvSelect(config, "webos_app_source", "Jellyfin app source", "Choose the app", sources.map(name => ({id: name, name}))) : ""}
+      ${config.jellyfin_device_id ? `<label class="toggle"><input type="checkbox" data-key="wake_tv_on_play" ${autoWake ? "checked" : ""}>Wake TV when playing</label>
+      <p>Let Play on TV wake the TV from standby. Switch this off to turn on the TV yourself.</p>
+      ${autoWake ? `${tvSelect(config, "tv_wake_automation", "Wake automation", pairedLg ? "Use TV power action" : "Choose an automation", automations)}
+        <p>Choose an enabled automation that wakes your TV. Akurr checks its conditions. ${pairedLg ?
+          "Use TV power action sends the usual Home Assistant power-on request to your LG." :
+          "Include opening Jellyfin in the automation so Akurr can connect to the TV app."}</p>` : ""}` : ""}
     </fieldset>`;
   }
 
@@ -271,7 +286,7 @@ class AkurrEditor extends HTMLElement {
     } else if (key) {
       const value = el.type === "checkbox" ? el.checked : el.value;
       this._config = {...this._config, [key]: value};
-      if (value === "" && (["entry_id", "jellyfin_device_id", "webos_tv_entity", "webos_app_source"].includes(key) ||
+      if (value === "" && (["entry_id", "jellyfin_device_id", "webos_tv_entity", "webos_app_source", "tv_wake_automation"].includes(key) ||
           key.endsWith("_quality_profile") || key.endsWith("_root_folder"))) {
         delete this._config[key];
       }
@@ -280,7 +295,7 @@ class AkurrEditor extends HTMLElement {
         this._loadChoices();
         this._loadTvPlayers();
       }
-      if (key === "jellyfin_device_id" || key === "webos_tv_entity") this._render();
+      if (["jellyfin_device_id", "webos_tv_entity", "webos_app_source", "wake_tv_on_play"].includes(key)) this._render();
     } else {
       return;
     }

@@ -200,6 +200,8 @@ async def ws_data(hass, connection, msg):
     vol.Optional("jellyfin_item"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("tv_entity"): vol.Match(r"^media_player\.[a-z0-9_]+$"),
     vol.Optional("app_source"): vol.All(str, vol.Length(min=1, max=200)),
+    vol.Optional("wake_tv", default=True): bool,
+    vol.Optional("wake_automation"): vol.Match(r"^automation\.[a-z0-9_]+$"),
 })
 @websocket_api.async_response
 async def ws_action(hass, connection, msg):
@@ -215,6 +217,7 @@ async def ws_action(hass, connection, msg):
                 hass, coordinator.client("jellyfin"), connection.context(msg),
                 tmdb_id=msg.get("tmdb_id"), device_id=msg["device_id"], item_id=msg.get("jellyfin_item"),
                 tv_entity=msg.get("tv_entity"), app_source=msg.get("app_source"),
+                wake_tv=msg.get("wake_tv", True), wake_automation=msg.get("wake_automation"),
             )
             connection.send_result(msg["id"], result)
             return
