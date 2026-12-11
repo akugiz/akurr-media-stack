@@ -1,5 +1,5 @@
-import {PAGES, esc, icon} from "./helpers.js?v=0.1.17";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.17";
+import {PAGES, esc, icon} from "./helpers.js?v=0.1.18";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.18";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];

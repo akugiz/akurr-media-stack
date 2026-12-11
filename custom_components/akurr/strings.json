@@ -104,5 +104,22 @@
     "abort": {
       "reconfigure_successful": "Akurr was updated."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Phone notifications",
+        "description": "Choose the Home Assistant Companion App devices that should receive alerts when a movie or episode is ready. Clear the device list to turn off alerts.",
+        "data": {
+          "notify_phones": "Phones",
+          "notify_movies": "Movies ready (Radarr)",
+          "notify_episodes": "Episodes ready (Sonarr)"
+        }
+      }
+    },
+    "abort": {
+      "no_media_managers": "Connect Radarr or Sonarr to use phone notifications.",
+      "no_companion_phones": "Connect a phone with the Home Assistant Companion App and enable notifications on the phone."
+    }
   }
 }

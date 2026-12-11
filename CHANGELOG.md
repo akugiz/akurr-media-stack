@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.18
+
+- Add optional Companion App phone alerts for successful Radarr movie and Sonarr episode imports.
+- Alert when a previously missing movie or episode becomes available after a library scan and remember imports across Home Assistant restarts.
+
 ## 0.1.17
 
 - Browse Jellyfin TV shows by library, genre and title, open seasons, and play individual episodes on a TV.

@@ -27,7 +27,7 @@ if node:
         script = Path(folder) / "preview.mjs"
         script.write_text(module, encoding="utf-8")
         subprocess.run([node, "--check", str(script)], check=True)
-with ZipFile(OUTPUT / "akurr-v0.1.17.zip") as archive:
+with ZipFile(OUTPUT / "akurr-v0.1.18.zip") as archive:
     assert archive.testzip() is None
     assert "custom_components/akurr/manifest.json" in archive.namelist()
     assert "custom_components/akurr/frontend/akurr-card.js" in archive.namelist()
@@ -36,6 +36,7 @@ with ZipFile(OUTPUT / "akurr-v0.1.17.zip") as archive:
     assert "custom_components/akurr/frontend/playback-view.js" in archive.namelist()
     assert "custom_components/akurr/frontend/jellyfin-library.js" in archive.namelist()
     assert "custom_components/akurr/jellyfin_posters.py" in archive.namelist()
+    assert "custom_components/akurr/notifications.py" in archive.namelist()
     for filename, size in (("icon.png", 256), ("icon@2x.png", 512)):
         icon = archive.read(f"custom_components/akurr/brand/{filename}")
         assert icon.startswith(b"\x89PNG\r\n\x1a\n")

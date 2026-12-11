@@ -2,21 +2,30 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 try:
     import probatio as vol
 except ImportError:
     import voluptuous as vol
 
 from homeassistant import config_entries
+from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import MediaError, clean_url, make_client
 from .const import DOMAIN, LABELS, NAME, SERVICES
+from .notifications import NOTIFY_EPISODES, NOTIFY_MOVIES, NOTIFY_PHONES, NOTIFY_STARTED, phone_services
 
 
 class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return AkurrOptionsFlow()
 
     def __init__(self):
         self._connections = {}
@@ -151,3 +160,41 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._poll = data.get("poll_interval", 10)
         self._allowed = data.get("allowed_requesters", [])
         return await self.async_step_user(user_input)
+
+
+class AkurrOptionsFlow(config_entries.OptionsFlow):
+    async def async_step_init(self, user_input=None):
+        entry = self.config_entry
+        connections = entry.data["connections"]
+        kinds = [key for service, key in (("radarr", NOTIFY_MOVIES), ("sonarr", NOTIFY_EPISODES)) if service in connections]
+        if not kinds:
+            return self.async_abort(reason="no_media_managers")
+
+        old = entry.options
+        registered = phone_services(self.hass.services.async_services().get("notify", {}))
+        saved = phone_services(old.get(NOTIFY_PHONES))
+        phones = sorted(set(registered) | set(saved))
+        if not phones:
+            return self.async_abort(reason="no_companion_phones")
+
+        if user_input is not None:
+            next_phones = [phone for phone in phone_services(user_input.get(NOTIFY_PHONES)) if phone in phones]
+            flags = {key: user_input[key] for key in kinds}
+            changed = next_phones != saved or any(flags[key] != old.get(key, True) for key in kinds)
+            started = datetime.now(UTC).isoformat() if changed or not old.get(NOTIFY_STARTED) else old[NOTIFY_STARTED]
+            return self.async_create_entry(title="", data={
+                **old, NOTIFY_PHONES: next_phones, **flags, NOTIFY_STARTED: started,
+            })
+
+        choices = [{
+            "value": phone,
+            "label": phone.removeprefix("mobile_app_").replace("_", " ").title()
+            + ("" if phone in registered else " (unavailable)"),
+        } for phone in phones]
+        fields = {
+            vol.Optional(NOTIFY_PHONES, default=saved): selector.SelectSelector(selector.SelectSelectorConfig(
+                options=choices, multiple=True,
+            )),
+            **{vol.Required(key, default=old.get(key, True)): bool for key in kinds},
+        }
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))

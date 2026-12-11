@@ -1,0 +1,278 @@
+"""Send phone alerts when Radarr or Sonarr makes media available."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+import logging
+import re
+from uuid import uuid4
+
+from homeassistant.exceptions import HomeAssistantError
+
+from .api import MediaError
+from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+
+NOTIFY_PHONES = "notify_phones"
+NOTIFY_MOVIES = "notify_movies"
+NOTIFY_EPISODES = "notify_episodes"
+NOTIFY_STARTED = "notify_started"
+NOTIFICATION_INTERVAL = timedelta(minutes=1)
+_HISTORY_OVERLAP = 120
+_MISSING_INTERVAL = 180
+_RETRY_SECONDS = 86400
+_IMPORTED = (3, "downloadFolderImported", "downloadImported", "movieFileImported", "episodeFileImported")
+
+
+def phone_services(values):
+    """Keep only Home Assistant Companion App notify action names."""
+    return sorted({
+        value for value in values if isinstance(value, str) and re.fullmatch(r"mobile_app_[a-z0-9_]+", value)
+    }) if isinstance(values, (list, tuple, dict)) else []
+
+
+def storage_key(entry_id):
+    return f"{DOMAIN}.{entry_id}.notifications"
+
+
+def _iso_time(timestamp):
+    return datetime.fromtimestamp(timestamp, UTC).isoformat()
+
+
+def _timestamp(value):
+    if isinstance(value, str):
+        try:
+            time = datetime.fromisoformat(value)
+            return (time if time.tzinfo else time.replace(tzinfo=UTC)).timestamp()
+        except (ValueError, OverflowError):
+            pass
+    return 0
+
+
+def _ready_movie(movie):
+    title = movie.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return None
+    year = movie.get("year")
+    return f"{title.strip()} ({year})" if type(year) is int and year > 0 else title.strip()
+
+
+def _ready_episode(episode, series):
+    title = series.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return None
+    season, number = episode.get("seasonNumber"), episode.get("episodeNumber")
+    code = f"S{season:02}E{number:02}" if type(season) is int and type(number) is int else ""
+    name = episode.get("title")
+    return " · ".join(part for part in (title.strip(), code, name) if isinstance(part, str) and part.strip())
+
+
+async def _read_imports(client, state, since, now):
+    movies = client.service == "radarr"
+    include = {"includeMovie": "true"} if movies else {"includeSeries": "true", "includeEpisode": "true"}
+    # Both managers use event type 3 for a successful download import.
+    earliest = max(since, state.get("history_checked", since) - _HISTORY_OVERLAP)
+    records = await client.request("GET", "history/since", params={
+        "date": _iso_time(earliest), "eventType": 3, **include,
+    })
+    if not isinstance(records, list):
+        raise MediaError("The manager returned invalid import history.")
+    seen = set(state.get("history_ids", []))
+    retained, ready = set(), {}
+    for row in records:
+        if not isinstance(row, dict) or row.get("eventType") not in _IMPORTED:
+            continue
+        imported = _timestamp(row.get("date"))
+        record_id = row.get("id")
+        if imported < earliest or type(record_id) is not int:
+            continue
+        key = f"{record_id}:{imported}"
+        if imported >= now - _HISTORY_OVERLAP:
+            retained.add(key)
+        if key in seen:
+            continue
+        media_id = row.get("movieId" if movies else "episodeId")
+        if type(media_id) is not int or media_id <= 0:
+            continue
+        label = _ready_movie(row.get("movie") or {}) if movies else _ready_episode(row.get("episode") or {}, row.get("series") or {})
+        if label:
+            ready[media_id] = label
+    return ready, {"history_checked": now, "history_ids": sorted(retained)}
+
+
+async def _sonarr_missing_page(client, monitored):
+    ids, page = set(), 1
+    while True:
+        data = await client.request("GET", "wanted/missing", params={
+            "page": page, "pageSize": 250, "sortKey": "episodes.airDateUtc", "sortDirection": "ascending",
+            "monitored": str(monitored).lower(), "includeSeries": "false", "includeImages": "false",
+        })
+        if not isinstance(data, dict) or not isinstance(data.get("records"), list) or type(data.get("totalRecords")) is not int:
+            raise MediaError("Sonarr returned an invalid missing episodes list.")
+        records = data["records"]
+        ids.update(row["id"] for row in records if isinstance(row, dict) and type(row.get("id")) is int)
+        if not records or page * 250 >= data["totalRecords"]:
+            return ids
+        page += 1
+
+
+async def _read_missing(coordinator, service, previously_missing):
+    if service == "radarr":
+        rows = await coordinator.library(service, force=True)
+        missing, ready = set(), {}
+        for movie in rows:
+            media_id = movie.get("id")
+            if type(media_id) is not int:
+                continue
+            if not movie["has_file"]:
+                missing.add(media_id)
+            elif media_id in previously_missing and (label := _ready_movie(movie)):
+                ready[media_id] = label
+        return ready, missing
+
+    client = coordinator.client(service)
+    monitored, unmonitored = await asyncio.gather(
+        _sonarr_missing_page(client, True), _sonarr_missing_page(client, False),
+    )
+    missing = monitored | unmonitored
+    changed = sorted(previously_missing - missing)
+    ready = {}
+    for offset in range(0, len(changed), 50):
+        ids = changed[offset:offset + 50]
+        rows = await client.request("GET", "episode", params={
+            "episodeIds": ids, "includeSeries": "true", "includeImages": "false",
+        })
+        if not isinstance(rows, list):
+            raise MediaError("Sonarr returned invalid episode details.")
+        for row in rows:
+            if (isinstance(row, dict) and row.get("id") in ids and row.get("hasFile") is True
+                    and (label := _ready_episode(row, row.get("series") or {}))):
+                ready[row["id"]] = label
+    return ready, missing
+
+
+def _phone_notice(service, titles, phones, now):
+    singular, plural = ("Movie", "movies") if service == "radarr" else ("TV episode", "TV episodes")
+    items = sorted(titles.values(), key=str.casefold)
+    count = len(items)
+    title = f"{singular} ready" if count == 1 else f"{count} {plural} ready"
+    lines = items[:5]
+    if count > 5:
+        lines.append(f"And {count - 5} more")
+    return {
+        "title": title, "message": "\n".join(lines), "phones": phones,
+        "tag": f"akurr-{uuid4().hex}", "created": now,
+    }
+
+
+class ImportNotifications:
+    """Poll independently of dashboard cards and keep progress across restarts."""
+
+    def __init__(self, hass, coordinator, store):
+        self._hass = hass
+        self._coordinator = coordinator
+        self._store = store
+        self._state = None
+        self._lock = asyncio.Lock()
+
+    def _settings(self):
+        options = self._coordinator.entry.options
+        phones = phone_services(options.get(NOTIFY_PHONES))
+        if not phones:
+            return None
+        sources = {
+            service: self._coordinator.client(service).base
+            for service, option in (("radarr", NOTIFY_MOVIES), ("sonarr", NOTIFY_EPISODES))
+            if service in self._coordinator.clients and options.get(option, True)
+        }
+        return {"phones": phones, "sources": sources, "started": options.get(NOTIFY_STARTED)} if sources else None
+
+    async def _collect(self, service, state, since, now):
+        updated = dict(state)
+        imports, added = {}, {}
+        try:
+            imports, history = await _read_imports(self._coordinator.client(service), state, since, now)
+            updated.update(history)
+        except (MediaError, ValueError, TypeError, KeyError) as err:
+            _LOGGER.debug("Could not check %s import notifications: %s", service, err)
+
+        missing = set(state.get("missing", []))
+        if now - state.get("missing_checked", 0) >= _MISSING_INTERVAL:
+            try:
+                added, missing = await _read_missing(self._coordinator, service, missing)
+                updated["missing_checked"] = now
+            except (MediaError, ValueError, TypeError, KeyError) as err:
+                _LOGGER.debug("Could not check %s missing media notifications: %s", service, err)
+        if "missing_checked" in updated:
+            updated["missing"] = sorted(missing - imports.keys())
+
+        # A library scan can see a file just before the matching history row arrives.
+        recent = {key: when for key, when in state.get("added", {}).items() if when >= now - 2 * _MISSING_INTERVAL}
+        ready = {media_id: title for media_id, title in imports.items() if str(media_id) not in recent}
+        for media_id in imports:
+            recent.pop(str(media_id), None)
+        for media_id, title in added.items():
+            if media_id not in imports:
+                ready[media_id] = title
+                recent[str(media_id)] = now
+        updated["added"] = recent
+        return updated, ready
+
+    async def async_poll(self, now):
+        settings = self._settings()
+        if settings is None or self._lock.locked():
+            return
+        timestamp = now.timestamp()
+        async with self._lock:
+            if self._state is None:
+                self._state = await self._store.async_load() or {}
+            state = self._state
+            if state.get("settings") != settings:
+                # Changing servers starts a fresh observation period for those connections.
+                started = _timestamp(settings["started"]) or timestamp
+                if state.get("settings", {}).get("started") == settings["started"] and state.get("settings"):
+                    started = timestamp
+                state = {"settings": settings, "since": started, "services": {}, "pending": []}
+            sources = list(settings["sources"])
+            scanned = await asyncio.gather(
+                *(self._collect(service, state["services"].get(service, {}), state["since"], timestamp) for service in sources),
+            )
+            if self._settings() != settings:
+                return
+            pending = [job for job in state["pending"] if job["created"] >= timestamp - _RETRY_SECONDS]
+            updated = {}
+            for service, (snapshot, ready) in zip(sources, scanned, strict=True):
+                updated[service] = snapshot
+                if ready:
+                    pending.append(_phone_notice(service, ready, settings["phones"], timestamp))
+            next_state = {**state, "services": updated, "pending": pending}
+            if next_state != self._state:
+                await self._store.async_save(next_state)
+                self._state = next_state
+            await self._deliver(settings, next_state)
+
+    async def _deliver(self, settings, state):
+        remaining = []
+        for job in state["pending"]:
+            retry = []
+            for phone in job["phones"]:
+                if self._settings() != settings:
+                    return
+                if not self._hass.services.has_service("notify", phone):
+                    retry.append(phone)
+                    continue
+                try:
+                    await self._hass.services.async_call("notify", phone, {
+                        "title": job["title"], "message": job["message"], "data": {"tag": job["tag"]},
+                    }, blocking=True)
+                except HomeAssistantError as err:
+                    retry.append(phone)
+                    _LOGGER.debug("Could not send an Akurr phone notification: %s", err)
+            if retry:
+                remaining.append({**job, "phones": retry})
+        if remaining != state["pending"]:
+            updated = {**state, "pending": remaining}
+            await self._store.async_save(updated)
+            self._state = updated

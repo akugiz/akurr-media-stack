@@ -45,7 +45,7 @@ window.akurrPreview={card,demo};
 
 
 def build_zip():
-    target = OUTPUT / "akurr-v0.1.17.zip"
+    target = OUTPUT / "akurr-v0.1.18.zip"
     with ZipFile(target, "w", ZIP_DEFLATED) as archive:
         for path in sorted(ROOT.rglob("*")):
             if not path.is_file() or any(p in ("__pycache__", ".git", "node_modules", ".venv") for p in path.relative_to(ROOT).parts):

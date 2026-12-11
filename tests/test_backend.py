@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 import importlib.util
 import json
 import selectors
@@ -488,6 +489,115 @@ def load_framework_isolated_modules():
 
 
 COMMANDS, COORDINATOR = load_framework_isolated_modules()
+
+
+class NotificationTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = NoNetworkLoop
+
+    def setUp(self):
+        from akurr_test.notifications import ImportNotifications
+
+        self.monitor_type = ImportNotifications
+        self.enabled = datetime(2026, 12, 11, 20, tzinfo=UTC)
+        self.options = {
+            "notify_started": self.enabled.isoformat(),
+            "notify_phones": ["mobile_app_phone", "mobile_app_tablet"],
+        }
+        self.available = {"mobile_app_phone"}
+        self.send = AsyncMock()
+        self.hass = SimpleNamespace(services=SimpleNamespace(
+            has_service=lambda domain, service: domain == "notify" and service in self.available,
+            async_call=self.send,
+        ))
+        self.saved = {}
+
+        async def save(state):
+            self.saved = json.loads(json.dumps(state))
+
+        self.store = SimpleNamespace(async_load=AsyncMock(side_effect=lambda: self.saved), async_save=save)
+
+    def make_monitor(self, client, library=None):
+        coordinator = SimpleNamespace(
+            entry=SimpleNamespace(options=self.options), clients={client.service: client},
+            client={client.service: client}.__getitem__, library=library,
+        )
+        return self.monitor_type(self.hass, coordinator, self.store)
+
+    async def test_movie_import_notification_survives_restart_and_retries_only_the_other_phone(self):
+        movie = {"id": 17, "title": "Example movie", "year": 2024}
+        old_import = {"id": 1, "movieId": 17, "movie": movie, "eventType": 3,
+                      "date": (self.enabled - timedelta(minutes=3)).isoformat()}
+        imported = {**old_import, "id": 2, "date": (self.enabled + timedelta(seconds=30)).isoformat()}
+        ignored = {**imported, "id": 3, "eventType": "downloadIgnored"}
+        session = Session(Response([old_import]), Response([imported, ignored]), Response([imported]))
+        client = JsonClient(session, {"url": "http://radarr.test", "api_key": "radarr-key"}, "radarr")
+        library = AsyncMock(return_value=[{**movie, "has_file": False}])
+        monitor = self.make_monitor(client, library)
+
+        await monitor.async_poll(self.enabled)
+        self.send.assert_not_awaited()
+        await monitor.async_poll(self.enabled + timedelta(minutes=1))
+        domain, service, notice = self.send.await_args.args
+        self.assertEqual((domain, service), ("notify", "mobile_app_phone"))
+        self.assertEqual(notice["message"], "Example movie (2024)")
+        self.assertEqual(notice["title"], "Movie ready")
+        self.assertEqual(session.calls[1][2]["params"]["eventType"], 3)
+        self.assertTrue(session.calls[1][1].endswith("/history/since"))
+        self.assertEqual(len(self.saved["pending"]), 1)
+
+        self.available.add("mobile_app_tablet")
+        restarted = self.make_monitor(client, library)
+        await restarted.async_poll(self.enabled + timedelta(minutes=2))
+        self.assertEqual(self.send.await_count, 2)
+        self.assertEqual(self.send.await_args.args[1], "mobile_app_tablet")
+        self.assertEqual(self.send.await_args.args[2]["data"]["tag"], notice["data"]["tag"])
+        self.assertEqual(self.saved["pending"], [])
+        self.assertEqual(self.saved["services"]["radarr"]["missing"], [])
+
+    async def test_missing_episodes_confirm_files_and_alert_once_when_history_arrives_later(self):
+        episode = {"id": 21, "seasonNumber": 1, "episodeNumber": 2, "title": "The missing chapter",
+                   "hasFile": True, "series": {"title": "Example show"}}
+        showed_file = {"id": 20, "episodeId": 21, "eventType": "downloadFolderImported", "episode": episode,
+                       "series": episode["series"], "date": (self.enabled + timedelta(minutes=3)).isoformat()}
+        another_import = {**showed_file, "id": 22, "episodeId": 23, "episode": {**episode, "episodeNumber": 3}}
+        missing_monitored = {"records": [{"id": 21}], "totalRecords": 1}
+        missing_unmonitored = {"records": [{"id": 22}], "totalRecords": 1}
+        none_missing = {"records": [], "totalRecords": 0}
+        session = Session(
+            Response([]), Response(missing_monitored), Response(missing_unmonitored),
+            Response([]), Response(none_missing), Response(none_missing),
+            Response([episode, {**episode, "id": 22, "hasFile": False}]),
+            Response([showed_file, another_import]),
+        )
+        client = JsonClient(session, {"url": "http://sonarr.test", "api_key": "sonarr-key"}, "sonarr")
+        self.options["notify_phones"] = ["mobile_app_phone"]
+        monitor = self.make_monitor(client)
+        await monitor.async_poll(self.enabled)
+        self.send.assert_not_awaited()
+        await monitor.async_poll(self.enabled + timedelta(minutes=3))
+        self.assertEqual(self.send.await_args.args[2]["message"], "Example show · S01E02 · The missing chapter")
+        self.assertEqual(session.calls[6][2]["params"]["episodeIds"], [21, 22])
+        await monitor.async_poll(self.enabled + timedelta(minutes=4))
+        self.assertEqual(self.send.await_count, 2)
+        self.assertIn("S01E03", self.send.await_args.args[2]["message"])
+        self.assertNotIn("S01E02", self.send.await_args.args[2]["message"])
+
+    async def test_missing_movie_becomes_ready_through_a_library_scan(self):
+        movie = {"id": 17, "title": "Previously missing", "year": 2024, "has_file": False}
+        client = JsonClient(Session(Response([]), Response([])), {"url": "http://radarr.test"}, "radarr")
+        library = AsyncMock(side_effect=[[movie], [{**movie, "has_file": True}]])
+        self.options["notify_phones"] = ["arbitrary_action", "mobile_app_phone"]
+        monitor = self.make_monitor(client, library)
+        await monitor.async_poll(self.enabled)
+        self.send.assert_not_awaited()
+        await monitor.async_poll(self.enabled + timedelta(minutes=3))
+        self.send.assert_awaited_once()
+        self.assertEqual(self.send.await_args.args[1], "mobile_app_phone")
+        self.assertIn("Previously missing", self.send.await_args.args[2]["message"])
+        self.options["notify_movies"] = False
+        await monitor.async_poll(self.enabled + timedelta(minutes=4))
+        self.assertEqual(library.await_count, 2)
+        self.send.assert_awaited_once()
 
 
 class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):

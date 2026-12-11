@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.const import Platform
+from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
 
 from .const import CARD_PATH, CARD_URL, DOMAIN
 from .coordinator import AkurrCoordinator
 from .jellyfin_posters import JellyfinPosterView
+from .notifications import ImportNotifications, NOTIFICATION_INTERVAL, NOTIFY_PHONES, phone_services, storage_key
 from .websocket import register_commands
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,10 +55,33 @@ async def async_setup_entry(hass, entry):
     await coordinator.async_config_entry_first_refresh()
     hass.data[DOMAIN][entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if {"radarr", "sonarr"} & coordinator.clients.keys():
+        _start_notifications(hass, entry, coordinator)
     return True
+
+
+@callback
+def _start_notifications(hass, entry, coordinator):
+    monitor = ImportNotifications(hass, coordinator, Store(hass, 1, storage_key(entry.entry_id)))
+
+    @callback
+    def check(now):
+        if phone_services(entry.options.get(NOTIFY_PHONES)):
+            entry.async_create_background_task(hass, monitor.async_poll(now), "Akurr media notifications")
+
+    async def options_updated(_hass, _entry):
+        check(datetime.now(UTC))
+
+    entry.async_on_unload(async_track_time_interval(hass, check, NOTIFICATION_INTERVAL))
+    entry.async_on_unload(entry.add_update_listener(options_updated))
+    check(datetime.now(UTC))
 
 
 async def async_unload_entry(hass, entry):
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         hass.data[DOMAIN].pop(entry.entry_id, None)
     return unloaded
+
+
+async def async_remove_entry(hass, entry):
+    await Store(hass, 1, storage_key(entry.entry_id)).async_remove()
