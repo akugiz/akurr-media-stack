@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {esc,safeUrl,bytes,eta,percent,isLithuanian,mediaStatus,PAGES} from "../custom_components/akurr/frontend/helpers.js";
 import {releaseIndexers, renderReleases, visibleReleases} from "../custom_components/akurr/frontend/library-dialogs.js";
+import {filterLibraryRows} from "../custom_components/akurr/frontend/library-filters.js";
 import {createDemoHass} from "../demo/demo-data.js";
 
 test("titles are escaped before entering HTML",()=>{
@@ -63,6 +64,68 @@ test("the production card renders all six pages and full libraries",async()=>{
     card._page="sonarr";card._managerTabs.sonarr="missing";await card._loadLibrary("sonarr");
     assert.ok(card.shadowRoot.innerHTML.includes("series with missing monitored episodes"));
   }finally{card.disconnectedCallback();}
+});
+
+test("movie and TV filters combine with the title search and keep separate selections", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const filter = (key, value) => card._change({target: {dataset: {change: "library-filter", filter: key}, value}});
+  const titles = () => card._visibleLibrary.map(row => row.title);
+  try {
+    await Promise.all([card._loadLibrary("radarr"), card._loadLibrary("sonarr")]);
+    Object.assign(card._managerTabs, {radarr: "library", sonarr: "library"});
+    card._nav("radarr");
+    assert.match(card.shadowRoot.innerHTML, /data-action="toggle-library-filters" aria-expanded="false"/);
+    click("toggle-library-filters");
+    assert.match(card.shadowRoot.innerHTML, /id="library-filters"/);
+    assert.match(card.shadowRoot.innerHTML, /value="Science Fiction"/);
+    filter("genre", "Science Fiction");
+    filter("sort", "year-asc");
+    assert.deepEqual(titles(), ["Interstellar", "The Martian", "Dune: Part Two"]);
+    click("library-item", {index: "0"});
+    assert.equal(card._dialog.row.title, "Interstellar");
+    card._closeDialog();
+
+    filter("monitoring", "monitored");
+    filter("download", "no-files");
+    filter("year", "2024");
+    card._input({target: {dataset: {input: "library-query"}, value: "Dune"}});
+    assert.deepEqual(titles(), ["Dune: Part Two"]);
+    assert.match(card.shadowRoot.innerHTML, /1 of 8 movies/);
+    click("manager-tab", {tab: "missing"});
+    assert.deepEqual(titles(), ["Dune: Part Two"]);
+
+    card._nav("sonarr");
+    assert.equal(titles().length, 6);
+    click("toggle-library-filters");
+    assert.match(card.shadowRoot.innerHTML, /Missing monitored episodes/);
+    filter("download", "missing-episodes");
+    filter("genre", "Comedy");
+    filter("year", "2009");
+    assert.deepEqual(titles(), ["Modern Family"]);
+    click("reset-library-filters");
+    assert.equal(titles().length, 6);
+
+    card._nav("radarr");
+    assert.deepEqual(titles(), ["Dune: Part Two"]);
+    click("reset-library-filters");
+    click("manager-tab", {tab: "library"});
+    assert.equal(titles().length, 8);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
+test("year and added-date sorting handles older library data without reordering cached rows", () => {
+  const rows = [
+    {title: "A title without dates"},
+    {title: "Newest release", year: 2026, added: "2026-01-03T00:00:00Z"},
+    {title: "Older release", year: "2009", added: "2026-10-12T00:00:00Z"},
+  ];
+  assert.deepEqual(filterLibraryRows(rows, "", {sort: "year-asc"}), [rows[2], rows[1], rows[0]]);
+  assert.deepEqual(filterLibraryRows(rows, "", {sort: "year-desc"}), [rows[1], rows[2], rows[0]]);
+  assert.deepEqual(filterLibraryRows(rows, "", {sort: "recently-added"}), [rows[2], rows[1], rows[0]]);
+  assert.equal(rows[0].title, "A title without dates");
 });
 
 test("the production card hides write controls for viewers",async()=>{

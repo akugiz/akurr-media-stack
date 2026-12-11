@@ -374,11 +374,15 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         class Client:
             service = "radarr"
             async def request(self, *args, **kwargs):
-                return [{"id": 1, "title": "Missing", "isAvailable": True, "monitored": True, "hasFile": False},
+                return [{"id": 1, "title": "Missing", "isAvailable": True, "monitored": True, "hasFile": False,
+                         "genres": ["Action", " Drama ", None, ""], "added": "2026-01-03T00:00:00Z"},
                         {"id": 2, "title": "Optional", "isAvailable": True, "monitored": False, "hasFile": False},
                         {"id": 3, "title": "Upcoming", "isAvailable": False, "monitored": True, "hasFile": False}]
         rows = await library(Client())
         self.assertEqual({r["title"]: r["category"] for r in rows}, {"Missing": "missing", "Optional": "optional", "Upcoming": "unreleased"})
+        self.assertEqual(rows[0]["genres"], ["Action", "Drama"])
+        self.assertEqual(rows[0]["added"], "2026-01-03T00:00:00Z")
+        self.assertEqual(rows[1]["genres"], [])
 
 
 def load_framework_isolated_modules():

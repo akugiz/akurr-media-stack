@@ -39,9 +39,11 @@ const history=[
 ];
 const feedMovies=movies.map((m,i)=>({...m,id:String(i+1).repeat(64),title:`${m.title} (${m.year}) ${i%2?"BDRip":"WEB-DL"} 1080p ${i%3?"LT/EN":"EN"}`,seeders:20+i*13,size:(2+i)*GiB,published:now/1000-i*3600-1300,tracker_ids:i%3?[74]:[54],details_url:"https://torrent.ai/"}));
 const feedTv=shows.map((s,i)=>({...s,id:String(i+1).repeat(64),title:`${s.title}.S01E0${i+1}.1080p.WEB-DL.LT-EN`,seeders:30+i*5,size:2*GiB,published:now/1000-i*3600,tracker_ids:[79]}));
+const movieGenres = [["Science Fiction", "Adventure"], ["Science Fiction", "Drama"], ["Animation", "Adventure"], ["Drama", "Thriller"], ["Science Fiction", "Drama"], ["Drama", "History"], ["Action", "Crime"], ["Action", "Adventure"]];
+const seriesGenres = [["Crime", "Drama"], ["Drama", "Adventure"], ["Animation", "Comedy"], ["Comedy"], ["Comedy"], ["Drama", "Science Fiction"]];
 export const demoLibraries={
-  radarr:movies.map((m,i)=>({...m,id:i+1,tmdb_id:m.id,has_file:[1,3,6].includes(i),monitored:i!==4,category:[1,3,6].includes(i)?"downloaded":i===4?"optional":i===7?"unreleased":"missing",size:8*GiB})),
-  sonarr:shows.map((s,i)=>({...s,id:i+1,has_file:true,monitored:true,category:i===0?"downloaded":"missing",episodes:i===0?62:12,total_episodes:i===0?62:24,missing_episodes:i===0?0:12,size:40*GiB})),
+  radarr:movies.map((m,i)=>({...m,id:i+1,tmdb_id:m.id,added:ago(i*720),genres:movieGenres[i],has_file:[1,3,6].includes(i),monitored:i!==4,category:[1,3,6].includes(i)?"downloaded":i===4?"optional":i===7?"unreleased":"missing",size:8*GiB})),
+  sonarr:shows.map((s,i)=>({...s,id:i+1,added:ago(i*720),genres:seriesGenres[i],has_file:true,monitored:true,category:i===0?"downloaded":"missing",episodes:i===0?62:12,total_episodes:i===0?62:24,missing_episodes:i===0?0:12,size:40*GiB})),
 };
 const demoReleases=[
   {title:"1080p.WEB-DL.DDP5.1.H264-LT.EN",indexer:"Torrent.ai",quality:"WEB-1080p",size:4.7*GiB,seeders:85,protocol:"torrent",rejected:false,token:"demo-accepted-release-token-01"},

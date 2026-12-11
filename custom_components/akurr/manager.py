@@ -59,6 +59,7 @@ async def library(client):
     rows = []
     for media in records:
         stats = media.get("statistics") or {}
+        genres = media.get("genres")
         has_file = stats.get("episodeFileCount", 0) > 0 if is_tv else bool(media.get("hasFile"))
         monitored = bool(media.get("monitored"))
         if is_tv:
@@ -70,6 +71,8 @@ async def library(client):
         rows.append({
             "id": media.get("id"), "tmdb_id": media.get("tmdbId"),
             "title": media.get("title") or "Unknown title", "year": media.get("year"),
+            "added": media.get("added"),
+            "genres": [genre.strip() for genre in genres if isinstance(genre, str) and genre.strip()] if isinstance(genres, list) else [],
             "poster": poster_url(media), "overview": media.get("overview") or "", "category": category,
             "monitored": monitored, "has_file": has_file, "missing_episodes": missing,
             "episodes": stats.get("episodeFileCount") if is_tv else None,

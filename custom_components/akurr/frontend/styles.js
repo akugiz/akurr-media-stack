@@ -34,4 +34,12 @@ export const styles = `
 .clear-input .icon{width:15px;height:15px}
 .search-hero .clear-input{height:30px;width:32px}
 input:placeholder-shown+.clear-input{display:none}
+.library-search{display:flex;align-items:stretch;gap:8px;min-width:0;max-width:100%;margin-left:auto}
+.library-search .filter-input{flex:1;width:218px}
+.library-filter-button{min-height:44px}
+.library-filter-button[aria-expanded="true"]{border-color:var(--om-accent)}
+.library-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));align-items:end;gap:11px 13px;padding:12px;margin:0 0 16px;border:1px solid var(--om-line);border-radius:11px;background:var(--om-panel)}
+.library-filters>.text-button{justify-self:end;min-height:37px}
+.library-filters>.text-button:disabled{opacity:.5;cursor:default}
+@container(max-width:760px){.library-search{width:100%}}
 `;

@@ -1,8 +1,9 @@
-import {styles} from "./styles.js?v=0.1.7";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.7";
-import {updateLiveView} from "./live-view.js?v=0.1.7";
-import {releaseIndexers, renderMovieFiles, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.7";
-import "./editor.js?v=0.1.7";
+import {styles} from "./styles.js?v=0.1.8";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.8";
+import {updateLiveView} from "./live-view.js?v=0.1.8";
+import {releaseIndexers, renderMovieFiles, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.8";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.8";
+import "./editor.js?v=0.1.8";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",prowlarr:"Fresh releases"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",prowlarr:"Torrent.ai releases, delivered through your media managers."};
@@ -19,6 +20,8 @@ export class AkurrCard extends HTMLElement {
     super();this.attachShadow({mode:"open"});
     this._page="overview";this._data=null;this._libraries={};this._loadingLibraries=new Set();this._libraryErrors={};
     this._managerTabs={radarr:"activity",sonarr:"activity"};this._torrentFilter="all";this._torrentQuery="";this._libraryQuery="";
+    this._libraryFilters = {radarr: {}, sonarr: {}};
+    this._expandedLibraryFilters = new Set();
     this._query="";this._searchType="all";this._searchData=null;this._searching=false;this._searchSeq=0;
     this._feedCategory="movies";this._ltOnly=false;this._trackerIds=new Set();this._animationManager="radarr";
     this._pending=new Set();this._sent=new Set();this._generation=0;this._dialogSeq=0;
@@ -123,7 +126,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.7</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.8</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -236,13 +239,22 @@ export class AkurrCard extends HTMLElement {
   _manager(service){
     const data=this._serviceData(service),tab=this._managerTabs[service];
     const tabs={activity:"Activity",library:"Library",missing:"Missing",optional:"Unmonitored",unreleased:"Upcoming"};
-    let html=`<div class="toolbar"><div class="tabs" role="group" aria-label="Library view">${Object.entries(tabs).map(([id,label])=>`<button class="tab ${tab===id?"active":""}" data-action="manager-tab" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join("")}</div>${tab!=="activity"?`<div class="filter-input">${icon("search")}<input data-focus="library-query" data-input="library-query" value="${esc(this._libraryQuery)}" placeholder="Filter your library…" aria-label="Filter library">${clearInputButton("Clear library filter")}</div>`:""}</div>`;
+    const filters = this._libraryFilters[service];
+    const filtersOpen = this._expandedLibraryFilters.has(service);
+    const filterCount = Object.keys(filters).length;
+    const search = tab !== "activity" ? `<div class="library-search"><div class="filter-input">${icon("search")}<input data-focus="library-query" data-input="library-query" value="${esc(this._libraryQuery)}" placeholder="Filter your library…" aria-label="Filter library">${clearInputButton("Clear library filter")}</div>
+      <button type="button" class="button library-filter-button" data-action="toggle-library-filters" aria-expanded="${filtersOpen}"${filtersOpen ? ' aria-controls="library-filters"' : ""}>Filters${filterCount ? `<span class="count-badge">${filterCount}</span>` : ""}</button></div>` : "";
+    let html=`<div class="toolbar"><div class="tabs" role="group" aria-label="Library view">${Object.entries(tabs).map(([id,label])=>`<button class="tab ${tab===id?"active":""}" data-action="manager-tab" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join("")}</div>${search}</div>`;
     if(tab==="activity")return html+`<div class="subhead">Download queue · ${data.queue?.total||0}</div><div class="panel">${data.queue?.rows?.length?data.queue.rows.map(r=>`<div class="download-row"><div class="activity-row" style="padding:0;border:0">${poster(r,"mini")}<div class="activity-title"><strong>${esc(r.title)}</strong><small>${esc([r.episode,r.quality,r.state,r.eta].filter(Boolean).join(" · "))}</small></div><span class="tag">${r.percent==null?"Queued":percent(r.percent).toFixed(0)+"%"}</span></div>${r.percent!=null?`<div class="download-progress"><div class="track"><span style="width:${percent(r.percent)}%"></span></div></div>`:""}</div>`).join(""):empty("Queue is clear","New downloads will appear here.")}</div><div class="subhead">Recent history <span class="tag">Latest 20</span></div><div class="panel">${data.history?.rows?.length?data.history.rows.map(r=>this._activityRow(r)).join(""):empty("No history yet","", "clock")}</div>`;
+    const library = this._libraries[service] || [];
+    if (filtersOpen) html += renderLibraryFilters(library, service, filters);
     if(this._loadingLibraries.has(service)&&!this._libraries[service])return html+empty("Loading your library…","", "refresh");
     if(this._libraryErrors[service])return html+`<div class="inline-error">${esc(this._libraryErrors[service])}</div><button class="button" data-action="reload-library">Try again</button>`;
-    const rows=(this._libraries[service]||[]).filter(r=>(tab==="library"||(tab==="optional"?["optional","unmonitored"].includes(r.category):r.category===tab))&&r.title.toLowerCase().includes(this._libraryQuery.toLowerCase()));
+    const viewRows = tab === "library" ? library : library.filter(row => tab === "optional" ? ["optional", "unmonitored"].includes(row.category) : row.category === tab);
+    const rows = filterLibraryRows(viewRows, this._libraryQuery, filters);
     this._visibleLibrary=rows;
-    return html+`<div class="discover-label" style="margin-bottom:16px">${rows.length} ${service==="radarr"?"movies":"series"}${service==="sonarr"&&tab==="missing"?" · series with missing monitored episodes":""}</div>${rows.length?`<div class="library-grid">${rows.map((r,i)=>`<button class="media-tile" data-action="library-item" data-index="${i}">${poster(r)}<strong>${esc(r.title)}</strong><small>${esc(r.year||"")}${service==="sonarr"?` · ${r.episodes??0}/${r.total_episodes??0} episodes`:r.has_file?" · Downloaded":""}</small></button>`).join("")}</div>`:empty("Nothing in this view","Try another filter or add a title through Seerr.","film")}`;
+    const count = rows.length === viewRows.length ? rows.length : `${rows.length} of ${viewRows.length}`;
+    return html+`<div class="discover-label" style="margin-bottom:16px">${count} ${service==="radarr"?"movies":"series"}${service==="sonarr"&&tab==="missing"?" · series with missing monitored episodes":""}</div>${rows.length?`<div class="library-grid">${rows.map((r,i)=>`<button class="media-tile" data-action="library-item" data-index="${i}">${poster(r)}<strong>${esc(r.title)}</strong><small>${esc(r.year||"")}${service==="sonarr"?` · ${r.episodes??0}/${r.total_episodes??0} episodes`:r.has_file?" · Downloaded":""}</small></button>`).join("")}</div>`:empty("Nothing in this view","Try another filter or add a title through Seerr.","film")}`;
   }
   async _loadLibrary(service,force=false,renderOptions){
     if(!this._canSeeTab(service)||this._loadingLibraries.has(service)||this._libraries[service]&&!force)return;
@@ -503,6 +515,15 @@ export class AkurrCard extends HTMLElement {
     else if(a==="torrent-filter"){this._torrentFilter=el.dataset.filter;this._render();}
     else if(a==="torrent")this._action(`torrent:${el.dataset.hash}`,{action:"torrent",torrent_action:el.dataset.control,torrent_hash:el.dataset.hash},`Torrent ${el.dataset.control==="pause"?"paused":"resumed"}.`);
     else if(a==="manager-tab"){this._managerTabs[this._page]=el.dataset.tab;this._libraryQuery="";this._render();if(el.dataset.tab!=="activity")this._loadLibrary(this._page);}
+    else if (a === "toggle-library-filters" && this._libraryFilters[this._page]) {
+      if (this._expandedLibraryFilters.has(this._page)) this._expandedLibraryFilters.delete(this._page);
+      else this._expandedLibraryFilters.add(this._page);
+      this._render({live: true});
+    }
+    else if (a === "reset-library-filters" && this._libraryFilters[this._page]) {
+      this._libraryFilters[this._page] = {};
+      this._render({live: true});
+    }
     else if(a==="reload-library")this._loadLibrary(this._page,true);
     else if(a==="library-item")this._openLibrary(this._visibleLibrary[Number(el.dataset.index)],this._page);
     else if(a==="discover-type" && this._canSeeTab("seerr")){this._searchType=el.dataset.kind;this._resetSearch();this._nav("seerr");}
@@ -556,6 +577,12 @@ export class AkurrCard extends HTMLElement {
     else if(type==="lt"){this._ltOnly=el.checked;this._render();}
     else if(type==="tracker"){el.checked?this._trackerIds.add(el.value):this._trackerIds.delete(el.value);this._render();}
     else if(type==="animation-manager"){this._animationManager=el.value;this._render();}
+    else if (type === "library-filter" && this._libraryFilters[this._page]) {
+      const filters = this._libraryFilters[this._page];
+      if (el.value) filters[el.dataset.filter] = el.value;
+      else delete filters[el.dataset.filter];
+      this._render({live: true});
+    }
     else if(type==="request-4k")this._loadOptions4k(el.checked);
     else if (this._dialog?.kind === "episodes" && type === "sonarr-season") {
       const number = Number(el.value);

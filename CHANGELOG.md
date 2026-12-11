@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.8
+
+- Filter Radarr and Sonarr libraries by download status, monitoring, year and genre, and sort by title, release year or recently added.
+
 ## 0.1.7
 
 - Clear search or filter text from either search bar and the library and torrent filters.
