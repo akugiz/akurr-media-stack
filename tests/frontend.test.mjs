@@ -88,6 +88,35 @@ test("Playback shows live sessions and watch history for an allowed account", as
   }
 });
 
+test("Playback shows track conversions, reported speeds and one cover per title", async () => {
+  const card = await connectedCard();
+  try {
+    const data = card._serviceData("jellystat");
+    const item = "a".repeat(32);
+    data.sessions[1].poster_id = item;
+    data.history[0].poster_id = item;
+    const ws = card._ws.bind(card);
+    const posterRequests = [];
+    card._ws = (group, args) => {
+      if (args?.kind !== "playback_posters") return ws(group, args);
+      posterRequests.push(args.poster_ids);
+      return Promise.resolve({[item]: "data:image/jpeg;base64,/9j/AA=="});
+    };
+    card._nav("jellystat");
+    await new Promise(resolve => setImmediate(resolve));
+    const html = card.shadowRoot.innerHTML;
+    assert.match(html, /HEVC · 1920×1080 → H264 · 1280×720/);
+    assert.match(html, /<strong>Audio<\/strong><span class="tag good">Direct/);
+    assert.match(html, /Stream bitrate<\/dt><dd>3[.,]6 Mbps/);
+    assert.match(html, /Encoder speed<\/dt><dd>124 fps/);
+    assert.match(html, /Video Codec Not Supported/);
+    assert.equal(html.split('src="data:image/jpeg;base64,/9j/AA=="').length - 1, 2);
+    assert.deepEqual(posterRequests, [[item]]);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("movie and TV filters combine with the title search and keep separate selections", async () => {
   const card = await connectedCard();
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});

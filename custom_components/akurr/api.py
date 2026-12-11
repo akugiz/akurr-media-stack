@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from base64 import b64encode
 import json
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -21,6 +22,23 @@ class MediaError(Exception):
     def __init__(self, message: str, status: int | None = None):
         super().__init__(message)
         self.status = status
+
+
+async def _poster_data(response):
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(16384):
+        body.extend(chunk)
+        if len(body) > 512_000:
+            raise MediaError("Jellystat returned a poster that is too large.")
+    if body.startswith(b"\xff\xd8\xff"):
+        image_type = "jpeg"
+    elif body.startswith(b"\x89PNG\r\n\x1a\n"):
+        image_type = "png"
+    elif body.startswith(b"RIFF") and body[8:12] == b"WEBP":
+        image_type = "webp"
+    else:
+        raise MediaError("Jellystat returned an invalid poster.")
+    return f"data:image/{image_type};base64,{b64encode(body).decode('ascii')}"
 
 
 def clean_url(value: str) -> str:
@@ -64,7 +82,7 @@ class JsonClient:
         return f"{self.base}/api/{version}/{path.lstrip('/')}"
 
     async def request(self, method: str, path: str, *, params=None, payload=None,
-                      form=None, headers=None, raw=False, timeout=30):
+                      form=None, headers=None, raw=False, image=False, timeout=30):
         url = self._url(path)
         try:
             async with asyncio.timeout(timeout):
@@ -78,6 +96,8 @@ class JsonClient:
                             f"{self.service}: HTTP {response.status}. Check the connection and permissions.",
                             response.status,
                         )
+                    if image:
+                        return await _poster_data(response)
                     body = await response.text()
                     if raw:
                         return response.status, body, response.cookies
@@ -288,6 +308,10 @@ class JellystatClient(JsonClient):
         if not isinstance(data, dict) or not isinstance(data.get("results"), list):
             raise MediaError("Jellystat returned an invalid playback history.")
         return history_rows(data["results"], limit)
+
+    async def poster(self, item_id):
+        return await self.request("GET", "proxy/Items/Images/Primary/",
+                                  params={"id": item_id, "fillWidth": 144, "quality": 75}, image=True, timeout=10)
 
     async def validate(self):
         await self.history(limit=1)

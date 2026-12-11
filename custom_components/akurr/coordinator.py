@@ -100,6 +100,24 @@ class AkurrCoordinator(DataUpdateCoordinator):
                 data[key] = result
         return data
 
+    async def playback_posters(self, poster_ids):
+        data = (self.data or {}).get("services", {}).get("jellystat", {}).get("data") or {}
+        available = {row.get("poster_id") for key in ("sessions", "history") for row in data.get(key, [])}
+        requested = [poster_id for poster_id in dict.fromkeys(poster_ids) if poster_id in available]
+        if not requested:
+            return {}
+        client = self.client("jellystat")
+        limit = asyncio.Semaphore(4)
+
+        async def fetch(poster_id):
+            async with limit:
+                try:
+                    return poster_id, await client.poster(poster_id)
+                except MediaError:
+                    return poster_id, None
+
+        return dict(await asyncio.gather(*(fetch(poster_id) for poster_id in requested)))
+
     async def _async_update_data(self):
         previous = (self.data or {}).get("services", {})
 

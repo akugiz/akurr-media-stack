@@ -142,9 +142,13 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             {"Id": "idle-player"},
             {"Id": "playing", "DeviceName": "TV", "UserName": "Viewer", "RemoteEndPoint": "192.0.2.5", "AccessToken": "private",
              "NowPlayingItem": {"Name": "Episode", "SeriesName": "Show", "ParentIndexNumber": 1, "IndexNumber": 2,
-                                "RunTimeTicks": 18000000000, "MediaStreams": [{"Type": "Video", "Codec": "hevc", "Height": 2160}]},
-             "PlayState": {"PositionTicks": 9000000000, "PlayMethod": "Transcode"},
-             "TranscodingInfo": {"IsVideoDirect": True, "IsAudioDirect": False, "AudioCodec": "aac"}},
+                                "SeriesId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "RunTimeTicks": 18000000000,
+                                "MediaStreams": [{"Type": "Video", "Codec": "hevc", "Height": 2160},
+                                                 {"Type": "Audio", "Index": 1, "Codec": "ac3"},
+                                                 {"Type": "Audio", "Index": 4, "Codec": "dts", "Channels": 6}]},
+             "PlayState": {"PositionTicks": 9000000000, "PlayMethod": "Transcode", "AudioStreamIndex": 4},
+             "TranscodingInfo": {"IsVideoDirect": True, "IsAudioDirect": False, "AudioCodec": "aac", "AudioChannels": 2,
+                                 "Bitrate": 3_600_000, "Framerate": 125, "TranscodeReasons": "AudioCodecNotSupported, ContainerNotSupported"}},
         ]
         session = Session(Response(history), Response(sessions), Response(status=401))
         client = JellystatClient(session, {"url": "http://media.test/jellystat", "api_key": "key"})
@@ -154,6 +158,13 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         live, = await client.sessions()
         self.assertEqual((live["title"], live["episode"], live["position"], live["duration"]), ("Show", "S01E02 · Episode", 900, 1800))
         self.assertEqual((live["method"], live["video_codec"], live["audio_codec"]), ("Transcoding", "hevc", "aac"))
+        self.assertEqual(live["video"]["mode"], "direct")
+        self.assertIsNone(live["video"]["output"])
+        self.assertEqual((live["audio"]["mode"], live["audio"]["source"]["codec"], live["audio"]["output"]["channels"]),
+                         ("transcoding", "dts", 2))
+        self.assertEqual((live["stream_bitrate"], live["encoding_fps"]), (3_600_000, 125))
+        self.assertEqual(live["transcode_reasons"], ["AudioCodecNotSupported", "ContainerNotSupported"])
+        self.assertEqual(live["poster_id"], "aaaaaaaabbbbccccddddeeeeeeeeeeee")
         self.assertNotIn("192.0.2.5", json.dumps(live))
         self.assertNotIn("private", json.dumps(live))
         with self.assertRaises(MediaError) as caught:
@@ -165,6 +176,25 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             ("GET", "http://media.test/jellystat/api/getHistory"),
         ])
         self.assertTrue(all(call[2]["headers"]["X-API-Token"] == "key" for call in session.calls))
+
+    async def test_jellystat_posters_use_the_image_endpoint_and_validate_binary_data(self):
+        class Picture(Response):
+            def __init__(self, data):
+                super().__init__()
+                self.content = self
+                self.data = data
+
+            async def iter_chunked(self, size):
+                yield self.data
+
+        session = Session(Picture(b"\xff\xd8\xffimage"), Picture(b"<html>Invalid picture</html>"))
+        client = JellystatClient(session, {"url": "http://media.test/jellystat", "api_key": "key"})
+        item = "a" * 32
+        self.assertTrue((await client.poster(item)).startswith("data:image/jpeg;base64,"))
+        self.assertTrue(session.calls[0][1].endswith("/proxy/Items/Images/Primary/"))
+        self.assertEqual(session.calls[0][2]["params"]["id"], item)
+        with self.assertRaisesRegex(MediaError, "invalid poster"):
+            await client.poster(item)
 
     async def test_no_redirects_with_credentials_and_errors_are_sanitized(self):
         session = Session(Response(status=302, raw="https://bad.test/?apikey=secret"))
@@ -465,6 +495,33 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("jellystat" in state["services"], allowed)
             self.assertIn("radarr", state["services"])
         self.assertIn("jellystat", coordinator.data["services"])
+
+    async def test_posters_require_playback_access_and_an_item_in_the_current_snapshot(self):
+        calls = []
+
+        class Client:
+            async def poster(self, item):
+                calls.append(item)
+                return "data:image/jpeg;base64,abc"
+
+        item = "a" * 32
+        unrelated = "b" * 32
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = SimpleNamespace(data={"connections": {"jellystat": {"allowed_viewers": ["family"]}}})
+        coordinator.clients = {"jellystat": Client()}
+        coordinator.data = {"services": {"jellystat": {"data": {"sessions": [{"poster_id": item}]}}}}
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        errors, results = [], []
+        conn = SimpleNamespace(user=SimpleNamespace(id="guest", is_admin=False, is_active=True),
+                               send_error=lambda *args: errors.append(args), send_result=lambda *args: results.append(args))
+        msg = {"id": 1, "kind": "playback_posters", "entry_id": "entry-1", "poster_ids": [item, unrelated, item]}
+        await COMMANDS.ws_data(hass, conn, msg)
+        self.assertEqual(errors[0][1], "unauthorized")
+        self.assertEqual(calls, [])
+        conn.user.id = "family"
+        await COMMANDS.ws_data(hass, conn, msg)
+        self.assertEqual(calls, [item])
+        self.assertEqual(results, [(1, {item: "data:image/jpeg;base64,abc"})])
 
     async def test_jellystat_session_error_preserves_history_and_last_known_streams(self):
         class Client:

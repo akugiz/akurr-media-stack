@@ -34,13 +34,16 @@ def hub(hass, message):
     return next(iter(entries.values()))
 
 
+def can_view_playback(coordinator, user):
+    viewers = coordinator.entry.data.get("connections", {}).get("jellystat", {}).get("allowed_viewers", [])
+    return bool(user and user.is_active and (user.is_admin or user.id in viewers))
+
+
 def snapshot(coordinator, user):
     data = coordinator.data or {}
     services = data.get("services", {})
-    if "jellystat" in services:
-        viewers = coordinator.entry.data.get("connections", {}).get("jellystat", {}).get("allowed_viewers", [])
-        if not (user and user.is_active and (user.is_admin or user.id in viewers)):
-            data = {**data, "services": {name: service for name, service in services.items() if name != "jellystat"}}
+    if "jellystat" in services and not can_view_playback(coordinator, user):
+        data = {**data, "services": {name: service for name, service in services.items() if name != "jellystat"}}
     return {**data, "permissions": permissions(coordinator, user)}
 
 
@@ -72,7 +75,7 @@ def ws_subscribe(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
-    vol.Required("kind"): vol.In(("library", "movie_files", "search", "episodes", "releases", "request_options", "ratings")),
+    vol.Required("kind"): vol.In(("library", "movie_files", "search", "episodes", "releases", "request_options", "ratings", "playback_posters")),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("query"): vol.All(str, vol.Length(min=2, max=200)),
     vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
@@ -81,6 +84,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("series_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
     vol.Optional("season_number"): vol.All(int, vol.Range(min=0)),
     vol.Optional("is_4k", default=False): bool,
+    vol.Optional("poster_ids"): vol.All([vol.Match(r"^[0-9a-f]{32}$")], vol.Length(min=1, max=20)),
 })
 @websocket_api.async_response
 async def ws_data(hass, connection, msg):
@@ -91,6 +95,11 @@ async def ws_data(hass, connection, msg):
             result = await coordinator.library(msg["service"])
         elif kind == "movie_files":
             result = await manager.movie_files(coordinator.client("radarr"), msg["media_id"])
+        elif kind == "playback_posters":
+            if not can_view_playback(coordinator, connection.user):
+                connection.send_error(msg["id"], "unauthorized", "Playback is available to allowed viewers.")
+                return
+            result = await coordinator.playback_posters(msg["poster_ids"])
         elif kind == "episodes":
             result = await manager.episodes(coordinator.client("sonarr"), msg["series_id"])
         elif kind == "search":

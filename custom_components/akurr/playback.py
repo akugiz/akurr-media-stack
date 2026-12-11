@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from math import isfinite
+from uuid import UUID
 
 HISTORY_LIMIT = 15
 TICKS_PER_SECOND = 10_000_000
@@ -21,6 +22,46 @@ def _number(value):
     except (ValueError, OverflowError):
         return None
     return number if isfinite(number) and number >= 0 else None
+
+
+def _objects(value):
+    return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+
+
+def _poster_id(value):
+    if isinstance(value, str):
+        try:
+            return UUID(value).hex
+        except ValueError:
+            pass
+    return None
+
+
+def _track_mode(direct, method):
+    if direct is False:
+        return "transcoding"
+    if direct is True or method in ("Direct Play", "Direct Stream"):
+        return "direct"
+    return None
+
+
+def _video_format(codec, width, height, bitrate):
+    return {"codec": _text(codec), "width": _number(width), "height": _number(height), "bitrate": _number(bitrate)}
+
+
+def _audio_format(codec, channels, layout, bitrate):
+    return {"codec": _text(codec), "channels": _number(channels), "layout": _text(layout), "bitrate": _number(bitrate)}
+
+
+def _track(mode, source, output):
+    if not any(source.values()) and not any(output.values()):
+        return None
+    return {"mode": mode, "source": source, "output": output if mode == "transcoding" else None}
+
+
+def _transcode_reasons(value):
+    parts = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else []
+    return list(dict.fromkeys(reason for part in parts if (reason := _text(part)) and reason.lower() != "none"))
 
 
 def _method(value, transcoding=None):
@@ -52,23 +93,39 @@ def session_row(row):
     transcode = row.get("TranscodingInfo") if isinstance(row.get("TranscodingInfo"), dict) else {}
     title, episode = _title_and_episode(item.get("Name"), item.get("SeriesName"), item.get("ParentIndexNumber"), item.get("IndexNumber"))
     position, duration = _number(state.get("PositionTicks")), _number(item.get("RunTimeTicks"))
-    streams = item.get("MediaStreams")
-    streams = [stream for stream in streams if isinstance(stream, dict)] if isinstance(streams, list) else []
+    source_id = state.get("MediaSourceId")
+    source = next((source for source in _objects(item.get("MediaSources")) if source_id and source.get("Id") == source_id), {})
+    streams = _objects(source.get("MediaStreams")) or _objects(item.get("MediaStreams"))
     audio_index = state.get("AudioStreamIndex")
     video = next((stream for stream in streams if stream.get("Type") == "Video"), {})
-    audio = next((stream for stream in streams if stream.get("Type") == "Audio"
-                  and (audio_index is None or stream.get("Index") == audio_index)), {})
+    audio_tracks = [stream for stream in streams if stream.get("Type") == "Audio"]
+    if audio_index is None:
+        audio = next((stream for stream in audio_tracks if stream.get("IsDefault")), next(iter(audio_tracks), {}))
+    else:
+        audio = next((stream for stream in audio_tracks if stream.get("Index") == audio_index), {})
     video_output = transcode if transcode.get("IsVideoDirect") is not True else {}
     audio_output = transcode if transcode.get("IsAudioDirect") is not True else {}
+    method = _method(state.get("PlayMethod"), transcode)
+    source_video = _video_format(video.get("Codec"), video.get("Width"), video.get("Height"), video.get("BitRate"))
+    output_video = _video_format(video_output.get("VideoCodec"), video_output.get("Width"), video_output.get("Height"), video_output.get("VideoBitrate"))
+    source_audio = _audio_format(audio.get("Codec"), audio.get("Channels"), audio.get("ChannelLayout"), audio.get("BitRate"))
+    output_audio = _audio_format(audio_output.get("AudioCodec"), audio_output.get("AudioChannels"), None, audio_output.get("AudioBitrate"))
     return {
         "id": _text(row.get("Id")), "title": title, "episode": episode,
         "user": _text(row.get("UserName")), "device": _text(row.get("DeviceName")), "client": _text(row.get("Client")),
-        "paused": state.get("IsPaused") is True, "method": _method(state.get("PlayMethod"), transcode),
+        "paused": state.get("IsPaused") is True, "method": method,
+        "poster_id": _poster_id(item.get("SeriesId")) or _poster_id(item.get("Id")),
         "position": position / TICKS_PER_SECOND if position is not None else None,
         "duration": duration / TICKS_PER_SECOND if duration else None,
-        "video_codec": _text(video_output.get("VideoCodec")) or _text(video.get("Codec")),
-        "height": _number(video_output.get("Height")) or _number(video.get("Height")),
-        "audio_codec": _text(audio_output.get("AudioCodec")) or _text(audio.get("Codec")),
+        "video_codec": output_video["codec"] or source_video["codec"],
+        "height": output_video["height"] or source_video["height"],
+        "audio_codec": output_audio["codec"] or source_audio["codec"],
+        "video": _track(_track_mode(transcode.get("IsVideoDirect"), method), source_video, output_video),
+        "audio": _track(_track_mode(transcode.get("IsAudioDirect"), method), source_audio, output_audio),
+        "stream_bitrate": _number(transcode.get("Bitrate")) or None,
+        "source_bitrate": _number(source.get("Bitrate")) or _number(item.get("Bitrate")) or None,
+        "encoding_fps": _number(transcode.get("Framerate")) or None,
+        "transcode_reasons": _transcode_reasons(transcode.get("TranscodeReasons")),
     }
 
 
@@ -100,6 +157,7 @@ def history_rows(groups, limit=HISTORY_LIMIT):
                                                 event.get("EpisodeNumber", group.get("EpisodeNumber")))
             rows.append({
                 "title": title, "episode": episode, "user": _text(event.get("UserName")),
+                "poster_id": _poster_id(event.get("NowPlayingItemId")) or _poster_id(group.get("NowPlayingItemId")),
                 "device": _text(event.get("DeviceName")), "client": _text(event.get("Client")),
                 "method": _method(event.get("PlayMethod")), "duration": _number(event.get("PlaybackDuration")),
                 "date": _utc_date(event.get("ActivityDateInserted")),

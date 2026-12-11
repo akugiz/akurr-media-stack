@@ -32,7 +32,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.9
+    - url: /akurr/akurr-card.js?v=0.1.10
       type: module
 ```
 
@@ -76,7 +76,7 @@ Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval, connec
 | Sonarr | Activity, series library, missing/unmonitored/upcoming views and manual release search for whole seasons or individual episodes |
 | Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
 | Torrent.ai | Movie/TV/Animacija feeds, seeder counts, details links, LT and tracker category filters, send to Radarr/Sonarr |
-| Playback | Current title and device, playback position, stream method, video and audio formats when available, and recent watch history |
+| Playback | Current title and device, playback position, cover art, individual audio and video modes, stream bitrate, encoder speed, and recent watch history |
 
 Downloads from the release browser go to **Radarr or Sonarr**, which choose their configured download client and handle imports. First add and monitor the movie or series, for example through Seerr. The manager can reject a release because of monitoring, quality, language or other rules. For animation, choose whether the release belongs to a movie or series.
 
@@ -91,6 +91,8 @@ In **Discover**, movie posters and details show **Downloaded** when Radarr has i
 Use the **X** in a search field to clear the search or filter. Clearing Discover also clears the search in the top bar and returns to browsing.
 
 To add **Playback**, open **Akurr → Reconfigure** and select **Jellystat (Playback)**. Use the Jellystat base URL reachable by Home Assistant and a key from Jellystat's settings. Home Assistant administrators can see Playback by default. Choose other **Allowed playback viewers** on the Jellystat setup step, then use **Tab visibility** to customize individual cards.
+
+**Now playing** shows which video and audio tracks are direct or transcoding. When Jellyfin provides the details, Akurr shows the source and output formats, bitrate, encoder speed in frames per second, and transcode reasons. Cover art is loaded from Jellystat for current sessions and recent plays.
 
 Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **Selected users**, or **Hidden** for each tab. Use the account checkboxes to choose individual Home Assistant users. The rules apply to this card's tabs, shortcuts and Overview panels. Akurr's integration settings control who can request or manage downloads.
 

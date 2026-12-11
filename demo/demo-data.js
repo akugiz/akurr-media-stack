@@ -97,10 +97,14 @@ export function createDemoHass(){
     prowlarr:{connected:true,error:null,data:{movies:feedMovies,tv:feedTv,animation:[feedMovies[2]]}},
     jellystat:{connected:true,error:null,data:{
       sessions:[
-        {id:"demo-living-room",title:"Dune: Part Two",user:"Erin",device:"Living room TV",client:"Jellyfin for webOS",method:"Direct Play",position:2700,duration:9960,video_codec:"hevc",height:2160,audio_codec:"ac3"},
-        {id:"demo-bedroom",title:"Breaking Bad",episode:"S02E13 · ABQ",user:"Alex",device:"Bedroom TV",client:"Jellyfin for Android TV",method:"Transcoding",position:720,duration:2820,video_codec:"h264",height:1080,audio_codec:"aac"},
+        {id:"demo-living-room",title:"Dune: Part Two",poster:movies[0].poster,user:"Erin",device:"Living room TV",client:"Jellyfin for webOS",method:"Direct Play",position:2700,duration:9960,
+          video:{mode:"direct",source:{codec:"hevc",width:3840,height:2160,bitrate:14000000}},
+          audio:{mode:"direct",source:{codec:"ac3",layout:"5.1",bitrate:448000}},source_bitrate:14448000},
+        {id:"demo-bedroom",title:"Breaking Bad",poster:shows[0].poster,episode:"S02E13 · ABQ",user:"Alex",device:"Bedroom TV",client:"Jellyfin for Android TV",method:"Transcoding",position:720,duration:2820,
+          video:{mode:"transcoding",source:{codec:"hevc",width:1920,height:1080},output:{codec:"h264",width:1280,height:720}},
+          audio:{mode:"direct",source:{codec:"aac",channels:2}},stream_bitrate:3600000,encoding_fps:124,transcode_reasons:["VideoCodecNotSupported"]},
       ],
-      history:[{title:"Interstellar",user:"Erin",device:"Living room TV",method:"Direct Play",date:ago(75),duration:10140}],
+      history:[{title:"Interstellar",poster:movies[1].poster,user:"Erin",device:"Living room TV",method:"Direct Play",date:ago(75),duration:10140}],
     }},
   }};
   const snapshot=()=>{

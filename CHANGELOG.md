@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.10
+
+- Show which audio and video tracks are transcoding, plus codec changes, stream bitrate, encoder speed and transcode reasons when reported.
+- Display Jellyfin cover art on Now Playing and Recent Watch History.
+
 ## 0.1.9
 
 - Add a Jellystat 1.x Playback tab with live streams, playback methods, progress and recent watch history.
