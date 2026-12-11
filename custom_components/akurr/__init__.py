@@ -12,6 +12,7 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import CARD_PATH, CARD_URL, DOMAIN
 from .coordinator import AkurrCoordinator
+from .jellyfin_posters import JellyfinPosterView
 from .websocket import register_commands
 
 _LOGGER = logging.getLogger(__name__)
@@ -25,6 +26,7 @@ async def async_setup(hass, config):
         StaticPathConfig("/akurr", str(Path(__file__).parent / "frontend"), True),
     ])
     register_commands(hass)
+    hass.http.register_view(JellyfinPosterView(hass))
     lovelace = hass.data.get(LOVELACE_DATA)
     resources = getattr(lovelace, "resources", None)
     if resources is not None and hasattr(resources, "async_create_item"):

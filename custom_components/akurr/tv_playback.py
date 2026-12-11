@@ -65,8 +65,13 @@ async def _wait_for_player(client, device_id, auto_open):
     raise MediaError("Open Jellyfin on the selected TV and sign in to this Jellyfin server, then try again.")
 
 
-async def play_movie(hass, client, context, *, tmdb_id, device_id, item_id=None, tv_entity=None, app_source=None):
-    movies = await client.movies(tmdb_id, item_id)
+async def play_movie(hass, client, context, *, device_id, tmdb_id=None, item_id=None, tv_entity=None, app_source=None):
+    if tmdb_id is None:
+        if not item_id:
+            raise MediaError("Choose a Jellyfin movie first.")
+        movies = [await client.library_movie(item_id)]
+    else:
+        movies = await client.movies(tmdb_id, item_id)
     if not movies:
         raise MediaError("This movie was not found in Jellyfin. Check that Jellyfin has scanned it into its library.")
     if len(movies) > 1:

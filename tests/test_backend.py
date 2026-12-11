@@ -450,7 +450,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
 def load_framework_isolated_modules():
     """Exercise real handlers with identity decorators; HA schemas/lifecycle need live checks."""
-    for name in ("homeassistant", "homeassistant.components", "homeassistant.helpers"):
+    for name in ("homeassistant", "homeassistant.components", "homeassistant.components.http", "homeassistant.helpers"):
         module = ModuleType(name)
         module.__path__ = []
         sys.modules[name] = module
@@ -468,6 +468,9 @@ def load_framework_isolated_modules():
     websocket.async_response = lambda function: function
     websocket.event_message = lambda message_id, data: {"id": message_id, "type": "event", "event": data}
     sys.modules[websocket.__name__] = websocket
+    http_auth = ModuleType("homeassistant.components.http.auth")
+    http_auth.async_sign_path = lambda hass, path, expiration, *, refresh_token_id: f"{path}?authSig=preview-signature"
+    sys.modules[http_auth.__name__] = http_auth
     schema = ModuleType("probatio")
     schema.Required = schema.Optional = lambda key, **kwargs: key
     for key in ("In", "All", "Any", "Coerce", "Range", "Length", "Match"):
@@ -489,6 +492,62 @@ COMMANDS, COORDINATOR = load_framework_isolated_modules()
 
 class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = NoNetworkLoop
+
+    async def test_jellyfin_library_pages_and_plays_the_exact_movie_without_tmdb_metadata(self):
+        movie_id, library_id, genre_id = "a" * 32, "b" * 32, "c" * 32
+        movie = {
+            "Id": movie_id, "Type": "Movie", "Name": "Local movie",
+            "Overview": "A movie added directly to Jellyfin.", "ProductionYear": 2024,
+            "ImageTags": {"Primary": "image"}, "Genres": ["Comedy"], "RunTimeTicks": 56_400_000_000,
+            "MediaStreams": [{"Type": "Video", "Codec": "hevc", "Width": 1920, "Height": 1080},
+                             {"Type": "Audio", "DisplayLanguage": "Lithuanian", "Path": "/private/file"}],
+        }
+        player = {"Id": "tv-session", "DeviceId": "lg-device", "DeviceName": "Living room TV", "SupportsMediaControl": True}
+        session = Session(
+            Response({"Items": [movie], "TotalRecordCount": 49}),
+            Response({"Items": [movie]}),
+            Response({"Items": [movie]}),
+            Response([player]),
+            Response(status=204, raw=""),
+        )
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        coordinator = SimpleNamespace(
+            entry=SimpleNamespace(entry_id="entry-1", data={"connections": {"jellyfin": {"allowed_library_viewers": ["family"]}}}),
+            client=lambda name: client,
+        )
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        results, errors = [], []
+        connection = SimpleNamespace(
+            user=SimpleNamespace(id="viewer", is_admin=False, is_active=True), refresh_token_id="token",
+            send_result=lambda *args: results.append(args), send_error=lambda *args: errors.append(args),
+            context=lambda msg: None,
+        )
+        list_msg = {"id": 1, "kind": "jellyfin_movies", "offset": 48, "movie_query": " Local ",
+                    "library_id": library_id, "genre_id": genre_id, "movie_sort": "added"}
+        await COMMANDS.ws_data(hass, connection, list_msg)
+        self.assertEqual(errors[0][1], "unauthorized")
+        self.assertFalse(session.calls)
+        connection.user.id = "family"
+        await COMMANDS.ws_data(hass, connection, list_msg)
+        result = results[0][1]
+        self.assertEqual((result["offset"], result["total"], result["page_size"]), (48, 49, 48))
+        self.assertEqual(result["movies"][0]["poster"], f"/api/akurr/entry-1/jellyfin/posters/{movie_id}?authSig=preview-signature")
+        self.assertEqual(session.calls[0][2]["params"]["searchTerm"], "Local")
+        self.assertEqual(session.calls[0][2]["params"]["parentId"], library_id)
+        self.assertEqual(session.calls[0][2]["params"]["genreIds"], genre_id)
+        await COMMANDS.ws_data(hass, connection, {"id": 2, "kind": "jellyfin_movie", "jellyfin_item": movie_id})
+        detail = results[1][1]
+        self.assertEqual(detail["minutes"], 94)
+        self.assertEqual(detail["audio"], ["Lithuanian"])
+        self.assertNotIn("/private/file", json.dumps(detail))
+        self.assertEqual(session.calls[1][2]["params"]["ids"], movie_id)
+        action = {"id": 3, "action": "play_on_tv", "device_id": "lg-device", "jellyfin_item": movie_id}
+        await COMMANDS.ws_action(hass, connection, action)
+        self.assertEqual(errors[-1][1], "unauthorized")
+        connection.user.is_admin = True
+        await COMMANDS.ws_action(hass, connection, action)
+        self.assertEqual(results[-1], (3, {"device": "Living room TV"}))
+        self.assertEqual(session.calls[-1][2]["params"], {"playCommand": "PlayNow", "itemIds": movie_id})
 
     def test_playback_data_is_visible_to_admins_and_selected_viewers(self):
         coordinator = SimpleNamespace(

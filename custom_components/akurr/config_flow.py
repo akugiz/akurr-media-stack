@@ -115,6 +115,10 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             fields[vol.Optional("allowed_viewers", default=old.get("allowed_viewers", []))] = selector.SelectSelector(
                 selector.SelectSelectorConfig(options=users, multiple=True),
             )
+        if service == "jellyfin" and (users := await self._account_options()):
+            fields[vol.Optional("allowed_library_viewers", default=old.get("allowed_library_viewers", []))] = selector.SelectSelector(
+                selector.SelectSelectorConfig(options=users, multiple=True),
+            )
         return self.async_show_form(step_id=service, data_schema=vol.Schema(fields), errors=errors)
 
     async def async_step_qbittorrent(self, user_input=None):

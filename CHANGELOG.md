@@ -1,5 +1,12 @@
 # Changes
 
+## 0.1.13
+
+- Add a Jellyfin tab with the complete movie library, poster grid, search, filters, sorting and movie details.
+- Save, rename and reorder library and genre shortcuts in the card editor.
+- Start the selected Jellyfin movie on a TV directly from its details, including movies without TMDB metadata.
+- Allow selected Home Assistant accounts to browse the Jellyfin movie library.
+
 ## 0.1.12
 
 - Start downloaded movies in a TV's Jellyfin app from Radarr and Discover.

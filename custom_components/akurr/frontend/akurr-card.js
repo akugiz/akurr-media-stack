@@ -1,13 +1,14 @@
-import {styles} from "./styles.js?v=0.1.12";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.12";
-import {updateLiveView} from "./live-view.js?v=0.1.12";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.12";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.12";
-import {playbackPosterIds, renderNowPlaying, renderPlayback} from "./playback-view.js?v=0.1.12";
-import "./editor.js?v=0.1.12";
+import {styles} from "./styles.js?v=0.1.13";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.13";
+import {updateLiveView} from "./live-view.js?v=0.1.13";
+import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.13";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.13";
+import {playbackPosterIds, renderNowPlaying, renderPlayback} from "./playback-view.js?v=0.1.13";
+import {jellyfinShortcuts, newJellyfinLibrary, renderJellyfinLibrary, renderJellyfinMovie} from "./jellyfin-library.js?v=0.1.13";
+import "./editor.js?v=0.1.13";
 
-const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",prowlarr:"Fresh releases",jellystat:"Playback"};
-const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
+const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Movie library",prowlarr:"Fresh releases",jellystat:"Playback"};
+const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse your Jellyfin movies and play them on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
 const CATEGORIES={movies:"Movies",tv:"TV shows",animation:"Animacija"};
 const PLAYBACK_REFRESH_MS = 1000;
 const PLAYBACK_RETRY_MS = 5000;
@@ -24,6 +25,7 @@ export class AkurrCard extends HTMLElement {
     this._page="overview";this._data=null;this._libraries={};this._loadingLibraries=new Set();this._libraryErrors={};
     this._managerTabs={radarr:"activity",sonarr:"activity"};this._torrentFilter="all";this._torrentQuery="";this._libraryQuery="";
     this._libraryFilters = {radarr: {}, sonarr: {}};
+    this._jellyfinLibrary = newJellyfinLibrary();
     this._expandedLibraryFilters = new Set();
     this._query="";this._searchType="all";this._searchData=null;this._searching=false;this._searchSeq=0;
     this._feedCategory="movies";this._ltOnly=false;this._trackerIds=new Set();this._animationManager="radarr";
@@ -66,6 +68,7 @@ export class AkurrCard extends HTMLElement {
   disconnectedCallback(){
     this._generation++;this._unsubscribe?.();this._unsubscribe=null;this._connecting=false;
     clearTimeout(this._searchTimer);clearTimeout(this._toastTimer);
+    clearTimeout(this._jellyfinSearchTimer);
     this.ownerDocument?.removeEventListener?.("visibilitychange", this._onPlaybackVisibility);
     this._stopPlaybackRefresh();
   }
@@ -77,6 +80,8 @@ export class AkurrCard extends HTMLElement {
     this._unsubscribe?.();this._unsubscribe=null;this._connecting=true;this._error=null;this._data=null;
     this._playbackPosters = new Map();
     this._loadingPlaybackPosters = new Set();
+    clearTimeout(this._jellyfinSearchTimer);
+    this._jellyfinLibrary = newJellyfinLibrary();
     this._libraries={};this._libraryErrors={};this._entries=null;this._render();
     try{
       const entries=await this._hass.callWS({type:"akurr/entries"});
@@ -104,7 +109,7 @@ export class AkurrCard extends HTMLElement {
   _manage(){return this._data?.permissions?.manage;}
   _canRequest(){return this._data?.permissions?.request;}
   _canSeeTab(tab) {
-    if (tab === "jellystat" && this._data && !this._service(tab)) return false;
+    if (["jellystat", "jellyfin"].includes(tab) && this._data && !this._service(tab)) return false;
     const rule = this._config?.tab_visibility?.[tab];
     const user = this._hass?.user;
     switch (rule?.mode ?? "everyone") {
@@ -140,13 +145,12 @@ export class AkurrCard extends HTMLElement {
       this._dialog = null;
     }
     const services = pages.filter(item => this._service(item.id));
-    if (this._manage() && this._service("jellyfin")) services.push({id: "jellyfin", label: "Jellyfin"});
     const total = services.length;
     const connected = services.filter(item => this._service(item.id).connected).length;
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.12</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.13</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -178,6 +182,7 @@ export class AkurrCard extends HTMLElement {
     if (this._page === "jellystat" && this._service("jellystat")?.data) this._loadPlaybackPosters();
     if (this._data && !this._service("jellystat")) this._playbackPosters.clear();
     this._syncPlaybackRefresh();
+    this._ensureJellyfinLibrary();
   }
   _playbackData() {
     return {...this._serviceData("jellystat"), ...this._livePlayback};
@@ -245,6 +250,7 @@ export class AkurrCard extends HTMLElement {
     else if(this._page==="qbittorrent")html+=this._downloads(managers);
     else if(["radarr","sonarr"].includes(this._page))html+=this._manager(this._page);
     else if(this._page==="seerr")html+=this._discover();
+    else if(this._page==="jellyfin")html+=renderJellyfinLibrary(this._jellyfinLibrary, this._config.jellyfin_categories, clearInputButton());
     else if(this._page==="jellystat")html+=renderPlayback(this._playbackData(),this._service("jellystat").connected,this._playbackPosters);
     else html+=this._feed();
     return html;
@@ -339,6 +345,81 @@ export class AkurrCard extends HTMLElement {
     catch(e){if(generation===this._generation)this._libraryErrors[service]=e.message||"Could not load the library.";}
     finally{this._loadingLibraries.delete(service);if(generation===this._generation)this._render(renderOptions);}
   }
+  _ensureJellyfinLibrary() {
+    if (this._page !== "jellyfin" || !this._service("jellyfin")) return;
+    const state = this._jellyfinLibrary;
+    if (!state.options && !state.optionsError && !state.optionsLoading) this._loadJellyfinOptions();
+    if (!state.page && !state.error && !state.loading) this._loadJellyfinMovies();
+  }
+  async _loadJellyfinOptions() {
+    const state = this._jellyfinLibrary;
+    if (state.optionsLoading) return;
+    state.optionsLoading = true;
+    state.optionsError = null;
+    try {
+      state.options = await this._ws("data", {kind: "jellyfin_options"});
+    } catch (error) {
+      state.optionsError = error.message || "Could not load libraries and genres.";
+    } finally {
+      state.optionsLoading = false;
+      if (state === this._jellyfinLibrary && this._page === "jellyfin") this._render({live: true});
+    }
+  }
+  async _loadJellyfinMovies(offset = 0) {
+    if (!this._service("jellyfin") || !this._canSeeTab("jellyfin")) return;
+    clearTimeout(this._jellyfinSearchTimer);
+    const state = this._jellyfinLibrary, request = ++state.request, generation = this._generation;
+    const current = () => state === this._jellyfinLibrary && request === state.request && generation === this._generation;
+    state.loading = true;
+    state.error = null;
+    if (this._page === "jellyfin") this._render({live: true});
+    const params = {kind: "jellyfin_movies", offset, movie_query: state.query, movie_sort: state.sort};
+    if (state.libraryId) params.library_id = state.libraryId;
+    if (state.genreId) params.genre_id = state.genreId;
+    try {
+      const page = await this._ws("data", params);
+      if (!current()) return;
+      if (offset > 0 && offset >= page.total) {
+        return this._loadJellyfinMovies(Math.max(0, Math.floor((page.total - 1) / page.page_size) * page.page_size));
+      }
+      state.page = page;
+    } catch (error) {
+      if (current()) state.error = error.message || "Could not load Jellyfin movies.";
+    } finally {
+      if (current()) {
+        state.loading = false;
+        if (this._page === "jellyfin") this._render({live: true});
+      }
+    }
+  }
+  _selectJellyfinCategory(index) {
+    const state = this._jellyfinLibrary;
+    if (index === "all") {
+      Object.assign(state, {query: "", libraryId: "", genreId: ""});
+    } else {
+      const category = jellyfinShortcuts(this._config.jellyfin_categories, state.options?.libraries)[Number(index)];
+      if (!category) return;
+      state.libraryId = category.library_id || "";
+      state.genreId = category.genre_id || "";
+    }
+    return this._loadJellyfinMovies();
+  }
+  async _openJellyfinMovie(row) {
+    if (!row || !this._canSeeTab("jellyfin")) return;
+    ++this._dialogSeq;
+    const dialog = {kind: "jellyfin-movie", service: "jellyfin", row, loading: true};
+    this._dialog = dialog;
+    this._render({live: true});
+    try {
+      const movie = await this._ws("data", {kind: "jellyfin_movie", jellyfin_item: row.id});
+      dialog.details = {...movie, poster: movie.poster || row.poster};
+    } catch (error) {
+      dialog.detailsError = error.message || "Could not load this movie.";
+    } finally {
+      dialog.loading = false;
+      if (this._dialog === dialog) this._render({live: true});
+    }
+  }
   _discover(){
     let html=`<form class="search-hero" role="search">${icon("search")}<input data-focus="discover-query" data-input="query" aria-label="Find a movie or TV show" placeholder="What would you like to watch?" value="${esc(this._query)}">${clearInputButton()}<button class="button primary" type="submit">Search</button></form>`;
     if(this._searching)html+=empty("Searching Seerr…","", "search");
@@ -403,10 +484,22 @@ export class AkurrCard extends HTMLElement {
   }
   _renderDialog(){
     const d=this._dialog;
-    return `<dialog aria-labelledby="dialog-title"><header class="dialog-head"><h2 id="dialog-title">${esc(d.kind==="media"?"A closer look":d.kind==="episodes"?"Choose a season or episode":d.kind==="releases"?"Choose a release":"In your library")}</h2><button class="icon-button" data-action="close-dialog" aria-label="Close details">${icon("close")}</button></header><div class="dialog-body">${d.kind==="media"?this._mediaDialog(d):d.kind==="library"?this._libraryDialog(d):d.kind==="episodes"?renderSonarrPicker(d):this._releasesDialog(d)}</div></dialog>`;
+    const title = d.kind === "jellyfin-movie" ? "Jellyfin movie" : d.kind === "media" ? "A closer look" :
+      d.kind === "episodes" ? "Choose a season or episode" : d.kind === "releases" ? "Choose a release" : "In your library";
+    const body = d.kind === "jellyfin-movie" ? renderJellyfinMovie(d, this._jellyfinMoviePlayback(d)) :
+      d.kind === "media" ? this._mediaDialog(d) : d.kind === "library" ? this._libraryDialog(d) :
+      d.kind === "episodes" ? renderSonarrPicker(d) : this._releasesDialog(d);
+    return `<dialog aria-labelledby="dialog-title"><header class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="icon-button" data-action="close-dialog" aria-label="Close details">${icon("close")}</button></header><div class="dialog-body">${body}</div></dialog>`;
+  }
+  _canPlayOnTv() {
+    return Boolean(this._manage() && this._config.jellyfin_device_id && this._service("jellyfin"));
+  }
+  _jellyfinMoviePlayback(dialog) {
+    if (this._canPlayOnTv()) return renderPlayOnTv(dialog, this._pending.has("play-on-tv"));
+    return this._manage() ? `<p class="discover-label">Select a Jellyfin device under Play on TV in the card settings.</p>` : "";
   }
   _tvMovieId(dialog) {
-    if (!dialog || !this._manage() || !this._config.jellyfin_device_id || !this._service("jellyfin")) return null;
+    if (!dialog || !this._canPlayOnTv()) return null;
     const {row, kind, service} = dialog;
     if (kind === "library" && service === "radarr" && row.has_file) return Number(row.tmdb_id);
     if (kind === "media" && row.media_type === "movie" &&
@@ -491,11 +584,14 @@ export class AkurrCard extends HTMLElement {
   async _playOnTv() {
     const dialog = this._dialog;
     const tmdbId = this._tvMovieId(dialog);
+    const jellyfinItem = dialog?.kind === "jellyfin-movie" ? dialog.row.id : null;
     const key = "play-on-tv";
-    if (!Number.isSafeInteger(tmdbId) || tmdbId < 1 || this._pending.has(key) ||
+    if (!this._canPlayOnTv() || (!jellyfinItem && (!Number.isSafeInteger(tmdbId) || tmdbId < 1)) || this._pending.has(key) ||
         (dialog.tvMovies?.length && !dialog.tvMovie)) return;
     const {jellyfin_device_id: deviceId, webos_tv_entity: tvEntity, webos_app_source: appSource} = this._config;
-    const payload = {action: "play_on_tv", tmdb_id: tmdbId, device_id: deviceId};
+    const payload = {action: "play_on_tv", device_id: deviceId};
+    if (jellyfinItem) payload.jellyfin_item = jellyfinItem;
+    else payload.tmdb_id = tmdbId;
     if (dialog.tvMovie) payload.jellyfin_item = dialog.tvMovie;
     if (tvEntity && appSource) Object.assign(payload, {tv_entity: tvEntity, app_source: appSource});
     this._pending.add(key);
@@ -616,7 +712,20 @@ export class AkurrCard extends HTMLElement {
     if(this._pending.has(key)||this._sent.has(key))return;
     if (payload.action === "refresh") this._playbackPosters.clear();
     this._pending.add(key);this._render();
-    try{await this._ws("action",payload);if(payload.action==="grab"||payload.action==="feed_grab")this._sent.add(key);this._notify(success);if(payload.action==="refresh"){this._libraries={};if(["radarr","sonarr"].includes(this._page)&&this._managerTabs[this._page]!=="activity")this._loadLibrary(this._page,true);}}
+    try {
+      await this._ws("action", payload);
+      if (payload.action === "grab" || payload.action === "feed_grab") this._sent.add(key);
+      this._notify(success);
+      if (payload.action === "refresh") {
+        this._libraries = {};
+        if (["radarr", "sonarr"].includes(this._page) && this._managerTabs[this._page] !== "activity") {
+          this._loadLibrary(this._page, true);
+        }
+        if (this._page === "jellyfin") {
+          await Promise.all([this._loadJellyfinOptions(), this._loadJellyfinMovies(this._jellyfinLibrary.page?.offset || 0)]);
+        }
+      }
+    }
     catch(e){this._notify(e.message||"The action failed.",true);}
     finally{this._pending.delete(key);this._render();}
   }
@@ -642,6 +751,14 @@ export class AkurrCard extends HTMLElement {
     }
     else if(a==="reload-library")this._loadLibrary(this._page,true);
     else if(a==="library-item")this._openLibrary(this._visibleLibrary[Number(el.dataset.index)],this._page);
+    else if(a==="jellyfin-category")return this._selectJellyfinCategory(el.dataset.category);
+    else if(a==="jellyfin-page")return this._loadJellyfinMovies(Number(el.dataset.offset));
+    else if(a==="jellyfin-retry") {
+      this._loadJellyfinOptions();
+      return this._loadJellyfinMovies(this._jellyfinLibrary.page?.offset || 0);
+    }
+    else if(a==="jellyfin-movie")return this._openJellyfinMovie(this._jellyfinLibrary.page?.movies.find(movie => movie.id === el.dataset.movieId));
+    else if(a==="jellyfin-movie-retry" && this._dialog?.kind==="jellyfin-movie")return this._openJellyfinMovie(this._dialog.row);
     else if(a==="discover-type" && this._canSeeTab("seerr")){this._searchType=el.dataset.kind;this._resetSearch();this._nav("seerr");}
     else if(a==="search-type"){this._searchType=el.dataset.kind;this._render();}
     else if(a==="search-page")this._runSearch(Number(el.dataset.page));
@@ -685,6 +802,15 @@ export class AkurrCard extends HTMLElement {
     if(type==="query"){
       this._setQuery(el.value);clearTimeout(this._searchTimer);
       if(this._page==="seerr")this._searchTimer=setTimeout(()=>this._runSearch(1,true),450);
+    }else if(type==="jellyfin-query"){
+      const state = this._jellyfinLibrary;
+      state.query = el.value;
+      state.request++;
+      state.loading = true;
+      state.error = null;
+      clearTimeout(this._jellyfinSearchTimer);
+      this._jellyfinSearchTimer = setTimeout(() => this._loadJellyfinMovies(), 350);
+      this._render({live: true});
     }else if(type==="torrent-query"){this._torrentQuery=el.value;this._render();}
     else if(type==="library-query"){this._libraryQuery=el.value;this._render();}
   }
@@ -694,6 +820,11 @@ export class AkurrCard extends HTMLElement {
     else if(type==="lt"){this._ltOnly=el.checked;this._render();}
     else if(type==="tracker"){el.checked?this._trackerIds.add(el.value):this._trackerIds.delete(el.value);this._render();}
     else if(type==="animation-manager"){this._animationManager=el.value;this._render();}
+    else if (type === "jellyfin-library" || type === "jellyfin-genre" || type === "jellyfin-sort") {
+      const field = {"jellyfin-library": "libraryId", "jellyfin-genre": "genreId", "jellyfin-sort": "sort"}[type];
+      this._jellyfinLibrary[field] = el.value;
+      return this._loadJellyfinMovies();
+    }
     else if (type === "library-filter" && this._libraryFilters[this._page]) {
       const filters = this._libraryFilters[this._page];
       if (el.value) filters[el.dataset.filter] = el.value;

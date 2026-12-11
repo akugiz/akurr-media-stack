@@ -1,4 +1,5 @@
-import {PAGES, esc} from "./helpers.js?v=0.1.12";
+import {PAGES, esc} from "./helpers.js?v=0.1.13";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.13";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
@@ -22,6 +23,15 @@ function tvSelect(config, key, label, placeholder, options = []) {
   </select></label>`;
 }
 
+function categorySelect(index, key, label, saved, options) {
+  const missing = saved && !options.some(option => option.id === saved);
+  return `<label class="field">${label}<select data-category-field="${key}" data-category-index="${index}">
+    <option value="">Any ${label.toLowerCase()}</option>
+    ${options.map(({id, name}) => `<option value="${esc(id)}" ${id === saved ? "selected" : ""}>${esc(name)}</option>`).join("")}
+    ${missing ? `<option value="${esc(saved)}" selected>Saved ${label.toLowerCase()}</option>` : ""}
+  </select></label>`;
+}
+
 class AkurrEditor extends HTMLElement {
   constructor() {
     super();
@@ -29,6 +39,8 @@ class AkurrEditor extends HTMLElement {
     this.shadowRoot.addEventListener("change", event => this._change(event));
     this.shadowRoot.addEventListener("click", event => {
       if (event.target.closest("[data-tv-refresh]")) this._loadTvPlayers();
+      const button = event.target.closest("[data-category-action]");
+      if (button && !button.disabled) this._editCategories(button.dataset.categoryAction, Number(button.dataset.categoryIndex));
     });
     this._connectionsRead = 0;
     this._choicesRead = 0;
@@ -58,6 +70,7 @@ class AkurrEditor extends HTMLElement {
     this._choices = null;
     this._users = null;
     this._tvOptions = null;
+    this._jellyfinOptions = null;
     this._render();
     const [entries, users] = await Promise.allSettled([
       this._hass.callWS({type: "akurr/entries"}),
@@ -105,26 +118,27 @@ class AkurrEditor extends HTMLElement {
     const read = ++this._tvRead;
     this._tvOptions = null;
     this._tvError = null;
+    this._jellyfinOptions = null;
+    this._jellyfinOptionsError = null;
     this._tvLoading = Boolean(this._hass?.user?.is_admin && entry?.services?.includes("jellyfin"));
     this._render();
     if (!this._tvLoading) return;
-    try {
-      const options = await this._hass.callWS({type: "akurr/data", entry_id: entry.entry_id, kind: "tv_player_options"});
-      if (read === this._tvRead) this._tvOptions = options;
-    } catch (error) {
-      if (read === this._tvRead) this._tvError = error.message || "Could not load Jellyfin players.";
-    } finally {
-      if (read === this._tvRead) {
-        this._tvLoading = false;
-        this._render();
-      }
-    }
+    const [players, library] = await Promise.allSettled(["tv_player_options", "jellyfin_options"].map(kind =>
+      this._hass.callWS({type: "akurr/data", entry_id: entry.entry_id, kind})
+    ));
+    if (read !== this._tvRead) return;
+    if (players.status === "fulfilled") this._tvOptions = players.value;
+    else this._tvError = players.reason?.message || "Could not load Jellyfin players.";
+    if (library.status === "fulfilled") this._jellyfinOptions = library.value;
+    else this._jellyfinOptionsError = library.reason?.message || "Could not load Jellyfin libraries and genres.";
+    this._tvLoading = false;
+    this._render();
   }
 
   _renderTvPlayback() {
     if (!this._hass?.user?.is_admin) return "";
     if (!this._selectedEntry()?.services?.includes("jellyfin")) {
-      return this._entries ? `<fieldset><legend>Play on TV</legend><p>Enable <b>Jellyfin (Play on TV)</b> in Akurr's integration settings to pick a TV here.</p></fieldset>` : "";
+      return this._entries ? `<fieldset><legend>Play on TV</legend><p>Enable <b>Jellyfin (Library &amp; Play on TV)</b> in Akurr's integration settings to pick a TV here.</p></fieldset>` : "";
     }
     const config = this._config;
     const {players = [], tvs = []} = this._tvOptions || {};
@@ -140,6 +154,49 @@ class AkurrEditor extends HTMLElement {
       ${config.jellyfin_device_id && config.webos_tv_entity ?
         tvSelect(config, "webos_app_source", "Jellyfin app source", "Choose the app", sources.map(name => ({id: name, name}))) : ""}
     </fieldset>`;
+  }
+
+  _renderJellyfinCategories() {
+    if (!this._hass?.user?.is_admin || !this._selectedEntry()?.services?.includes("jellyfin")) return "";
+    const categories = this._config.jellyfin_categories;
+    const {libraries = [], genres = []} = this._jellyfinOptions || {};
+    return `<fieldset>
+      <legend>Jellyfin categories</legend>
+      <style>.category-controls{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.category-controls button{font:inherit;font-size:12px;padding:8px 10px;color:inherit;background:var(--card-background-color,#222);border:1px solid var(--divider-color,#555);border-radius:8px}.category-controls button:disabled{opacity:.5}.jellyfin-category-row{border-bottom:1px solid var(--divider-color,#555);padding-bottom:4px}</style>
+      <p>Save shortcuts for a library, a genre, or both. All movies is always available.</p>
+      ${this._jellyfinOptionsError ? `<p role="alert">${esc(this._jellyfinOptionsError)}</p>` : ""}
+      ${Array.isArray(categories) ? `${categories.map((category, index) => `<div class="jellyfin-category-row">
+        <label class="field">Category name<input data-category-field="name" data-category-index="${index}" maxlength="60" value="${esc(category.name)}"></label>
+        ${categorySelect(index, "library_id", "Library", category.library_id, libraries)}
+        ${categorySelect(index, "genre_id", "Genre", category.genre_id, genres)}
+        <div class="category-controls">
+          <button type="button" data-category-action="up" data-category-index="${index}" ${index === 0 ? "disabled" : ""}>Move up</button>
+          <button type="button" data-category-action="down" data-category-index="${index}" ${index === categories.length - 1 ? "disabled" : ""}>Move down</button>
+          <button type="button" data-category-action="remove" data-category-index="${index}">Remove</button>
+        </div>
+      </div>`).join("")}<div class="category-controls"><button type="button" data-category-action="add">Add category</button>
+      <button type="button" data-category-action="reset">Use automatic categories</button></div>` :
+      `<div class="category-controls"><button type="button" data-category-action="customize">Customize categories</button></div>`}
+    </fieldset>`;
+  }
+
+  _editCategories(action, index) {
+    if (action === "reset") {
+      delete this._config.jellyfin_categories;
+    } else {
+      const saved = this._config.jellyfin_categories;
+      const categories = Array.isArray(saved) ? [...saved] : jellyfinShortcuts(undefined, this._jellyfinOptions?.libraries);
+      if (action === "add") categories.push({name: "", library_id: "", genre_id: ""});
+      else if (action === "remove") categories.splice(index, 1);
+      else if (action === "up" || action === "down") {
+        const next = index + (action === "up" ? -1 : 1);
+        if (!categories[index] || !categories[next]) return;
+        [categories[index], categories[next]] = [categories[next], categories[index]];
+      }
+      this._config = {...this._config, jellyfin_categories: categories};
+    }
+    this._render();
+    this._emitConfig();
   }
 
   _renderDefaults() {
@@ -180,6 +237,7 @@ class AkurrEditor extends HTMLElement {
     ${[["show_popular","Show popular movies on Overview"],["show_service_status","Show service status strip"],["compact","Compact lists"]].map(([key,label])=>`<label class="toggle"><input data-key="${key}" type="checkbox" ${c[key]?"checked":""}>${label}</label>`).join("")}
     <style>fieldset{min-width:0;border:1px solid var(--divider-color,#555);border-radius:10px;margin:14px 0;padding:0 12px 4px}legend{padding:0 5px;font-weight:600}.request-defaults select{min-width:0}.visibility-mode{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);align-items:center;margin:11px 0}.visibility-mode select{min-width:0;padding:8px}.visibility-users{max-height:160px;overflow:auto;padding:0 10px;margin:0 0 12px;border:1px solid var(--divider-color,#555);border-radius:8px}.visibility-users .toggle{margin:10px 0;overflow-wrap:anywhere}</style>
     ${this._renderTvPlayback()}
+    ${this._renderJellyfinCategories()}
     ${this._renderTabVisibility()}
     ${this._renderDefaults()}
     <p>Service addresses, keys and requester permissions are edited under <b>Settings → Devices & services → Akurr → Reconfigure</b>.</p>`;
@@ -187,8 +245,14 @@ class AkurrEditor extends HTMLElement {
 
   _change(event) {
     const el = event.target;
-    const {key, visibilityTab: tab} = el.dataset;
-    if (tab) {
+    const {key, visibilityTab: tab, categoryField, categoryIndex} = el.dataset;
+    if (categoryField) {
+      const categories = [...(this._config.jellyfin_categories || [])];
+      const index = Number(categoryIndex);
+      if (!categories[index]) return;
+      categories[index] = {...categories[index], [categoryField]: el.value};
+      this._config = {...this._config, jellyfin_categories: categories};
+    } else if (tab) {
       const visibility = {...this._config.tab_visibility};
       const rule = visibility[tab] || {mode: "everyone"};
       if (el.type === "checkbox") {
@@ -220,6 +284,10 @@ class AkurrEditor extends HTMLElement {
     } else {
       return;
     }
+    this._emitConfig();
+  }
+
+  _emitConfig() {
     this.dispatchEvent(new CustomEvent("config-changed", {detail: {config: this._config}, bubbles: true, composed: true}));
   }
 }

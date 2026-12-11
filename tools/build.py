@@ -11,7 +11,7 @@ OUTPUT.mkdir(exist_ok=True)
 
 
 def build_preview():
-    files = [FRONTEND / "helpers.js", FRONTEND / "styles.js", FRONTEND / "live-view.js", FRONTEND / "library-dialogs.js", FRONTEND / "library-filters.js", FRONTEND / "playback-view.js", FRONTEND / "editor.js",
+    files = [FRONTEND / "helpers.js", FRONTEND / "styles.js", FRONTEND / "live-view.js", FRONTEND / "library-dialogs.js", FRONTEND / "library-filters.js", FRONTEND / "playback-view.js", FRONTEND / "jellyfin-library.js", FRONTEND / "editor.js",
              FRONTEND / "akurr-card.js", ROOT / "demo" / "demo-data.js"]
     code = "\n".join(re.sub(r"^import .*?;\s*$", "", p.read_text(encoding="utf-8"), flags=re.M).replace("export ", "") for p in files)
     html = '''<!doctype html>
@@ -27,7 +27,7 @@ def build_preview():
 __CODE__
 const demo=createDemoHass();
 const card=document.getElementById("card");
-card.setConfig({title:"Akurr",default_page:"overview",show_popular:true,show_service_status:true});
+card.setConfig({title:"Akurr",default_page:"overview",show_popular:true,show_service_status:true,jellyfin_device_id:"demo-tv"});
 card.hass=demo;
 for(const name of ["desktop","phone"]){document.getElementById(name).onclick=()=>{
   document.getElementById("frame").classList.toggle("phone",name==="phone");
@@ -45,7 +45,7 @@ window.akurrPreview={card,demo};
 
 
 def build_zip():
-    target = OUTPUT / "akurr-v0.1.12.zip"
+    target = OUTPUT / "akurr-v0.1.13.zip"
     with ZipFile(target, "w", ZIP_DEFLATED) as archive:
         for path in sorted(ROOT.rglob("*")):
             if not path.is_file() or any(p in ("__pycache__", ".git", "node_modules", ".venv") for p in path.relative_to(ROOT).parts):

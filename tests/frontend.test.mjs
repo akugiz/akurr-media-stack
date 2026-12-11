@@ -23,7 +23,7 @@ test("Lithuanian markers match languages without matching unrelated title fragme
   for(const name of ["Salt.2010.EN","Walter.1080p","Movie.PL.EN"])assert.equal(isLithuanian(name),false);
 });
 test("all requested service pages have unique identifiers",()=>{
-  assert.equal(PAGES.length,7);assert.equal(new Set(PAGES.map(p=>p.id)).size,7);
+  assert.equal(PAGES.length,8);assert.equal(new Set(PAGES.map(p=>p.id)).size,8);
   assert.equal(mediaStatus(5),"Available");assert.equal(mediaStatus(4),"Partly available");
 });
 test("preview controls update subscriptions and enforce the chosen preview role",async()=>{
@@ -96,7 +96,7 @@ test("Play on TV uses the saved device and the selected Jellyfin movie version",
   }
 });
 
-test("the production card renders all seven pages and full libraries",async()=>{
+test("the production card renders every service page and the full libraries",async()=>{
   const card=await connectedCard();
   try{
     for(const page of PAGES){card._nav(page.id);assert.ok(card.shadowRoot.innerHTML.includes(`data-page="${page.id}"`));assert.ok(card.shadowRoot.innerHTML.includes('aria-current="page"'));}
@@ -105,6 +105,61 @@ test("the production card renders all seven pages and full libraries",async()=>{
     card._page="sonarr";card._managerTabs.sonarr="missing";await card._loadLibrary("sonarr");
     assert.ok(card.shadowRoot.innerHTML.includes("series with missing monitored episodes"));
   }finally{card.disconnectedCallback();}
+});
+
+test("Jellyfin category filters open movie details and play the library item", async () => {
+  const card = await connectedCard();
+  const libraryId = "b".repeat(32), genreId = "2".repeat(32);
+  const playback = [];
+  const callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.action === "play_on_tv") playback.push(message);
+    return callWS(message);
+  };
+  card.setConfig({jellyfin_device_id: "demo-tv", jellyfin_categories: [
+    {name: "Lithuanian animation", library_id: libraryId, genre_id: genreId},
+  ]});
+  try {
+    card._nav("jellyfin");
+    await card._selectJellyfinCategory(0);
+    const state = card._jellyfinLibrary;
+    assert.equal(state.page.total, 1);
+    assert.match(card.shadowRoot.innerHTML, /Lithuanian animation/);
+    const movie = state.page.movies[0];
+    assert.equal(movie.title, "The Wild Robot");
+    await card._openJellyfinMovie(movie);
+    assert.match(card.shadowRoot.innerHTML, /102 min/);
+    assert.match(card.shadowRoot.innerHTML, /Lithuanian, English/);
+    await card._playOnTv();
+    assert.equal(playback[0].jellyfin_item, movie.id);
+    assert.equal(playback[0].tmdb_id, undefined);
+    card._closeDialog();
+    await card._selectJellyfinCategory("all");
+    assert.equal(state.page.total, 8);
+    assert.equal(state.libraryId, "");
+    assert.equal(state.genreId, "");
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
+test("the editor can rename, add, reorder and remove Jellyfin categories", async () => {
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig({title: "Akurr"});
+  editor.hass = createDemoHass();
+  await editor._load();
+  let saved;
+  editor.dispatchEvent = event => { saved = event.detail.config; };
+  editor._editCategories("customize");
+  assert.deepEqual(saved.jellyfin_categories.map(category => category.name), ["Movies", "Lithuanian movies"]);
+  editor._change({target: {dataset: {categoryField: "name", categoryIndex: "1"}, value: "Lithuanian"}});
+  editor._editCategories("up", 1);
+  editor._editCategories("add");
+  editor._change({target: {dataset: {categoryField: "name", categoryIndex: "2"}, value: "Action"}});
+  editor._change({target: {dataset: {categoryField: "genre_id", categoryIndex: "2"}, value: "1".repeat(32)}});
+  editor._editCategories("remove", 1);
+  assert.deepEqual(saved.jellyfin_categories.map(category => category.name), ["Lithuanian", "Action"]);
+  assert.equal(saved.jellyfin_categories[1].genre_id, "1".repeat(32));
 });
 
 test("Playback shows live sessions and watch history for an allowed account", async () => {
@@ -309,7 +364,7 @@ test("tab visibility applies to signed-in users, navigation and Overview shortcu
     const tabs = () => [...card.shadowRoot.innerHTML.matchAll(/class="nav-item[^"]*" data-action="nav" data-page="([^"]+)"/g)].map(match => match[1]);
     card.setConfig(config);
     assert.equal(card._page, "radarr");
-    assert.deepEqual(tabs(), ["overview", "qbittorrent", "radarr", "seerr", "jellystat"]);
+    assert.deepEqual(tabs(), ["overview", "qbittorrent", "radarr", "seerr", "jellyfin", "jellystat"]);
     await card._loadLibrary("radarr");
     await card._openLibrary(card._libraries.radarr[0], "radarr");
     assert.match(card.shadowRoot.innerHTML, /In your library/);

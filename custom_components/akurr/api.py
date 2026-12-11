@@ -11,6 +11,7 @@ from uuid import UUID
 
 from aiohttp import ClientError
 
+from . import jellyfin_library
 from .const import VERSION
 from .playback import HISTORY_LIMIT, history_rows, session_row
 
@@ -26,12 +27,12 @@ class MediaError(Exception):
         self.status = status
 
 
-async def _poster_data(response):
+async def _poster_data(response, service):
     body = bytearray()
     async for chunk in response.content.iter_chunked(16384):
         body.extend(chunk)
         if len(body) > 512_000:
-            raise MediaError("Jellystat returned a poster that is too large.")
+            raise MediaError(f"{service.capitalize()} returned a poster that is too large.")
     if body.startswith(b"\xff\xd8\xff"):
         image_type = "jpeg"
     elif body.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -39,8 +40,8 @@ async def _poster_data(response):
     elif body.startswith(b"RIFF") and body[8:12] == b"WEBP":
         image_type = "webp"
     else:
-        raise MediaError("Jellystat returned an invalid poster.")
-    return f"data:image/{image_type};base64,{b64encode(body).decode('ascii')}"
+        raise MediaError(f"{service.capitalize()} returned an invalid poster.")
+    return f"image/{image_type}", bytes(body)
 
 
 def clean_url(value: str) -> str:
@@ -99,7 +100,7 @@ class JsonClient:
                             response.status,
                         )
                     if image:
-                        return await _poster_data(response)
+                        return await _poster_data(response, self.service)
                     body = await response.text()
                     if raw:
                         return response.status, body, response.cookies
@@ -312,8 +313,11 @@ class JellystatClient(JsonClient):
         return history_rows(data["results"], limit)
 
     async def poster(self, item_id):
-        return await self.request("GET", "proxy/Items/Images/Primary/",
-                                  params={"id": item_id, "fillWidth": 144, "quality": 75}, image=True, timeout=10)
+        image_type, body = await self.request(
+            "GET", "proxy/Items/Images/Primary/",
+            params={"id": item_id, "fillWidth": 144, "quality": 75}, image=True, timeout=10,
+        )
+        return f"data:{image_type};base64,{b64encode(body).decode('ascii')}"
 
     async def validate(self):
         await self.history(limit=1)
@@ -339,6 +343,61 @@ class JellyfinClient(JsonClient):
         if not isinstance(result, dict) or not result.get("Id"):
             raise MediaError("Jellyfin returned an invalid server response.")
         return result
+
+    async def library_options(self):
+        folders, genres = await asyncio.gather(
+            self.request("GET", "Library/MediaFolders", timeout=10),
+            self.request("GET", "Genres", params={"includeItemTypes": "Movie", "enableImages": "false"}, timeout=10),
+        )
+        libraries = [
+            item for row in self._items(folders)
+            if (item := jellyfin_library.named_item(row)) and str(row.get("CollectionType") or "").lower() in ("movies", "mixed", "")
+        ]
+        categories = [item for row in self._items(genres) if (item := jellyfin_library.named_item(row))]
+        return {
+            "libraries": sorted(libraries, key=lambda row: row["name"].casefold()),
+            "genres": sorted(categories, key=lambda row: row["name"].casefold()),
+        }
+
+    @staticmethod
+    def _items(data):
+        if not isinstance(data, dict) or not isinstance(data.get("Items"), list):
+            raise MediaError("Jellyfin returned an invalid movie library.")
+        return data["Items"]
+
+    async def library_page(self, *, offset, query, library_id, genre_id, sort):
+        sort_by, sort_order = jellyfin_library.MOVIE_SORT[sort]
+        params = {
+            "recursive": "true", "includeItemTypes": "Movie", "isPlaceHolder": "false",
+            "enableUserData": "false", "enableImageTypes": "Primary", "imageTypeLimit": 1, "enableTotalRecordCount": "true",
+            "startIndex": offset, "limit": jellyfin_library.MOVIES_PER_PAGE, "sortBy": sort_by, "sortOrder": sort_order,
+        }
+        for key, value in (("parentId", library_id), ("genreIds", genre_id), ("searchTerm", query)):
+            if value:
+                params[key] = value
+        data = await self.request("GET", "Items", params=params, timeout=15)
+        movies = [movie for row in self._items(data) if (movie := jellyfin_library.movie_summary(row))]
+        total = data.get("TotalRecordCount")
+        if type(total) is not int or total < 0:
+            raise MediaError("Jellyfin returned an invalid movie count.")
+        return {"movies": movies, "total": total, "offset": offset, "page_size": jellyfin_library.MOVIES_PER_PAGE}
+
+    async def library_movie(self, item_id):
+        data = await self.request("GET", "Items", params={
+            "ids": item_id, "includeItemTypes": "Movie", "fields": "Overview,Genres,MediaStreams",
+            "enableUserData": "false", "enableImageTypes": "Primary", "imageTypeLimit": 1,
+        }, timeout=10)
+        for row in self._items(data):
+            movie = jellyfin_library.movie_details(row)
+            if movie and movie["id"] == item_id:
+                return movie
+        raise MediaError("This movie is unavailable in your Jellyfin library.")
+
+    async def poster(self, item_id):
+        return await self.request(
+            "GET", f"Items/{item_id}/Images/Primary",
+            params={"fillWidth": 300, "fillHeight": 450, "quality": 80, "format": "Jpg"}, image=True, timeout=10,
+        )
 
     async def players(self, device_id=None):
         data = await self.request("GET", "Sessions", params={"deviceId": device_id} if device_id else None, timeout=5)
@@ -370,8 +429,7 @@ class JellyfinClient(JsonClient):
         matches, start = {}, 0
         while True:
             data = await self.request("GET", "Items", params={**params, "startIndex": start}, timeout=10)
-            if not isinstance(data, dict) or not isinstance(rows := data.get("Items"), list):
-                raise MediaError("Jellyfin returned an invalid movie library.")
+            rows = self._items(data)
             for row in rows:
                 if not isinstance(row, dict) or row.get("Type") != "Movie" or row.get("IsPlaceHolder"):
                     continue

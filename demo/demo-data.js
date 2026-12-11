@@ -11,6 +11,22 @@ const movies=[
   {id:155,title:"The Dark Knight",year:"2008",poster:image("qJ2tW6WMUDux911r6m7haRef0WH.jpg"),rating:8.5,overview:"Batman faces his greatest psychological and physical test as Gotham falls into chaos.",media_status:5},
   {id:76341,title:"Mad Max: Fury Road",year:"2015",poster:image("8tZYtuWezp8JbcsvHYO0O46tFbo.jpg"),rating:7.6,overview:"Two rebels race across a desert wasteland in search of a way home."},
 ].map(m=>({...m,media_type:"movie",media_status:m.media_status||1}));
+const demoJellyfinLibraries = [
+  {id: "a".repeat(32), name: "Movies"},
+  {id: "b".repeat(32), name: "Lithuanian movies"},
+];
+const demoJellyfinGenres = ["Action", "Animation", "Drama", "Science fiction", "Thriller"].map((name, index) =>
+  ({id: String(index + 1).repeat(32), name}));
+const demoJellyfinGenresByMovie = [[0, 3], [2, 3], [1], [2, 4], [3], [2], [0, 4], [0]];
+const demoJellyfinMovies = movies.map((movie, index) => {
+  const genres = demoJellyfinGenresByMovie[index].map(genre => demoJellyfinGenres[genre]);
+  return {
+    ...movie, id: String(index + 1).padStart(32, "0"), minutes: [166, 169, 102, 132, 144, 180, 152, 120][index],
+    library_id: demoJellyfinLibraries[index === 2 ? 1 : 0].id,
+    genre_ids: genres.map(genre => genre.id), genres: genres.map(genre => genre.name),
+    video: {codec: "hevc", width: 1920, height: 1080}, audio: index === 2 ? ["Lithuanian", "English"] : ["English"],
+  };
+});
 const shows=[
   {id:1396,title:"Breaking Bad",year:"2008",poster:image("3xnWaLQjelJDDF7LT1WBo6f4BRe.jpg"),rating:8.9,overview:"A chemistry teacher's diagnosis leads him into a dangerous new world.",media_status:5},
   {id:100088,title:"The Last of Us",year:"2023",poster:image("uKvVjHNqB5VmOrdxqAt2F7J78ED.jpg"),rating:8.6,overview:"Two survivors cross a transformed America together."},
@@ -94,6 +110,7 @@ export function createDemoHass(){
     radarr:{connected:true,error:null,data:{queue:{total:2,movie_progress:{[movies[0].id]:68,[movies[2].id]:14},rows:[{...movies[0],percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},{...movies[2],percent:14,state:"downloading",quality:"Bluray-1080p"}]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
     sonarr:{connected:true,error:null,data:{queue:{total:1,rows:[{...shows[1],percent:42,state:"downloading",episode:"S02E03",quality:"WEB-1080p",eta:"00:09:00"}]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
     seerr:{connected:true,error:null,data:{movies,tv:shows,requests:[]}},
+    jellyfin:{connected:true,error:null,data:{}},
     prowlarr:{connected:true,error:null,data:{movies:feedMovies,tv:feedTv,animation:[feedMovies[2]]}},
     jellystat:{connected:true,error:null,data:{
       sessions:[
@@ -113,7 +130,10 @@ export function createDemoHass(){
     state.services.qbittorrent.data.counts=counts;
     state.services.radarr.data.downloaded_movie_ids = libraries.radarr.filter(movie => movie.has_file).map(movie => movie.tmdb_id);
     const services = {...state.services};
-    if (role !== "admin") delete services.jellystat;
+    if (role !== "admin") {
+      delete services.jellystat;
+      delete services.jellyfin;
+    }
     return structuredClone({...state,services,permissions:{manage:role==="admin",request:role!=="viewer"}});
   };
   const update=()=>{for(const callback of subscribers)callback(snapshot());};
@@ -126,6 +146,21 @@ export function createDemoHass(){
       if(message.type==="akurr/entries")return [{entry_id:"akurr-demo",title:"Akurr",services:Object.keys(state.services)}];
       if(message.type==="config/auth/list" && role==="admin")return structuredClone(accounts);
       if(message.type==="akurr/data"){
+        if (message.kind.startsWith("jellyfin_") || message.kind === "tv_player_options") {
+          if (role !== "admin") throw new Error("The Jellyfin library is available to allowed viewers.");
+          if (message.kind === "tv_player_options") return {players: [{id: "demo-tv", name: "Living room TV"}], tvs: []};
+          if (message.kind === "jellyfin_options") return {libraries: demoJellyfinLibraries, genres: demoJellyfinGenres};
+          if (message.kind === "jellyfin_movie") return demoJellyfinMovies.find(movie => movie.id === message.jellyfin_item);
+          const query = message.movie_query.trim().toLowerCase();
+          const rows = demoJellyfinMovies.filter(movie => movie.title.toLowerCase().includes(query) &&
+            (!message.library_id || movie.library_id === message.library_id) &&
+            (!message.genre_id || movie.genre_ids.includes(message.genre_id)));
+          if (message.movie_sort === "rating") rows.sort((a, b) => b.rating - a.rating);
+          else if (message.movie_sort === "year") rows.sort((a, b) => Number(b.year) - Number(a.year));
+          else if (message.movie_sort === "title") rows.sort((a, b) => a.title.localeCompare(b.title));
+          const offset = message.offset || 0, page_size = 48;
+          return {movies: rows.slice(offset, offset + page_size), total: rows.length, offset, page_size};
+        }
         if (message.kind === "playback_sessions") {
           if (role !== "admin") throw new Error("Playback is available to allowed viewers.");
           const elapsed = Math.floor((Date.now() - now) / 1000);
@@ -150,6 +185,7 @@ export function createDemoHass(){
       }
       if(message.type==="akurr/action"){
         if(role!=="admin"&&!(message.action==="request"&&role==="requester"))throw new Error("You do not have permission for this action.");
+        if (message.action === "play_on_tv") return {device: "Living room TV (preview)"};
         if(message.action==="torrent"){
           const row=torrents.find(t=>t.hash===message.torrent_hash);
           row.group=message.torrent_action==="pause"?"paused":"downloading";row.state=row.group==="paused"?"stoppedDL":"downloading";

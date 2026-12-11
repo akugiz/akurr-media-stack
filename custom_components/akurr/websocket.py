@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 try:
     import probatio as vol
 except ImportError:
     import voluptuous as vol
 
 from homeassistant.components import websocket_api
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import callback
 
-from . import feed, manager, tv_playback
+from . import feed, jellyfin_library, manager, tv_playback
 from .api import MediaError
-from .const import DOMAIN
+from .const import DOMAIN, JELLYFIN_POSTER_URL
 from .models import media_result
 
 
@@ -41,10 +44,19 @@ def can_view_playback(coordinator, user):
 
 def snapshot(coordinator, user):
     data = coordinator.data or {}
-    services = data.get("services", {})
-    if "jellystat" in services and not can_view_playback(coordinator, user):
-        data = {**data, "services": {name: service for name, service in services.items() if name != "jellystat"}}
-    return {**data, "permissions": permissions(coordinator, user)}
+    hidden = set()
+    if not can_view_playback(coordinator, user):
+        hidden.add("jellystat")
+    if not jellyfin_library.can_view_library(coordinator, user):
+        hidden.add("jellyfin")
+    services = {name: service for name, service in data.get("services", {}).items() if name not in hidden}
+    return {**data, "services": services, "permissions": permissions(coordinator, user)}
+
+
+def _library_poster(hass, connection, coordinator, movie):
+    if movie.pop("has_poster", False):
+        url = JELLYFIN_POSTER_URL.format(entry_id=coordinator.entry.entry_id, movie_id=movie["id"])
+        movie["poster"] = async_sign_path(hass, url, timedelta(hours=1), refresh_token_id=connection.refresh_token_id)
 
 
 @websocket_api.websocket_command({vol.Required("type"): "akurr/entries"})
@@ -75,7 +87,10 @@ def ws_subscribe(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
-    vol.Required("kind"): vol.In(("library", "movie_files", "search", "episodes", "releases", "request_options", "ratings", "playback_posters", "playback_sessions", "tv_player_options")),
+    vol.Required("kind"): vol.In((
+        "library", "movie_files", "search", "episodes", "releases", "request_options", "ratings",
+        "playback_posters", "playback_sessions", "tv_player_options", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
+    )),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("query"): vol.All(str, vol.Length(min=2, max=200)),
     vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
@@ -85,6 +100,12 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("season_number"): vol.All(int, vol.Range(min=0)),
     vol.Optional("is_4k", default=False): bool,
     vol.Optional("poster_ids"): vol.All([vol.Match(r"^[0-9a-f]{32}$")], vol.Length(min=1, max=20)),
+    vol.Optional("jellyfin_item"): vol.Match(r"^[a-f0-9]{32}$"),
+    vol.Optional("library_id"): vol.Match(r"^[a-f0-9]{32}$"),
+    vol.Optional("genre_id"): vol.Match(r"^[a-f0-9]{32}$"),
+    vol.Optional("movie_query", default=""): vol.All(str, vol.Length(max=200)),
+    vol.Optional("movie_sort", default="title"): vol.In(tuple(jellyfin_library.MOVIE_SORT)),
+    vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0, max=2_147_483_599)),
 })
 @websocket_api.async_response
 async def ws_data(hass, connection, msg):
@@ -100,6 +121,23 @@ async def ws_data(hass, connection, msg):
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can set up Play on TV.")
                 return
             result = await tv_playback.player_options(hass, coordinator.client("jellyfin"))
+        elif kind in ("jellyfin_options", "jellyfin_movies", "jellyfin_movie"):
+            if not jellyfin_library.can_view_library(coordinator, connection.user):
+                connection.send_error(msg["id"], "unauthorized", "The Jellyfin library is available to allowed viewers.")
+                return
+            client = coordinator.client("jellyfin")
+            if kind == "jellyfin_options":
+                result = await coordinator.cached("jellyfin/library_options", 120, client.library_options)
+            elif kind == "jellyfin_movies":
+                result = await client.library_page(
+                    offset=msg["offset"], query=msg["movie_query"].strip(), library_id=msg.get("library_id"),
+                    genre_id=msg.get("genre_id"), sort=msg["movie_sort"],
+                )
+                for movie in result["movies"]:
+                    _library_poster(hass, connection, coordinator, movie)
+            else:
+                result = await client.library_movie(msg["jellyfin_item"])
+                _library_poster(hass, connection, coordinator, result)
         elif kind in ("playback_sessions", "playback_posters"):
             if not can_view_playback(coordinator, connection.user):
                 connection.send_error(msg["id"], "unauthorized", "Playback is available to allowed viewers.")
@@ -175,7 +213,7 @@ async def ws_action(hass, connection, msg):
         if action == "play_on_tv":
             result = await tv_playback.play_movie(
                 hass, coordinator.client("jellyfin"), connection.context(msg),
-                tmdb_id=msg["tmdb_id"], device_id=msg["device_id"], item_id=msg.get("jellyfin_item"),
+                tmdb_id=msg.get("tmdb_id"), device_id=msg["device_id"], item_id=msg.get("jellyfin_item"),
                 tv_entity=msg.get("tv_entity"), app_source=msg.get("app_source"),
             )
             connection.send_result(msg["id"], result)
