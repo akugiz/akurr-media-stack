@@ -1,12 +1,16 @@
-import {styles} from "./styles.js?v=0.1.6";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.6";
-import {updateLiveView} from "./live-view.js?v=0.1.6";
-import {releaseIndexers, renderMovieFiles, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.6";
-import "./editor.js?v=0.1.6";
+import {styles} from "./styles.js?v=0.1.7";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.7";
+import {updateLiveView} from "./live-view.js?v=0.1.7";
+import {releaseIndexers, renderMovieFiles, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.7";
+import "./editor.js?v=0.1.7";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",prowlarr:"Fresh releases"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",prowlarr:"Torrent.ai releases, delivered through your media managers."};
 const CATEGORIES={movies:"Movies",tv:"TV shows",animation:"Animacija"};
+
+function clearInputButton(label = "Clear search") {
+  return `<button type="button" class="clear-input" data-action="clear-input" aria-label="${esc(label)}" title="${esc(label)}">${icon("close")}</button>`;
+}
 
 export class AkurrCard extends HTMLElement {
   static getConfigElement(){return document.createElement("akurr-editor");}
@@ -37,8 +41,12 @@ export class AkurrCard extends HTMLElement {
   }
   set hass(value){
     const changed=this._hass?.connection!==value.connection;
+    const previousUser = this._hass?.user;
+    const userChanged = previousUser?.id !== value.user?.id || previousUser?.is_admin !== value.user?.is_admin;
     this._hass=value;
+    if (!previousUser && value.user && this._config) this._page = this._config.default_page;
     if(this.isConnected&&this._config&&(changed||(!this._unsubscribe&&!this._connecting&&!this._error)))this._connect();
+    else if (userChanged) this._render({live: true});
   }
   connectedCallback(){if(this._hass&&this._config)this._connect();}
   disconnectedCallback(){this._generation++;this._unsubscribe?.();this._unsubscribe=null;this._connecting=false;clearTimeout(this._searchTimer);clearTimeout(this._toastTimer);}
@@ -74,7 +82,18 @@ export class AkurrCard extends HTMLElement {
   _serviceData(name){return this._service(name)?.data||{};}
   _manage(){return this._data?.permissions?.manage;}
   _canRequest(){return this._data?.permissions?.request;}
+  _canSeeTab(tab) {
+    const rule = this._config?.tab_visibility?.[tab];
+    const user = this._hass?.user;
+    switch (rule?.mode ?? "everyone") {
+      case "everyone": return true;
+      case "admins": return user?.is_admin === true;
+      case "users": return Boolean(user?.id) && Array.isArray(rule.users) && rule.users.includes(user.id);
+      default: return false;
+    }
+  }
   _nav(page){
+    if (!this._canSeeTab(page)) return;
     this._page=page;this._libraryQuery="";this._render();
     if(["radarr","sonarr"].includes(page)&&this._managerTabs[page]!=="activity")this._loadLibrary(page);
   }
@@ -86,20 +105,32 @@ export class AkurrCard extends HTMLElement {
     const selection=active instanceof HTMLInputElement?[active.selectionStart,active.selectionEnd]:null;
     const scrolls=[...this.shadowRoot.querySelectorAll("[data-scroll]")].map(el=>[el.dataset.scroll,el.scrollLeft,el.scrollTop]);
     const dialogScroll=this.shadowRoot.querySelector("dialog")?.scrollTop||0;
-    const page=PAGES.find(p=>p.id===this._page)||PAGES[0];
-    const connected=Object.values(this._data?.services||{}).filter(s=>s.connected).length;
-    const total=Object.keys(this._data?.services||{}).length;
-    const markup=`<style>${styles}</style><ha-card class="${this._config.compact?"compact":""}">
-      <div class="shell"><aside class="sidebar">
+    const pages = PAGES.filter(item => this._canSeeTab(item.id));
+    const page = pages.find(item => item.id === this._page) || pages.find(item => item.id === this._config.default_page) || pages[0];
+    if (page?.id !== this._page) {
+      this._page = page?.id;
+      this._libraryQuery = "";
+    }
+    const canSearch = pages.some(item => item.id === "seerr");
+    if (!canSearch && (this._query || this._searching || this._searchData || this._searchError)) this._resetSearch();
+    if (this._dialog && !this._canSeeTab(this._dialog.kind === "media" ? "seerr" : this._dialog.service)) {
+      this._dialogSeq++;
+      this._dialog = null;
+    }
+    const services = pages.filter(item => this._service(item.id));
+    const total = services.length;
+    const connected = services.filter(item => this._service(item.id).connected).length;
+    const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
-        <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${PAGES.map(p=>`<button class="nav-item ${this._page===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${this._page===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${this._data?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.6</span></div></div>
+        <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.7</span></div></div>
       </aside><main class="main">
-      <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div><form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}"></form></div>
-      <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[this._page])}</h1><p>${esc(SUBTITLES[this._page])}</p></div><div class="head-actions">${this._data?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
-      ${this._data?this._renderPage():this._setup()}
-      ${this._data&&this._config.show_service_status?`<div class="service-strip">${PAGES.filter(p=>p.id!=="overview"&&this._service(p.id)).map(p=>`<span title="${esc(this._service(p.id).error||"Connected")}"><i class="dot ${this._service(p.id).connected?"online":"offline"}"></i>${esc(p.label)}${this._service(p.id).connected?"":" · offline"}</span>`).join("")}</div>`:""}
-      </main></div></ha-card>${this._dialog?this._renderDialog():""}${this._toast?`<div role="status" class="toast ${this._toast.error?"error":""}">${esc(this._toast.text)}</div>`:""}`;
+      <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
+      <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
+      ${this._data?this._renderPage(pages):this._setup()}
+      ${total&&this._config.show_service_status?`<div class="service-strip">${services.map(p=>`<span title="${esc(this._service(p.id).error||"Connected")}"><i class="dot ${this._service(p.id).connected?"online":"offline"}"></i>${esc(p.label)}${this._service(p.id).connected?"":" · offline"}</span>`).join("")}</div>`:""}
+      </main></div>` : `<div class="setup">${empty("No Akurr tabs are visible for this account", "", "grid")}</div>`;
+    const markup=`<style>${styles}</style><ha-card class="${this._config.compact?"compact":""}">${layout}</ha-card>${page&&this._dialog?this._renderDialog():""}${page&&this._toast?`<div role="status" class="toast ${this._toast.error?"error":""}">${esc(this._toast.text)}</div>`:""}`;
     // Removing a focused input can close the on-screen keyboard.
     if ((live || editingSearch) && this.shadowRoot.firstChild) updateLiveView(this.shadowRoot, markup);
     else this.shadowRoot.innerHTML = markup;
@@ -127,31 +158,38 @@ export class AkurrCard extends HTMLElement {
     if(this._entries?.length>1&&!this._entryId)return `<div class="setup"><div class="setup-inner">${icon("server")}<h2>Choose your media server</h2><p>Select which Akurr connection to display.</p><select data-change="entry" aria-label="Media server"><option value="">Select a connection</option>${this._entries.map(e=>`<option value="${esc(e.entry_id)}">${esc(e.title)}</option>`).join("")}</select></div></div>`;
     return `<div class="setup"><div class="setup-inner">${icon("grid")}<h2>Let's bring it together.</h2><p>${esc(this._error||"Connect Akurr in Settings → Devices & services, then reload this card.")}</p><button class="button primary" data-action="retry">Try again</button></div></div>`;
   }
-  _renderPage(){
+  _renderPage(pages){
     if(this._page!=="overview"&&!this._service(this._page))return empty(`Connect ${PAGES.find(p=>p.id===this._page).label}`,"Open Settings → Devices & services → Akurr → Reconfigure to add this service.","server");
     const warning=this._service(this._page)?.error;
     let html=warning?`<div class="service-warning" data-live-key="service-warning">${icon("alert")} ${esc(warning)}${this._service(this._page)?.data?"<small>Showing the last successful update.</small>":""}</div>`:"";
-    if(this._page==="overview")html+=this._overview();
-    else if(this._page==="qbittorrent")html+=this._downloads();
+    const managers = pages.filter(page => ["radarr", "sonarr"].includes(page.id));
+    if(this._page==="overview")html+=this._overview(pages, managers);
+    else if(this._page==="qbittorrent")html+=this._downloads(managers);
     else if(["radarr","sonarr"].includes(this._page))html+=this._manager(this._page);
     else if(this._page==="seerr")html+=this._discover();
     else html+=this._feed();
     return html;
   }
   _stat(label,value,note,name,accent=false){return `<div class="stat"><div class="stat-label">${icon(name)}${esc(label)}</div><div class="stat-value ${accent?"accent":""}">${esc(value)}</div><div class="stat-note">${esc(note)}</div></div>`;}
-  _stats(){
+  _stats(managers, showDownloads = true){
+    const queued = managers.reduce((total, page) => total + (this._serviceData(page.id).queue?.total || 0), 0);
+    const mediaQueue = managers.length ? this._stat("Media queue", queued, managers.map(page => page.label).join(" + "), "queue") : "";
+    if (!showDownloads) return mediaQueue ? `<div class="stats">${mediaQueue}</div>` : "";
     const qb=this._serviceData("qbittorrent"),stats=qb.stats||{},counts=qb.counts||{};
-    const queued=(this._serviceData("radarr").queue?.total||0)+(this._serviceData("sonarr").queue?.total||0);
-    return `<div class="stats">${this._stat("Download speed",bytes(stats.dl_info_speed,true),`${counts.downloading??0} downloading`,"download",true)}${this._stat("Upload speed",bytes(stats.up_info_speed,true),`${counts.seeding??0} seeding`,"upload")}${this._stat("Media queue",queued,"Radarr + Sonarr", "queue")}${this._stat("Free space",bytes(stats.free_space_on_disk),"qBittorrent download drive","server")}</div>`;
+    return `<div class="stats">${this._stat("Download speed",bytes(stats.dl_info_speed,true),`${counts.downloading??0} downloading`,"download",true)}${this._stat("Upload speed",bytes(stats.up_info_speed,true),`${counts.seeding??0} seeding`,"upload")}${mediaQueue}${this._stat("Free space",bytes(stats.free_space_on_disk),"qBittorrent download drive","server")}</div>`;
   }
-  _overview(){
-    const active=(this._serviceData("qbittorrent").torrents||[]).filter(t=>t.group==="downloading").slice(0,3);
-    const history=[...((this._serviceData("radarr").history?.rows||[]).map(r=>({...r,service:"Radarr"}))),...((this._serviceData("sonarr").history?.rows||[]).map(r=>({...r,service:"Sonarr"})))].sort((a,b)=>(Date.parse(b.date)||0)-(Date.parse(a.date)||0)).slice(0,4);
-    const offline=Object.entries(this._data.services).filter(([,s])=>!s.connected);
-    return `${offline.length?`<div class="service-warning" data-live-key="offline-services">${offline.map(([s])=>esc(PAGES.find(p=>p.id===s)?.label||s)).join(", ")} offline. Other services remain available.</div>`:""}${this._stats()}
-    <div class="two-col"><section class="panel"><div class="panel-head"><h2>Downloading now<span class="count-badge">${this._serviceData("qbittorrent").counts?.downloading??0}</span></h2><button class="text-button" data-action="nav" data-page="qbittorrent">View all ${icon("arrow")}</button></div>${active.length?active.map(t=>this._downloadRow(t)).join(""):empty(this._service("qbittorrent")?this._service("qbittorrent").connected?"All caught up":"qBittorrent is offline":"Connect qBittorrent",this._service("qbittorrent")?.connected?"Your next download will appear here.":"Check your integration connections.")}</section>
-    <section class="panel"><div class="panel-head"><h2>Recent activity</h2><span class="tag">RADARR + SONARR</span></div>${history.length?history.map(r=>this._activityRow(r)).join(""):empty("Nothing here yet","Your recent movie and episode imports appear here.","clock")}</section></div>
-    ${this._config.show_popular?this._posterSection("Popular movies","A little inspiration for tonight.",this._serviceData("seerr").movies||[],"movie"):""}`;
+  _overview(pages, managers){
+    const showDownloads = pages.some(page => page.id === "qbittorrent");
+    const active = showDownloads ? (this._serviceData("qbittorrent").torrents || []).filter(t => t.group === "downloading").slice(0, 3) : [];
+    const history = managers.flatMap(page => (this._serviceData(page.id).history?.rows || []).map(row => ({...row, service: page.label})))
+      .sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0)).slice(0, 4);
+    const offline = pages.filter(page => this._service(page.id)?.connected === false);
+    const downloads = showDownloads ? `<section class="panel"><div class="panel-head"><h2>Downloading now<span class="count-badge">${this._serviceData("qbittorrent").counts?.downloading??0}</span></h2><button class="text-button" data-action="nav" data-page="qbittorrent">View all ${icon("arrow")}</button></div>${active.length?active.map(t=>this._downloadRow(t)).join(""):empty(this._service("qbittorrent")?this._service("qbittorrent").connected?"All caught up":"qBittorrent is offline":"Connect qBittorrent",this._service("qbittorrent")?.connected?"Your next download will appear here.":"Check your integration connections.")}</section>` : "";
+    const recent = managers.length ? `<section class="panel"><div class="panel-head"><h2>Recent activity</h2><span class="tag">${managers.map(page => esc(page.label.toUpperCase())).join(" + ")}</span></div>${history.length?history.map(r=>this._activityRow(r)).join(""):empty("Nothing here yet","Your recent movie and episode imports appear here.","clock")}</section>` : "";
+    const panels = downloads || recent ? `<div class="two-col${downloads && recent ? "" : " single"}">${downloads}${recent}</div>` : "";
+    return `${offline.length?`<div class="service-warning" data-live-key="offline-services">${offline.map(page=>esc(page.label)).join(", ")} offline. Other services remain available.</div>`:""}
+    ${this._stats(managers, showDownloads)}${panels}
+    ${this._config.show_popular && pages.some(page => page.id === "seerr") ? this._posterSection("Popular movies", "A little inspiration for tonight.", this._serviceData("seerr").movies || [], "movie") : ""}`;
   }
   _downloadRow(t,full=false){
     const paused=t.group==="paused",key=`torrent:${t.hash}`,progress=percent(Number(t.progress)*100);
@@ -189,16 +227,16 @@ export class AkurrCard extends HTMLElement {
     const {label, tone} = this._discoverStatus(row);
     return `<button class="media-tile" data-action="media" data-source="${source}" data-index="${index}" title="${esc(row.title)}"><div class="tile-art" style="position:relative">${poster(row)}${Number(row.rating)>0?`<span class="rating">★ ${Math.round(row.rating*10)}%</span>`:""}${label!=="Not requested"?`<span class="tag poster-status ${tone}">${esc(label)}</span>`:""}</div><strong>${esc(row.title)}</strong><small>${esc(row.year||"")} ${row.media_type==="tv"?"· TV series":""}</small></button>`;
   }
-  _downloads(){
+  _downloads(managers){
     const qb=this._serviceData("qbittorrent"),counts=qb.counts||{},all=qb.torrents||[];
     const rows=all.filter(t=>(this._torrentFilter==="all"||t.group===this._torrentFilter)&&String(t.name).toLowerCase().includes(this._torrentQuery.toLowerCase()));
-    return `${this._stats()}<div class="toolbar"><div class="tabs" role="group" aria-label="Torrent filters">${["all","downloading","seeding","paused","errors"].map(f=>`<button class="tab ${this._torrentFilter===f?"active":""}" data-action="torrent-filter" data-filter="${f}" aria-pressed="${this._torrentFilter===f}">${esc(f[0].toUpperCase()+f.slice(1))}<span class="num">${counts[f]||0}</span></button>`).join("")}</div><label class="filter-input">${icon("search")}<input data-focus="torrent-query" data-input="torrent-query" value="${esc(this._torrentQuery)}" placeholder="Filter torrents…" aria-label="Filter torrents"></label></div>
+    return `${this._stats(managers)}<div class="toolbar"><div class="tabs" role="group" aria-label="Torrent filters">${["all","downloading","seeding","paused","errors"].map(f=>`<button class="tab ${this._torrentFilter===f?"active":""}" data-action="torrent-filter" data-filter="${f}" aria-pressed="${this._torrentFilter===f}">${esc(f[0].toUpperCase()+f.slice(1))}<span class="num">${counts[f]||0}</span></button>`).join("")}</div><div class="filter-input">${icon("search")}<input data-focus="torrent-query" data-input="torrent-query" value="${esc(this._torrentQuery)}" placeholder="Filter torrents…" aria-label="Filter torrents">${clearInputButton("Clear torrent filter")}</div></div>
     <div class="panel">${rows.length?`<div class="table-head"><span>TORRENT / PROGRESS</span><span>DOWNLOAD</span><span>UPLOAD</span><span></span></div>${rows.map(t=>this._downloadRow(t,true)).join("")}`:empty("No matching transfers","Try a different filter or start a download.","download")}</div><div class="discover-label" style="margin-top:16px">Lifetime: ↓ ${esc(bytes(qb.stats?.alltime_dl))} · ↑ ${esc(bytes(qb.stats?.alltime_ul))}</div>`;
   }
   _manager(service){
     const data=this._serviceData(service),tab=this._managerTabs[service];
     const tabs={activity:"Activity",library:"Library",missing:"Missing",optional:"Unmonitored",unreleased:"Upcoming"};
-    let html=`<div class="toolbar"><div class="tabs" role="group" aria-label="Library view">${Object.entries(tabs).map(([id,label])=>`<button class="tab ${tab===id?"active":""}" data-action="manager-tab" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join("")}</div>${tab!=="activity"?`<label class="filter-input">${icon("search")}<input data-focus="library-query" data-input="library-query" value="${esc(this._libraryQuery)}" placeholder="Filter your library…" aria-label="Filter library"></label>`:""}</div>`;
+    let html=`<div class="toolbar"><div class="tabs" role="group" aria-label="Library view">${Object.entries(tabs).map(([id,label])=>`<button class="tab ${tab===id?"active":""}" data-action="manager-tab" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join("")}</div>${tab!=="activity"?`<div class="filter-input">${icon("search")}<input data-focus="library-query" data-input="library-query" value="${esc(this._libraryQuery)}" placeholder="Filter your library…" aria-label="Filter library">${clearInputButton("Clear library filter")}</div>`:""}</div>`;
     if(tab==="activity")return html+`<div class="subhead">Download queue · ${data.queue?.total||0}</div><div class="panel">${data.queue?.rows?.length?data.queue.rows.map(r=>`<div class="download-row"><div class="activity-row" style="padding:0;border:0">${poster(r,"mini")}<div class="activity-title"><strong>${esc(r.title)}</strong><small>${esc([r.episode,r.quality,r.state,r.eta].filter(Boolean).join(" · "))}</small></div><span class="tag">${r.percent==null?"Queued":percent(r.percent).toFixed(0)+"%"}</span></div>${r.percent!=null?`<div class="download-progress"><div class="track"><span style="width:${percent(r.percent)}%"></span></div></div>`:""}</div>`).join(""):empty("Queue is clear","New downloads will appear here.")}</div><div class="subhead">Recent history <span class="tag">Latest 20</span></div><div class="panel">${data.history?.rows?.length?data.history.rows.map(r=>this._activityRow(r)).join(""):empty("No history yet","", "clock")}</div>`;
     if(this._loadingLibraries.has(service)&&!this._libraries[service])return html+empty("Loading your library…","", "refresh");
     if(this._libraryErrors[service])return html+`<div class="inline-error">${esc(this._libraryErrors[service])}</div><button class="button" data-action="reload-library">Try again</button>`;
@@ -207,14 +245,14 @@ export class AkurrCard extends HTMLElement {
     return html+`<div class="discover-label" style="margin-bottom:16px">${rows.length} ${service==="radarr"?"movies":"series"}${service==="sonarr"&&tab==="missing"?" · series with missing monitored episodes":""}</div>${rows.length?`<div class="library-grid">${rows.map((r,i)=>`<button class="media-tile" data-action="library-item" data-index="${i}">${poster(r)}<strong>${esc(r.title)}</strong><small>${esc(r.year||"")}${service==="sonarr"?` · ${r.episodes??0}/${r.total_episodes??0} episodes`:r.has_file?" · Downloaded":""}</small></button>`).join("")}</div>`:empty("Nothing in this view","Try another filter or add a title through Seerr.","film")}`;
   }
   async _loadLibrary(service,force=false,renderOptions){
-    if(this._loadingLibraries.has(service)||this._libraries[service]&&!force)return;
+    if(!this._canSeeTab(service)||this._loadingLibraries.has(service)||this._libraries[service]&&!force)return;
     const generation=this._generation;this._loadingLibraries.add(service);delete this._libraryErrors[service];this._render(renderOptions);
     try{const rows=await this._ws("data",{kind:"library",service});if(generation===this._generation)this._libraries[service]=rows;}
     catch(e){if(generation===this._generation)this._libraryErrors[service]=e.message||"Could not load the library.";}
     finally{this._loadingLibraries.delete(service);if(generation===this._generation)this._render(renderOptions);}
   }
   _discover(){
-    let html=`<form class="search-hero" role="search">${icon("search")}<input data-focus="discover-query" data-input="query" aria-label="Find a movie or TV show" placeholder="What would you like to watch?" value="${esc(this._query)}"><button class="button primary" type="submit">Search</button></form>`;
+    let html=`<form class="search-hero" role="search">${icon("search")}<input data-focus="discover-query" data-input="query" aria-label="Find a movie or TV show" placeholder="What would you like to watch?" value="${esc(this._query)}">${clearInputButton()}<button class="button primary" type="submit">Search</button></form>`;
     if(this._searching)html+=empty("Searching Seerr…","", "search");
     else if(this._searchError)html+=`<div class="inline-error">${esc(this._searchError)}</div>`;
     else if(this._searchData){
@@ -228,7 +266,33 @@ export class AkurrCard extends HTMLElement {
     }
     return html;
   }
+  _setQuery(value) {
+    this._query = value;
+    for (const input of this.shadowRoot.querySelectorAll('input[data-input="query"]')) {
+      if (input.value !== value) input.value = value;
+    }
+  }
+  _resetSearch() {
+    clearTimeout(this._searchTimer);
+    this._searchSeq++;
+    this._setQuery("");
+    this._searchData = null;
+    this._searchError = null;
+    this._searching = false;
+  }
+  _clearInput(input) {
+    if (!(input instanceof HTMLInputElement)) return;
+    input.value = "";
+    input.focus({preventScroll: true});
+    if (input.dataset.input === "query") {
+      this._resetSearch();
+      this._render({live: true});
+    } else {
+      this._input({target: input});
+    }
+  }
   async _runSearch(page=1,live=false){
+    if (!this._canSeeTab("seerr")) return;
     clearTimeout(this._searchTimer);
     const query=this._query.trim(),seq=++this._searchSeq;
     if(!live)this._page="seerr";
@@ -284,6 +348,7 @@ export class AkurrCard extends HTMLElement {
     dialog.folder = options.folders?.includes(root) ? root : "";
   }
   async _openMedia(row){
+    if (!this._canSeeTab("seerr")) return;
     const seq=++this._dialogSeq;
     this._dialog={kind:"media",row,is4k:false,loading:true,seasons:new Set()};this._render();
     const [opts,ratings]=await Promise.allSettled([
@@ -318,7 +383,7 @@ export class AkurrCard extends HTMLElement {
     finally{d.sending=false;this._render();}
   }
   async _openLibrary(row, service) {
-    if (!row) return;
+    if (!row || !this._canSeeTab(service)) return;
     ++this._dialogSeq;
     const dialog = {kind: "library", row, service};
     this._dialog = dialog;
@@ -432,6 +497,7 @@ export class AkurrCard extends HTMLElement {
     const el=event.target.closest?.("[data-action]");if(!el||el.disabled)return;
     const a=el.dataset.action;
     if(a==="nav")this._nav(el.dataset.page);
+    else if(a==="clear-input")this._clearInput(el.previousElementSibling);
     else if(a==="retry")this._connect();
     else if(a==="refresh")this._action("refresh",{action:"refresh"},"Refreshing your services.");
     else if(a==="torrent-filter"){this._torrentFilter=el.dataset.filter;this._render();}
@@ -439,7 +505,7 @@ export class AkurrCard extends HTMLElement {
     else if(a==="manager-tab"){this._managerTabs[this._page]=el.dataset.tab;this._libraryQuery="";this._render();if(el.dataset.tab!=="activity")this._loadLibrary(this._page);}
     else if(a==="reload-library")this._loadLibrary(this._page,true);
     else if(a==="library-item")this._openLibrary(this._visibleLibrary[Number(el.dataset.index)],this._page);
-    else if(a==="discover-type"){this._searchType=el.dataset.kind;this._searchData=null;this._query="";this._nav("seerr");}
+    else if(a==="discover-type" && this._canSeeTab("seerr")){this._searchType=el.dataset.kind;this._resetSearch();this._nav("seerr");}
     else if(a==="search-type"){this._searchType=el.dataset.kind;this._render();}
     else if(a==="search-page")this._runSearch(Number(el.dataset.page));
     else if(a==="media"){
@@ -479,7 +545,7 @@ export class AkurrCard extends HTMLElement {
   _input(event){
     const el=event.target,type=el.dataset.input;
     if(type==="query"){
-      this._query=el.value;clearTimeout(this._searchTimer);
+      this._setQuery(el.value);clearTimeout(this._searchTimer);
       if(this._page==="seerr")this._searchTimer=setTimeout(()=>this._runSearch(1,true),450);
     }else if(type==="torrent-query"){this._torrentQuery=el.value;this._render();}
     else if(type==="library-query"){this._libraryQuery=el.value;this._render();}

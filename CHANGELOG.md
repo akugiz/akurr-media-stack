@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.7
+
+- Clear search or filter text from either search bar and the library and torrent filters.
+- Choose the Home Assistant accounts that can see each tab in this card's visual editor.
+
 ## 0.1.6
 
 - Show downloaded movies and their current Radarr queue progress on Seerr posters and title details.

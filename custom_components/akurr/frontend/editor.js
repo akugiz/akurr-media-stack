@@ -1,6 +1,7 @@
-import {PAGES, esc} from "./helpers.js?v=0.1.6";
+import {PAGES, esc} from "./helpers.js?v=0.1.7";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
+const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
 
 function defaultSelect(config, key, label, values = []) {
   const saved = config[key] || "";
@@ -40,12 +41,18 @@ class AkurrEditor extends HTMLElement {
     this._entries = null;
     this._choicesEntry = null;
     this._choices = null;
+    this._users = null;
     this._render();
-    let entries;
-    try { entries = await this._hass.callWS({type: "akurr/entries"}); }
-    catch { entries = []; }
+    const [entries, users] = await Promise.allSettled([
+      this._hass.callWS({type: "akurr/entries"}),
+      this._hass.user?.is_admin ? this._hass.callWS({type: "config/auth/list"}) : Promise.resolve([]),
+    ]);
     if (read !== this._connectionsRead) return;
-    this._entries = entries;
+    this._entries = entries.status === "fulfilled" ? entries.value : [];
+    this._users = users.status === "fulfilled" && Array.isArray(users.value)
+      ? users.value.filter(user => user.is_active && !user.system_generated)
+        .map(user => ({id: user.id, label: user.name || user.username || user.id}))
+        .sort((a, b) => a.label.localeCompare(b.label)) : [];
     await this._loadChoices();
   }
 
@@ -86,6 +93,18 @@ class AkurrEditor extends HTMLElement {
       }).join("")}</div>`;
   }
 
+  _renderTabVisibility() {
+    return `<fieldset class="tab-visibility"><legend>Tab visibility</legend>${PAGES.map(page => {
+      const rule = this._config.tab_visibility?.[page.id];
+      const mode = rule?.mode ?? "everyone";
+      const selected = Array.isArray(rule?.users) ? rule.users : [];
+      const accounts = (this._users || []).map(user => `<label class="toggle"><input type="checkbox" data-visibility-tab="${page.id}" value="${esc(user.id)}" ${selected.includes(user.id) ? "checked" : ""}>${esc(user.label)}</label>`).join("");
+      return `<label class="field visibility-mode">${page.label}<select data-visibility-tab="${page.id}">${TAB_MODES.map(([value, name]) =>
+        `<option value="${value}" ${value === mode ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+        ${mode === "users" ? `<div class="visibility-users" role="group" aria-label="${esc(page.label)} users">${accounts || `<p role="status">${this._users ? "No Home Assistant accounts available." : "Loading Home Assistant accounts…"}</p>`}</div>` : ""}`;
+    }).join("")}</fieldset>`;
+  }
+
   _render() {
     if (!this._config) return;
     const c = this._config;
@@ -96,21 +115,41 @@ class AkurrEditor extends HTMLElement {
     <label class="field">Starting page<select data-key="default_page">${PAGES.map(p=>`<option value="${p.id}" ${c.default_page===p.id?"selected":""}>${esc(p.label)}</option>`).join("")}</select></label>
     <label class="field">Accent colour<input data-key="accent" type="color" value="${esc(c.accent||"#b2edc6")}"></label>
     ${[["show_popular","Show popular movies on Overview"],["show_service_status","Show service status strip"],["compact","Compact lists"]].map(([key,label])=>`<label class="toggle"><input data-key="${key}" type="checkbox" ${c[key]?"checked":""}>${label}</label>`).join("")}
-    <style>fieldset{min-width:0;border:1px solid var(--divider-color,#555);border-radius:10px;margin:14px 0;padding:0 12px 4px}legend{padding:0 5px;font-weight:600}.request-defaults select{min-width:0}</style>
+    <style>fieldset{min-width:0;border:1px solid var(--divider-color,#555);border-radius:10px;margin:14px 0;padding:0 12px 4px}legend{padding:0 5px;font-weight:600}.request-defaults select{min-width:0}.visibility-mode{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);align-items:center;margin:11px 0}.visibility-mode select{min-width:0;padding:8px}.visibility-users{max-height:160px;overflow:auto;padding:0 10px;margin:0 0 12px;border:1px solid var(--divider-color,#555);border-radius:8px}.visibility-users .toggle{margin:10px 0;overflow-wrap:anywhere}</style>
+    ${this._renderTabVisibility()}
     ${this._renderDefaults()}
     <p>Service addresses, keys and requester permissions are edited under <b>Settings → Devices & services → Akurr → Reconfigure</b>.</p>`;
   }
 
   _change(event) {
     const el = event.target;
-    const key = el.dataset.key;
-    if (!key) return;
-    const value = el.type === "checkbox" ? el.checked : el.value;
-    this._config = {...this._config, [key]: value};
-    if (value === "" && (key === "entry_id" || key.endsWith("_quality_profile") || key.endsWith("_root_folder"))) {
-      delete this._config[key];
+    const {key, visibilityTab: tab} = el.dataset;
+    if (tab) {
+      const visibility = {...this._config.tab_visibility};
+      const rule = visibility[tab] || {mode: "everyone"};
+      if (el.type === "checkbox") {
+        const users = new Set(Array.isArray(rule.users) ? rule.users : []);
+        if (el.checked) users.add(el.value);
+        else users.delete(el.value);
+        visibility[tab] = {...rule, users: [...users]};
+      } else if (el.value === "everyone") {
+        delete visibility[tab];
+      } else {
+        visibility[tab] = {...rule, mode: el.value};
+      }
+      this._config = {...this._config, tab_visibility: visibility};
+      if (!Object.keys(visibility).length) delete this._config.tab_visibility;
+      if (el.type !== "checkbox") this._render();
+    } else if (key) {
+      const value = el.type === "checkbox" ? el.checked : el.value;
+      this._config = {...this._config, [key]: value};
+      if (value === "" && (key === "entry_id" || key.endsWith("_quality_profile") || key.endsWith("_root_folder"))) {
+        delete this._config[key];
+      }
+      if (key === "entry_id") this._loadChoices();
+    } else {
+      return;
     }
-    if (key === "entry_id") this._loadChoices();
     this.dispatchEvent(new CustomEvent("config-changed", {detail: {config: this._config}, bubbles: true, composed: true}));
   }
 }

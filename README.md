@@ -32,7 +32,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.6
+    - url: /akurr/akurr-card.js?v=0.1.7
       type: module
 ```
 
@@ -83,6 +83,10 @@ In **Radarr → Library**, open a movie to see its downloaded files, quality, si
 In **Sonarr → Library**, open a series and select **Find releases**. Choose a season, then use **Search full season** for season packs or **Search episode** beside an episode. **Release type** lets you see other results from Sonarr, and the seeder sort and indexer filters work for both searches.
 
 In **Discover**, movie posters and details show **Downloaded** when Radarr has imported a file or Seerr reports the movie available. **In progress** shows the percentage available from Radarr's queue. The badges update with the card's live Radarr data.
+
+Use the **X** in a search field to clear the search or filter. Clearing Discover also clears the search in the top bar and returns to browsing.
+
+Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **Selected users**, or **Hidden** for each tab. Use the account checkboxes to choose individual Home Assistant users. The rules apply to this card's tabs, shortcuts and Overview panels. Akurr's integration settings control who can request or manage downloads.
 
 Only Home Assistant administrators can pause or resume torrents, grab releases, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
 

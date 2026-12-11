@@ -70,6 +70,11 @@ function demoSonarrReleases(message) {
 
 export function createDemoHass(){
   let role="admin";
+  const accounts = [
+    {id: "admin", name: "Admin", is_admin: true, is_active: true},
+    {id: "requester", name: "Household requester", is_admin: false, is_active: true},
+    {id: "viewer", name: "Viewer", is_admin: false, is_active: true},
+  ];
   const subscribers=new Set();
   const libraries = structuredClone(demoLibraries);
   const demoMovieFiles = new Map(libraries.radarr.filter(movie => movie.has_file).map(movie => {
@@ -98,11 +103,13 @@ export function createDemoHass(){
   };
   const update=()=>{for(const callback of subscribers)callback(snapshot());};
   return {
-    user:{is_admin:true},states:{},
+    get user() { return accounts.find(account => account.id === role); },
+    states:{},
     connection:{subscribeMessage:async(callback)=>{subscribers.add(callback);callback(snapshot());return ()=>subscribers.delete(callback);}},
     callWS:async message=>{
       await new Promise(resolve=>setTimeout(resolve,130));
       if(message.type==="akurr/entries")return [{entry_id:"akurr-demo",title:"Akurr",services:Object.keys(state.services)}];
+      if(message.type==="config/auth/list" && role==="admin")return structuredClone(accounts);
       if(message.type==="akurr/data"){
         if(message.kind==="library")return structuredClone(libraries[message.service]);
         if(message.kind==="movie_files")return structuredClone(demoMovieFiles.get(message.media_id) || []);

@@ -74,6 +74,53 @@ test("the production card hides write controls for viewers",async()=>{
   }finally{card.disconnectedCallback();}
 });
 
+test("tab visibility applies to signed-in users, navigation and Overview shortcuts", async () => {
+  const card = await connectedCard();
+  try {
+    const config = {
+      default_page: "radarr",
+      tab_visibility: {
+        qbittorrent: {mode: "admins"},
+        radarr: {mode: "admins"},
+        sonarr: {mode: "users", users: ["requester"]},
+        seerr: {mode: "users", users: ["requester", "admin"]},
+        prowlarr: {mode: "hidden"},
+      },
+    };
+    const tabs = () => [...card.shadowRoot.innerHTML.matchAll(/class="nav-item[^"]*" data-action="nav" data-page="([^"]+)"/g)].map(match => match[1]);
+    card.setConfig(config);
+    assert.equal(card._page, "radarr");
+    assert.deepEqual(tabs(), ["overview", "qbittorrent", "radarr", "seerr"]);
+    await card._loadLibrary("radarr");
+    await card._openLibrary(card._libraries.radarr[0], "radarr");
+    assert.match(card.shadowRoot.innerHTML, /In your library/);
+
+    card._hass.setRole("requester");
+    assert.equal(card._page, "overview");
+    assert.equal(card._dialog, null);
+    assert.deepEqual(tabs(), ["overview", "sonarr", "seerr"]);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Downloading now|Download speed|RADARR \+ SONARR|data-page="qbittorrent"/);
+    assert.match(card.shadowRoot.innerHTML, /<span class="tag">SONARR<\/span>/);
+    card._nav("radarr");
+    assert.equal(card._page, "overview");
+    card._nav("seerr");
+    assert.equal(card._page, "seerr");
+
+    card._hass.setRole("viewer");
+    assert.equal(card._page, "overview");
+    assert.deepEqual(tabs(), ["overview"]);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /id="global-query"|Popular movies|Recent activity/);
+    await card._runSearch();
+    assert.equal(card._page, "overview");
+
+    card.setConfig({...config, tab_visibility: {...config.tab_visibility, overview: {mode: "hidden"}}});
+    assert.deepEqual(tabs(), []);
+    assert.match(card.shadowRoot.innerHTML, /No Akurr tabs are visible for this account/);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("media details load choices and send selected seasons through the card API",async()=>{
   const card=await connectedCard();
   try{
@@ -224,6 +271,82 @@ test("Seerr searches and library filters update without removing the focused sea
   } finally {
     card.disconnectedCallback();
   }
+});
+
+test("clearing either search keeps focus, clears both fields and discards an in-flight result", async () => {
+  const card = await connectedCard();
+  try {
+    card._nav("seerr");
+    const root = card.shadowRoot;
+    const makeInput = kind => Object.assign(new HTMLInputElement(), {
+      dataset: {input: kind}, value: "", focus() { root.activeElement = this; },
+    });
+    const global = makeInput("query");
+    const discover = makeInput("query");
+    root.querySelectorAll = selector => selector === 'input[data-input="query"]' ? [global, discover] : [];
+    const clear = input => card._click({target: {closest: () => ({dataset: {action: "clear-input"}, previousElementSibling: input})}});
+    assert.equal([...root.innerHTML.matchAll(/data-action="clear-input" aria-label="Clear search"/g)].length, 2);
+
+    const ws = card._hass.callWS;
+    const response = Promise.withResolvers();
+    card._hass.callWS = message => message.kind === "search" ? response.promise : ws(message);
+    discover.value = "Dune";
+    card._input({target: discover});
+    assert.equal(global.value, "Dune");
+    const pending = card._runSearch(1, true);
+    assert.match(root.innerHTML, /Searching Seerr/);
+    clear(global);
+    assert.deepEqual([global.value, discover.value, card._query], ["", "", ""]);
+    assert.equal(root.activeElement, global);
+    assert.match(root.innerHTML, /Popular movies/);
+    response.resolve({page: 1, total_pages: 1, results: [{title: "Old search result", media_type: "movie"}]});
+    await pending;
+    assert.equal(card._searchData, null);
+    assert.doesNotMatch(root.innerHTML, /Old search result/);
+
+    global.value = "The Martian";
+    card._input({target: global});
+    assert.equal(discover.value, "The Martian");
+    clear(discover);
+    assert.equal(global.value, "");
+    assert.equal(root.activeElement, discover);
+
+    await card._loadLibrary("radarr");
+    card._managerTabs.radarr = "library";
+    card._nav("radarr");
+    const filter = makeInput("library-query");
+    filter.value = "Dune";
+    card._input({target: filter});
+    assert.equal(card._visibleLibrary.length, 1);
+    assert.match(root.innerHTML, /aria-label="Clear library filter"/);
+    clear(filter);
+    assert.equal(card._visibleLibrary.length, card._libraries.radarr.length);
+    assert.equal(root.activeElement, filter);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
+test("the editor lists Home Assistant accounts and saves per-tab visibility choices", async () => {
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig({title: "Akurr"});
+  editor.hass = createDemoHass();
+  await editor._load();
+  let saved;
+  editor.dispatchEvent = event => { saved = event.detail.config; };
+  const mode = (tab, value) => editor._change({target: {dataset: {visibilityTab: tab}, value}});
+  const user = (value, checked) => editor._change({target: {dataset: {visibilityTab: "seerr"}, type: "checkbox", value, checked}});
+
+  assert.match(editor.shadowRoot.innerHTML, /<legend>Tab visibility<\/legend>/);
+  mode("qbittorrent", "admins");
+  mode("seerr", "users");
+  assert.match(editor.shadowRoot.innerHTML, /Seerr users[\s\S]*Household requester/);
+  user("requester", true);
+  user("viewer", true);
+  user("viewer", false);
+  assert.deepEqual(saved.tab_visibility, {qbittorrent: {mode: "admins"}, seerr: {mode: "users", users: ["requester"]}});
+  mode("qbittorrent", "everyone");
+  assert.deepEqual(saved.tab_visibility, {seerr: {mode: "users", users: ["requester"]}});
 });
 
 test("the editor lists and saves separate profiles and folders for movies and TV", async () => {
