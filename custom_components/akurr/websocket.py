@@ -75,7 +75,7 @@ def ws_subscribe(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
-    vol.Required("kind"): vol.In(("library", "movie_files", "search", "episodes", "releases", "request_options", "ratings", "playback_posters")),
+    vol.Required("kind"): vol.In(("library", "movie_files", "search", "episodes", "releases", "request_options", "ratings", "playback_posters", "playback_sessions")),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("query"): vol.All(str, vol.Length(min=2, max=200)),
     vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
@@ -95,11 +95,14 @@ async def ws_data(hass, connection, msg):
             result = await coordinator.library(msg["service"])
         elif kind == "movie_files":
             result = await manager.movie_files(coordinator.client("radarr"), msg["media_id"])
-        elif kind == "playback_posters":
+        elif kind in ("playback_sessions", "playback_posters"):
             if not can_view_playback(coordinator, connection.user):
                 connection.send_error(msg["id"], "unauthorized", "Playback is available to allowed viewers.")
                 return
-            result = await coordinator.playback_posters(msg["poster_ids"])
+            if kind == "playback_sessions":
+                result = await coordinator.playback_sessions()
+            else:
+                result = await coordinator.playback_posters(msg["poster_ids"])
         elif kind == "episodes":
             result = await manager.episodes(coordinator.client("sonarr"), msg["series_id"])
         elif kind == "search":

@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, percent, safeUrl} from "./helpers.js?v=0.1.10";
+import {age, empty, esc, icon, percent, safeUrl} from "./helpers.js?v=0.1.11";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -43,7 +43,7 @@ function renderPlaybackDiagnostics(row) {
   const reasons = (row.transcode_reasons || []).map(reason => reason.replace(/([a-z0-9])([A-Z])/g, "$1 $2")).join(" · ");
   const metrics = [
     [row.stream_bitrate ? "Stream bitrate" : "Source bitrate", bitrate],
-    ["Encoder speed", speed],
+    [row.paused ? "Last reported speed" : "Processing speed", speed],
   ].filter(([, value]) => value);
   return `${tracks ? `<div class="playback-tracks">${tracks}</div>` : ""}
     ${metrics.length ? `<dl class="playback-metrics">${metrics.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
@@ -105,15 +105,18 @@ function renderWatch(row, posters) {
   </article>`;
 }
 
-export function renderPlayback(data, connected, posters = new Map()) {
+export function renderNowPlaying(data, connected, posters) {
   const sessions = data.sessions || [];
+  const live = (data.sessions_live ?? connected) && !data.sessions_error;
+  return `<div class="panel-head"><h2>${live ? "Now playing" : "Last known streams"}${live ? `<span class="count-badge">${sessions.length}</span>` : ""}</h2></div>
+    ${data.sessions_error ? `<p class="playback-note" role="status">${esc(data.sessions_error)}</p>` : ""}
+    ${sessions.length ? sessions.map(row => renderSession(row, posters)).join("") : empty(live ? "Nothing playing" : "Live playback unavailable", "", "play")}`;
+}
+
+export function renderPlayback(data, connected, posters = new Map()) {
   const history = data.history || [];
-  const live = connected && !data.sessions_error;
   return `<div class="playback-grid">
-    <section class="panel"><div class="panel-head"><h2>${live ? "Now playing" : "Last known streams"}${live ? `<span class="count-badge">${sessions.length}</span>` : ""}</h2></div>
-      ${data.sessions_error ? `<p class="playback-note" role="status">${esc(data.sessions_error)}</p>` : ""}
-      ${sessions.length ? sessions.map(row => renderSession(row, posters)).join("") : empty(live ? "Nothing playing" : "Live playback unavailable", "", "play")}
-    </section>
+    <section class="panel" data-live-key="now-playing">${renderNowPlaying(data, connected, posters)}</section>
     <section class="panel"><div class="panel-head"><h2>Recent watch history</h2></div>
       ${data.history_error ? `<p class="playback-note" role="status">${esc(data.history_error)}</p>` : ""}
       ${history.length ? history.map(row => renderWatch(row, posters)).join("") : empty(connected && !data.history_error ? "No watch history yet" : "Watch history unavailable", "", "clock")}

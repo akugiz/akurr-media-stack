@@ -509,7 +509,8 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
         coordinator.entry = SimpleNamespace(data={"connections": {"jellystat": {"allowed_viewers": ["family"]}}})
         coordinator.clients = {"jellystat": Client()}
-        coordinator.data = {"services": {"jellystat": {"data": {"sessions": [{"poster_id": item}]}}}}
+        coordinator.data = {"services": {"jellystat": {"data": {"sessions": []}}}}
+        coordinator._cache = {"jellystat/sessions": (0, [{"poster_id": item}])}
         hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
         errors, results = [], []
         conn = SimpleNamespace(user=SimpleNamespace(id="guest", is_admin=False, is_active=True),
@@ -522,6 +523,32 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         await COMMANDS.ws_data(hass, conn, msg)
         self.assertEqual(calls, [item])
         self.assertEqual(results, [(1, {item: "data:image/jpeg;base64,abc"})])
+
+    async def test_fast_playback_reads_share_the_session_cache_and_require_access(self):
+        calls = []
+
+        class Client:
+            async def sessions(self):
+                calls.append("sessions")
+                await asyncio.sleep(0)
+                return [{"title": "Live stream"}]
+
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = SimpleNamespace(data={"connections": {"jellystat": {"allowed_viewers": ["family"]}}})
+        coordinator.clients = {"jellystat": Client()}
+        coordinator._cache, coordinator._locks = {}, {}
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        errors, results = [], []
+        conn = SimpleNamespace(user=SimpleNamespace(id="guest", is_admin=False, is_active=True),
+                               send_error=lambda *args: errors.append(args), send_result=lambda *args: results.append(args))
+        msg = {"id": 1, "kind": "playback_sessions", "entry_id": "entry-1"}
+        await COMMANDS.ws_data(hass, conn, msg)
+        self.assertEqual(errors[0][1], "unauthorized")
+        self.assertEqual(calls, [])
+        conn.user.id = "family"
+        await asyncio.gather(COMMANDS.ws_data(hass, conn, msg), COMMANDS.ws_data(hass, conn, {**msg, "id": 2}))
+        self.assertEqual(calls, ["sessions"])
+        self.assertEqual(results, [(1, [{"title": "Live stream"}]), (2, [{"title": "Live stream"}])])
 
     async def test_jellystat_session_error_preserves_history_and_last_known_streams(self):
         class Client:

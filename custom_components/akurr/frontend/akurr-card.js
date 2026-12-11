@@ -1,14 +1,16 @@
-import {styles} from "./styles.js?v=0.1.10";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.10";
-import {updateLiveView} from "./live-view.js?v=0.1.10";
-import {releaseIndexers, renderMovieFiles, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.10";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.10";
-import {playbackPosterIds, renderPlayback} from "./playback-view.js?v=0.1.10";
-import "./editor.js?v=0.1.10";
+import {styles} from "./styles.js?v=0.1.11";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.11";
+import {updateLiveView} from "./live-view.js?v=0.1.11";
+import {releaseIndexers, renderMovieFiles, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.11";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.11";
+import {playbackPosterIds, renderNowPlaying, renderPlayback} from "./playback-view.js?v=0.1.11";
+import "./editor.js?v=0.1.11";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
 const CATEGORIES={movies:"Movies",tv:"TV shows",animation:"Animacija"};
+const PLAYBACK_REFRESH_MS = 1000;
+const PLAYBACK_RETRY_MS = 5000;
 
 function clearInputButton(label = "Clear search") {
   return `<button type="button" class="clear-input" data-action="clear-input" aria-label="${esc(label)}" title="${esc(label)}">${icon("close")}</button>`;
@@ -28,6 +30,9 @@ export class AkurrCard extends HTMLElement {
     this._pending=new Set();this._sent=new Set();this._generation=0;this._dialogSeq=0;
     this._playbackPosters = new Map();
     this._loadingPlaybackPosters = new Set();
+    this._playbackRefresh = null;
+    this._livePlayback = null;
+    this._onPlaybackVisibility = () => this._syncPlaybackRefresh();
     this.shadowRoot.addEventListener("click",e=>this._click(e));
     this.shadowRoot.addEventListener("input",e=>this._input(e));
     this.shadowRoot.addEventListener("change",e=>this._change(e));
@@ -54,8 +59,16 @@ export class AkurrCard extends HTMLElement {
     if(this.isConnected&&this._config&&(changed||(!this._unsubscribe&&!this._connecting&&!this._error)))this._connect();
     else if (userChanged) this._render({live: true});
   }
-  connectedCallback(){if(this._hass&&this._config)this._connect();}
-  disconnectedCallback(){this._generation++;this._unsubscribe?.();this._unsubscribe=null;this._connecting=false;clearTimeout(this._searchTimer);clearTimeout(this._toastTimer);}
+  connectedCallback(){
+    this.ownerDocument?.addEventListener("visibilitychange", this._onPlaybackVisibility);
+    if(this._hass&&this._config)this._connect();
+  }
+  disconnectedCallback(){
+    this._generation++;this._unsubscribe?.();this._unsubscribe=null;this._connecting=false;
+    clearTimeout(this._searchTimer);clearTimeout(this._toastTimer);
+    this.ownerDocument?.removeEventListener?.("visibilitychange", this._onPlaybackVisibility);
+    this._stopPlaybackRefresh();
+  }
   getCardSize(){return 12;}
   getGridOptions(){return {columns:"full",rows:"auto",min_columns:6,min_rows:6};}
   async _connect(){
@@ -132,7 +145,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.10</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.11</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -163,9 +176,44 @@ export class AkurrCard extends HTMLElement {
     }
     if (this._page === "jellystat" && this._service("jellystat")?.data) this._loadPlaybackPosters();
     if (this._data && !this._service("jellystat")) this._playbackPosters.clear();
+    this._syncPlaybackRefresh();
+  }
+  _playbackData() {
+    return {...this._serviceData("jellystat"), ...this._livePlayback};
+  }
+  _stopPlaybackRefresh() {
+    clearTimeout(this._playbackRefresh?.timer);
+    this._playbackRefresh = null;
+    this._livePlayback = null;
+  }
+  _syncPlaybackRefresh() {
+    if (!this.isConnected || this._page !== "jellystat" || !this._service("jellystat") || this.ownerDocument?.visibilityState === "hidden") {
+      this._stopPlaybackRefresh();
+      return;
+    }
+    if (this._playbackRefresh) return;
+    const refresh = {timer: null};
+    this._playbackRefresh = refresh;
+    this._refreshPlayback(refresh);
+  }
+  async _refreshPlayback(refresh) {
+    let update, delay = PLAYBACK_REFRESH_MS;
+    try {
+      const sessions = await this._ws("data", {kind: "playback_sessions"});
+      update = {sessions, sessions_live: true, sessions_error: null};
+    } catch (error) {
+      update = {sessions: this._playbackData().sessions, sessions_live: false, sessions_error: error.message || "Could not refresh playback."};
+      delay = PLAYBACK_RETRY_MS;
+    }
+    if (this._playbackRefresh !== refresh) return;
+    this._livePlayback = update;
+    refresh.timer = setTimeout(() => this._refreshPlayback(refresh), delay);
+    const panel = this.shadowRoot.querySelector('[data-live-key="now-playing"]');
+    if (panel) updateLiveView(panel, renderNowPlaying(this._playbackData(), this._service("jellystat").connected, this._playbackPosters));
+    this._loadPlaybackPosters();
   }
   async _loadPlaybackPosters() {
-    const ids = new Set(playbackPosterIds(this._serviceData("jellystat")));
+    const ids = new Set(playbackPosterIds(this._playbackData()));
     const posters = this._playbackPosters;
     const loading = this._loadingPlaybackPosters;
     for (const id of posters.keys()) if (!ids.has(id)) posters.delete(id);
@@ -178,7 +226,7 @@ export class AkurrCard extends HTMLElement {
     catch { response = {}; }
     for (const id of missing) loading.delete(id);
     if (generation !== this._generation || !this._service("jellystat")) return;
-    const current = new Set(playbackPosterIds(this._serviceData("jellystat")));
+    const current = new Set(playbackPosterIds(this._playbackData()));
     for (const id of missing) if (current.has(id)) posters.set(id, response?.[id] || null);
     if (this._page === "jellystat") this._render({live: true});
   }
@@ -196,7 +244,7 @@ export class AkurrCard extends HTMLElement {
     else if(this._page==="qbittorrent")html+=this._downloads(managers);
     else if(["radarr","sonarr"].includes(this._page))html+=this._manager(this._page);
     else if(this._page==="seerr")html+=this._discover();
-    else if(this._page==="jellystat")html+=renderPlayback(this._serviceData("jellystat"),this._service("jellystat").connected,this._playbackPosters);
+    else if(this._page==="jellystat")html+=renderPlayback(this._playbackData(),this._service("jellystat").connected,this._playbackPosters);
     else html+=this._feed();
     return html;
   }

@@ -82,10 +82,13 @@ class AkurrCoordinator(DataUpdateCoordinator):
             }
         return await self.cached("seerr/discover", 120, seerr_snapshot)
 
+    async def playback_sessions(self):
+        return await self.cached("jellystat/sessions", 1, self.client("jellystat").sessions)
+
     async def _read_playback(self, client):
         previous = (self.data or {}).get("services", {}).get("jellystat", {}).get("data") or {}
         sessions, history = await asyncio.gather(
-            client.sessions(), self.cached("jellystat/history", 120, client.history), return_exceptions=True,
+            self.playback_sessions(), self.cached("jellystat/history", 120, client.history), return_exceptions=True,
         )
         if isinstance(sessions, MediaError) and isinstance(history, MediaError):
             raise sessions
@@ -102,7 +105,8 @@ class AkurrCoordinator(DataUpdateCoordinator):
 
     async def playback_posters(self, poster_ids):
         data = (self.data or {}).get("services", {}).get("jellystat", {}).get("data") or {}
-        available = {row.get("poster_id") for key in ("sessions", "history") for row in data.get(key, [])}
+        _, sessions = self._cache.get("jellystat/sessions", (0, data.get("sessions", [])))
+        available = {row.get("poster_id") for row in (*sessions, *data.get("history", []))}
         requested = [poster_id for poster_id in dict.fromkeys(poster_ids) if poster_id in available]
         if not requested:
             return {}

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.11
+
+- Refresh Now Playing every second while Playback is visible, using a separate session check.
+- Label FPS as processing speed and identify the last reported speed on paused streams.
+
 ## 0.1.10
 
 - Show which audio and video tracks are transcoding, plus codec changes, stream bitrate, encoder speed and transcode reasons when reported.

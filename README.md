@@ -32,7 +32,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.10
+    - url: /akurr/akurr-card.js?v=0.1.11
       type: module
 ```
 
@@ -92,7 +92,7 @@ Use the **X** in a search field to clear the search or filter. Clearing Discover
 
 To add **Playback**, open **Akurr → Reconfigure** and select **Jellystat (Playback)**. Use the Jellystat base URL reachable by Home Assistant and a key from Jellystat's settings. Home Assistant administrators can see Playback by default. Choose other **Allowed playback viewers** on the Jellystat setup step, then use **Tab visibility** to customize individual cards.
 
-**Now playing** shows which video and audio tracks are direct or transcoding. When Jellyfin provides the details, Akurr shows the source and output formats, bitrate, encoder speed in frames per second, and transcode reasons. Cover art is loaded from Jellystat for current sessions and recent plays.
+**Now playing** shows which video and audio tracks are direct or transcoding. When Jellyfin provides the details, Akurr shows the source and output formats, bitrate, processing speed in frames per second, and transcode reasons. A paused stream shows the last reported speed. Cover art is loaded from Jellystat for current sessions and recent plays.
 
 Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **Selected users**, or **Hidden** for each tab. Use the account checkboxes to choose individual Home Assistant users. The rules apply to this card's tabs, shortcuts and Overview panels. Akurr's integration settings control who can request or manage downloads.
 
@@ -105,7 +105,7 @@ Addresses and API keys stay in the integration configuration on the Home Assista
 - Downloads refresh every 10 seconds by default; configurable from 5 to 300 seconds.
 - Radarr/Sonarr activity is cached for 30 seconds and libraries for 2 minutes. With Seerr connected, Akurr refreshes the Radarr library for the movie badges and checks it sooner when a movie leaves the queue.
 - Seerr discovery is cached for 2 minutes. Torrent.ai feed pages refresh every 15 minutes, up to 50 entries per category.
-- Jellystat live streams follow the configured refresh interval, and recent watch history is cached for 2 minutes.
+- **Now playing** checks Jellystat every second while the Playback tab is visible. Recent watch history is cached for 2 minutes.
 - All cards share the same integration cache. An unavailable service is marked offline, while other services keep working. Existing cached data remains visible with a stale warning.
 - Small HA sensors expose connected-service count, download/upload speeds, torrent count and manager queue totals. Full libraries are not copied into sensor state attributes.
 

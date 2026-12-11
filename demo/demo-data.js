@@ -126,6 +126,11 @@ export function createDemoHass(){
       if(message.type==="akurr/entries")return [{entry_id:"akurr-demo",title:"Akurr",services:Object.keys(state.services)}];
       if(message.type==="config/auth/list" && role==="admin")return structuredClone(accounts);
       if(message.type==="akurr/data"){
+        if (message.kind === "playback_sessions") {
+          if (role !== "admin") throw new Error("Playback is available to allowed viewers.");
+          const elapsed = Math.floor((Date.now() - now) / 1000);
+          return state.services.jellystat.data.sessions.map(row => ({...row, position: Math.min(row.duration, row.position + elapsed)}));
+        }
         if(message.kind==="library")return structuredClone(libraries[message.service]);
         if(message.kind==="movie_files")return structuredClone(demoMovieFiles.get(message.media_id) || []);
         if(message.kind==="search")return {page:1,total_pages:1,results:structuredClone([...movies,...shows].filter(m=>m.title.toLowerCase().includes(message.query.toLowerCase())))};

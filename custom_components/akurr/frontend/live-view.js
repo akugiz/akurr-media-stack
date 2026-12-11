@@ -78,7 +78,7 @@ function dashboardScrollPositions(card) {
 export function updateLiveView(root, markup) {
   const template = root.ownerDocument.createElement("template");
   template.innerHTML = markup;
-  const scrollPositions = dashboardScrollPositions(root.host);
+  const scrollPositions = dashboardScrollPositions(root.host || root);
   patchChildren(root, template.content);
   for (const {node, top, left} of scrollPositions) {
     if (node.scrollTop !== top || node.scrollLeft !== left) {

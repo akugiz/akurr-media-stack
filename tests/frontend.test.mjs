@@ -108,10 +108,74 @@ test("Playback shows track conversions, reported speeds and one cover per title"
     assert.match(html, /HEVC · 1920×1080 → H264 · 1280×720/);
     assert.match(html, /<strong>Audio<\/strong><span class="tag good">Direct/);
     assert.match(html, /Stream bitrate<\/dt><dd>3[.,]6 Mbps/);
-    assert.match(html, /Encoder speed<\/dt><dd>124 fps/);
+    assert.match(html, /Processing speed<\/dt><dd>124 fps/);
     assert.match(html, /Video Codec Not Supported/);
     assert.equal(html.split('src="data:image/jpeg;base64,/9j/AA=="').length - 1, 2);
     assert.deepEqual(posterRequests, [[item]]);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
+test("the fast refresh updates only Now Playing and pauses when Playback is hidden", async t => {
+  const card = await connectedCard();
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const requests = [];
+  let patched = "", pending;
+  const doc = {
+    visibilityState: "visible",
+    scrollingElement: null,
+    createElement() {
+      const content = {childNodes: []};
+      return {content, set innerHTML(markup) {
+        content.childNodes = [{nodeType: 3, nodeName: "#text", nodeValue: markup}];
+      }};
+    },
+  };
+  const panel = {
+    ownerDocument: doc, children: [], getRootNode: () => ({}),
+    firstChild: {nodeType: 3, nodeName: "#text", nextSibling: null, isEqualNode: () => false,
+      set nodeValue(markup) { patched = markup; }},
+  };
+  try {
+    card.ownerDocument = doc;
+    card.shadowRoot.querySelector = selector => selector === '[data-live-key="now-playing"]' ? panel : null;
+    card._ws = (group, data) => {
+      requests.push(data.kind);
+      return pending?.promise ?? Promise.resolve([{title: "Fast session", position: requests.length,
+        duration: 60, paused: requests.length > 1, encoding_fps: 898}]);
+    };
+    card.isConnected = true;
+    card._nav("jellystat");
+    const entireCard = card.shadowRoot.innerHTML;
+    await Promise.resolve();
+    assert.match(patched, /Fast session/);
+    assert.match(patched, /0:01 \/ 1:00/);
+    assert.doesNotMatch(patched, /Recent watch history/);
+    assert.equal(card.shadowRoot.innerHTML, entireCard);
+
+    t.mock.timers.tick(1000);
+    await Promise.resolve();
+    assert.match(patched, /0:02 \/ 1:00/);
+    assert.match(patched, /Last reported speed<\/dt><dd>898 fps/);
+    assert.equal(card.shadowRoot.innerHTML, entireCard);
+
+    doc.visibilityState = "hidden";
+    card._onPlaybackVisibility();
+    t.mock.timers.tick(10000);
+    assert.equal(requests.length, 2);
+
+    pending = Promise.withResolvers();
+    doc.visibilityState = "visible";
+    card._onPlaybackVisibility();
+    assert.equal(requests.length, 3);
+    card._nav("qbittorrent");
+    pending.resolve([{title: "Late session"}]);
+    await Promise.resolve();
+    t.mock.timers.tick(10000);
+    assert.doesNotMatch(patched, /Late session/);
+    assert.equal(requests.length, 3);
+    assert.deepEqual(requests, ["playback_sessions", "playback_sessions", "playback_sessions"]);
   } finally {
     card.disconnectedCallback();
   }
