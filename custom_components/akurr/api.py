@@ -9,6 +9,8 @@ from urllib.parse import quote, urlsplit
 
 from aiohttp import ClientError
 
+from .playback import HISTORY_LIMIT, history_rows, session_row
+
 # Seerr's Admin, Manage Requests and Advanced Requests permission bits.
 SEERR_ADVANCED_REQUEST_PERMISSIONS = 2 | 16 | 8192
 
@@ -42,6 +44,8 @@ def clean_url(value: str) -> str:
 class JsonClient:
     """Bound every request and do not forward credentials through redirects."""
 
+    api_key_header = "X-Api-Key"
+
     def __init__(self, session, config: dict, service: str):
         self.session = session
         self.service = service
@@ -49,16 +53,19 @@ class JsonClient:
         self.ssl = None if config.get("verify_ssl", True) else False
         self.headers = {"Accept": "application/json"}
         if config.get("api_key"):
-            self.headers["X-Api-Key"] = config["api_key"].strip()
+            self.headers[self.api_key_header] = config["api_key"].strip()
         if service == "seerr" and config.get("user_id"):
             self.headers["X-API-User"] = str(config["user_id"])
 
-    async def request(self, method: str, path: str, *, params=None, payload=None,
-                      form=None, headers=None, raw=False, timeout=30):
+    def _url(self, path):
         version = "v3" if self.service in ("radarr", "sonarr") else "v1"
         if self.service == "qbittorrent":
             version = "v2"
-        url = f"{self.base}/api/{version}/{path.lstrip('/')}"
+        return f"{self.base}/api/{version}/{path.lstrip('/')}"
+
+    async def request(self, method: str, path: str, *, params=None, payload=None,
+                      form=None, headers=None, raw=False, timeout=30):
+        url = self._url(path)
         try:
             async with asyncio.timeout(timeout):
                 async with self.session.request(
@@ -259,9 +266,39 @@ class SeerrClient(JsonClient):
         return {"id": data.get("id"), "status": data.get("status")}
 
 
+class JellystatClient(JsonClient):
+    """Read live and historical playback through the Jellystat 1.x API."""
+
+    api_key_header = "X-API-Token"
+
+    def __init__(self, session, config):
+        super().__init__(session, config, "jellystat")
+
+    def _url(self, path):
+        return f"{self.base}/{path.lstrip('/')}"
+
+    async def sessions(self):
+        data = await self.request("GET", "proxy/getSessions")
+        if not isinstance(data, list):
+            raise MediaError("Jellystat returned invalid playback sessions.")
+        return [item for row in data if (item := session_row(row))]
+
+    async def history(self, limit=HISTORY_LIMIT):
+        data = await self.request("GET", "api/getHistory", params={"page": 1, "size": limit})
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            raise MediaError("Jellystat returned an invalid playback history.")
+        return history_rows(data["results"], limit)
+
+    async def validate(self):
+        await self.history(limit=1)
+        await self.sessions()
+
+
 def make_client(session, service, config):
     if service == "qbittorrent":
         return QbitClient(session, config)
     if service == "seerr":
         return SeerrClient(session, config)
+    if service == "jellystat":
+        return JellystatClient(session, config)
     return JsonClient(session, config, service)

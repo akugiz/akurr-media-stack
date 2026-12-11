@@ -5,7 +5,7 @@ These are checks for the next installation, not claims that live testing has alr
 1. Copy only `custom_components/akurr` into the HA configuration directory and restart.
 2. Add the integration. Connect qBittorrent first if you prefer a smaller initial test; then Reconfigure to add the other services.
 3. Confirm that the card resource appears, that the card is available in the picker, and that all configured service indicators are correct.
-4. Use a Panel view on PC. Open the same dashboard on a phone. Check that long release names, six-button navigation and dialogs fit without page-wide horizontal scrolling.
+4. Use a Panel view on PC. Open the same dashboard on a phone. Check that long release names, bottom navigation and dialogs fit the screen width.
 5. Compare speeds, torrent count and free space with qBittorrent. Pause and resume one noncritical transfer, checking the result in qBittorrent.
 6. Compare Radarr and Sonarr queue/history rows. Open one movie, search releases and check that downloading submits the selected release to the correct manager. For Sonarr, choose the correct season/episode and check any full-season warning.
 7. Test a Seerr movie request and one TV season. Confirm the selected account, profile, folder and 4K setting in Seerr before relying on the workflow.

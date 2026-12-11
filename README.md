@@ -4,7 +4,7 @@ One Home Assistant integration and one bundled dashboard card for **qBittorrent,
 
 **Akurr is an early release.** The preview uses sample data, and the automated checks use simulated services.
 
-The desktop card has a service sidebar and a single main workspace. Narrow cards and phones use a six-button bottom navigation. The layout responds to the card's actual width, including inside Home Assistant's dashboard columns.
+The desktop card has a service sidebar and a single main workspace. Narrow cards and phones use bottom navigation. The layout responds to the card's actual width, including inside Home Assistant's dashboard columns.
 
 ## Install with HACS
 
@@ -32,7 +32,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.8
+    - url: /akurr/akurr-card.js?v=0.1.9
       type: module
 ```
 
@@ -58,6 +58,7 @@ tv_root_folder: /data/media/tv
 | Sonarr | Base URL and API key from Settings → General | Series library, missing series, episode picker, queue, history and release grabs |
 | Seerr | Base URL and API key; optional numeric Seerr user ID | Popular titles, search, details, ratings, quality/folder choices, season and 4K requests |
 | Prowlarr | Base URL, API key and numeric Torrent.ai/Torrent.LT indexer ID | Movie, TV and animation feeds with LT and native tracker category filters |
+| Jellystat 1.x | Base URL and a Jellystat API key | Live Jellyfin streams and recent watch history |
 
 The Prowlarr indexer ID is the number immediately before `/api` in its copied Torznab feed URL. Enter the base server URL separately; do not paste a private feed URL into the card.
 
@@ -75,6 +76,7 @@ Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval, connec
 | Sonarr | Activity, series library, missing/unmonitored/upcoming views and manual release search for whole seasons or individual episodes |
 | Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
 | Torrent.ai | Movie/TV/Animacija feeds, seeder counts, details links, LT and tracker category filters, send to Radarr/Sonarr |
+| Playback | Current title and device, playback position, stream method, video and audio formats when available, and recent watch history |
 
 Downloads from the release browser go to **Radarr or Sonarr**, which choose their configured download client and handle imports. First add and monitor the movie or series, for example through Seerr. The manager can reject a release because of monitoring, quality, language or other rules. For animation, choose whether the release belongs to a movie or series.
 
@@ -88,6 +90,8 @@ In **Discover**, movie posters and details show **Downloaded** when Radarr has i
 
 Use the **X** in a search field to clear the search or filter. Clearing Discover also clears the search in the top bar and returns to browsing.
 
+To add **Playback**, open **Akurr → Reconfigure** and select **Jellystat (Playback)**. Use the Jellystat base URL reachable by Home Assistant and a key from Jellystat's settings. Home Assistant administrators can see Playback by default. Choose other **Allowed playback viewers** on the Jellystat setup step, then use **Tab visibility** to customize individual cards.
+
 Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **Selected users**, or **Hidden** for each tab. Use the account checkboxes to choose individual Home Assistant users. The rules apply to this card's tabs, shortcuts and Overview panels. Akurr's integration settings control who can request or manage downloads.
 
 Only Home Assistant administrators can pause or resume torrents, grab releases, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
@@ -99,6 +103,7 @@ Addresses and API keys stay in the integration configuration on the Home Assista
 - Downloads refresh every 10 seconds by default; configurable from 5 to 300 seconds.
 - Radarr/Sonarr activity is cached for 30 seconds and libraries for 2 minutes. With Seerr connected, Akurr refreshes the Radarr library for the movie badges and checks it sooner when a movie leaves the queue.
 - Seerr discovery is cached for 2 minutes. Torrent.ai feed pages refresh every 15 minutes, up to 50 entries per category.
+- Jellystat live streams follow the configured refresh interval, and recent watch history is cached for 2 minutes.
 - All cards share the same integration cache. An unavailable service is marked offline, while other services keep working. Existing cached data remains visible with a stale warning.
 - Small HA sensors expose connected-service count, download/upload speeds, torrent count and manager queue totals. Full libraries are not copied into sensor state attributes.
 
@@ -130,6 +135,6 @@ The old integrations and cards can remain installed while you test this one. Thi
 
 The Sonarr Missing view lists series whose reported monitored episode totals have a shortfall; the episode picker shows individual episodes. Unknown or absent air dates cannot always be classified as upcoming. Manager history is the latest 20 records. Torrent status counts cover the complete qBittorrent list; library filters operate on the full manager response.
 
-There is no Jellyfin playback panel, disk inventory across the NAS, historical transfer database, automatic duplicate English/Lithuanian requests or multi-server Seerr routing picker in this version. We can refine the combined workspace from this starting point.
+Future extensions include NAS volume inventory, historical transfer metrics, multiple language editions and per-request Seerr server selection.
 
 Built from the ideas and existing work in [torrentai](https://github.com/akugiz/torrentai), [qbittorrent-dow](https://github.com/akugiz/qbittorrent-dow), [home-assistant-radarr-sonarr](https://github.com/akugiz/home-assistant-radarr-sonarr) and [seerr-home-assistant-card](https://github.com/akugiz/seerr-home-assistant-card). MIT license.

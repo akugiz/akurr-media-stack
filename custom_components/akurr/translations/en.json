@@ -72,6 +72,16 @@
           "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
           "user_id": "Seerr user ID (0 = API key default)"
         }
+      },
+      "jellystat": {
+        "title": "Connect Jellystat",
+        "description": "Enter the base URL for Jellystat 1.x and an API key from Jellystat settings. Home Assistant administrators can see playback by default. Select any other accounts you want to share it with.",
+        "data": {
+          "url": "Jellystat URL",
+          "verify_ssl": "Verify SSL certificate",
+          "api_key": "Jellystat API key (leave blank to keep saved key)",
+          "allowed_viewers": "Allowed playback viewers"
+        }
       }
     },
     "error": {

@@ -23,7 +23,7 @@ test("Lithuanian markers match languages without matching unrelated title fragme
   for(const name of ["Salt.2010.EN","Walter.1080p","Movie.PL.EN"])assert.equal(isLithuanian(name),false);
 });
 test("all requested service pages have unique identifiers",()=>{
-  assert.equal(PAGES.length,6);assert.equal(new Set(PAGES.map(p=>p.id)).size,6);
+  assert.equal(PAGES.length,7);assert.equal(new Set(PAGES.map(p=>p.id)).size,7);
   assert.equal(mediaStatus(5),"Available");assert.equal(mediaStatus(4),"Partly available");
 });
 test("preview controls update subscriptions and enforce the chosen preview role",async()=>{
@@ -55,7 +55,7 @@ const {AkurrCard}=await import("../custom_components/akurr/frontend/akurr-card.j
 
 async function connectedCard(){const card=new AkurrCard();card.setConfig({title:"Akurr"});card.hass=createDemoHass();await card._connect();return card;}
 
-test("the production card renders all six pages and full libraries",async()=>{
+test("the production card renders all seven pages and full libraries",async()=>{
   const card=await connectedCard();
   try{
     for(const page of PAGES){card._nav(page.id);assert.ok(card.shadowRoot.innerHTML.includes(`data-page="${page.id}"`));assert.ok(card.shadowRoot.innerHTML.includes('aria-current="page"'));}
@@ -64,6 +64,28 @@ test("the production card renders all six pages and full libraries",async()=>{
     card._page="sonarr";card._managerTabs.sonarr="missing";await card._loadLibrary("sonarr");
     assert.ok(card.shadowRoot.innerHTML.includes("series with missing monitored episodes"));
   }finally{card.disconnectedCallback();}
+});
+
+test("Playback shows live sessions and watch history for an allowed account", async () => {
+  const card = await connectedCard();
+  try {
+    card._nav("jellystat");
+    assert.match(card.shadowRoot.innerHTML, /Now playing/);
+    assert.match(card.shadowRoot.innerHTML, /Living room TV/);
+    assert.match(card.shadowRoot.innerHTML, /Direct Play/);
+    assert.match(card.shadowRoot.innerHTML, /Transcoding/);
+    assert.match(card.shadowRoot.innerHTML, /45:00 \/ 2:46:00/);
+    assert.match(card.shadowRoot.innerHTML, /aria-valuenow="27"/);
+    assert.match(card.shadowRoot.innerHTML, /Recent watch history[\s\S]*Interstellar/);
+
+    card._hass.setRole("viewer");
+    assert.equal(card._page, "overview");
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-page="jellystat"|Living room TV/);
+    card._nav("jellystat");
+    assert.equal(card._page, "overview");
+  } finally {
+    card.disconnectedCallback();
+  }
 });
 
 test("movie and TV filters combine with the title search and keep separate selections", async () => {
@@ -153,7 +175,7 @@ test("tab visibility applies to signed-in users, navigation and Overview shortcu
     const tabs = () => [...card.shadowRoot.innerHTML.matchAll(/class="nav-item[^"]*" data-action="nav" data-page="([^"]+)"/g)].map(match => match[1]);
     card.setConfig(config);
     assert.equal(card._page, "radarr");
-    assert.deepEqual(tabs(), ["overview", "qbittorrent", "radarr", "seerr"]);
+    assert.deepEqual(tabs(), ["overview", "qbittorrent", "radarr", "seerr", "jellystat"]);
     await card._loadLibrary("radarr");
     await card._openLibrary(card._libraries.radarr[0], "radarr");
     assert.match(card.shadowRoot.innerHTML, /In your library/);

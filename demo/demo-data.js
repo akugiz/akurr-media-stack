@@ -95,13 +95,22 @@ export function createDemoHass(){
     sonarr:{connected:true,error:null,data:{queue:{total:1,rows:[{...shows[1],percent:42,state:"downloading",episode:"S02E03",quality:"WEB-1080p",eta:"00:09:00"}]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
     seerr:{connected:true,error:null,data:{movies,tv:shows,requests:[]}},
     prowlarr:{connected:true,error:null,data:{movies:feedMovies,tv:feedTv,animation:[feedMovies[2]]}},
+    jellystat:{connected:true,error:null,data:{
+      sessions:[
+        {id:"demo-living-room",title:"Dune: Part Two",user:"Erin",device:"Living room TV",client:"Jellyfin for webOS",method:"Direct Play",position:2700,duration:9960,video_codec:"hevc",height:2160,audio_codec:"ac3"},
+        {id:"demo-bedroom",title:"Breaking Bad",episode:"S02E13 · ABQ",user:"Alex",device:"Bedroom TV",client:"Jellyfin for Android TV",method:"Transcoding",position:720,duration:2820,video_codec:"h264",height:1080,audio_codec:"aac"},
+      ],
+      history:[{title:"Interstellar",user:"Erin",device:"Living room TV",method:"Direct Play",date:ago(75),duration:10140}],
+    }},
   }};
   const snapshot=()=>{
     const counts={all:torrents.length,downloading:0,seeding:0,paused:0,errors:0,other:0};
     for(const t of torrents)counts[t.group]++;
     state.services.qbittorrent.data.counts=counts;
     state.services.radarr.data.downloaded_movie_ids = libraries.radarr.filter(movie => movie.has_file).map(movie => movie.tmdb_id);
-    return structuredClone({...state,permissions:{manage:role==="admin",request:role!=="viewer"}});
+    const services = {...state.services};
+    if (role !== "admin") delete services.jellystat;
+    return structuredClone({...state,services,permissions:{manage:role==="admin",request:role!=="viewer"}});
   };
   const update=()=>{for(const callback of subscribers)callback(snapshot());};
   return {

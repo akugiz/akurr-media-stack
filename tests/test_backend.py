@@ -24,7 +24,7 @@ if importlib.util.find_spec("aiohttp") is None:
     aiohttp.ClientError = type("ClientError", (Exception,), {})
     sys.modules["aiohttp"] = aiohttp
 
-from akurr_test.api import JsonClient, MediaError, QbitClient, SeerrClient, clean_url
+from akurr_test.api import JellystatClient, JsonClient, MediaError, QbitClient, SeerrClient, clean_url
 from akurr_test.feed import grab as feed_grab, parse_feed, release_key
 from akurr_test.manager import ReleaseSelections, delete_movie_file, library, movie_files
 from akurr_test.models import activity_row, media_result, public_url, torrent_group
@@ -133,6 +133,38 @@ class NoNetworkLoop(asyncio.SelectorEventLoop):
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = NoNetworkLoop
+
+    async def test_jellystat_reads_sessions_and_individual_history_with_its_api_key(self):
+        history = {"results": [{"NowPlayingItemName": "Example movie", "PlaybackDuration": 120,
+                                 "results": [{"ActivityDateInserted": "2026-12-10T20:00:00Z", "PlaybackDuration": 40},
+                                             {"ActivityDateInserted": "2026-12-10T10:00:00Z", "PlaybackDuration": 80}]}]}
+        sessions = [
+            {"Id": "idle-player"},
+            {"Id": "playing", "DeviceName": "TV", "UserName": "Viewer", "RemoteEndPoint": "192.0.2.5", "AccessToken": "private",
+             "NowPlayingItem": {"Name": "Episode", "SeriesName": "Show", "ParentIndexNumber": 1, "IndexNumber": 2,
+                                "RunTimeTicks": 18000000000, "MediaStreams": [{"Type": "Video", "Codec": "hevc", "Height": 2160}]},
+             "PlayState": {"PositionTicks": 9000000000, "PlayMethod": "Transcode"},
+             "TranscodingInfo": {"IsVideoDirect": True, "IsAudioDirect": False, "AudioCodec": "aac"}},
+        ]
+        session = Session(Response(history), Response(sessions), Response(status=401))
+        client = JellystatClient(session, {"url": "http://media.test/jellystat", "api_key": "key"})
+        rows = await client.history()
+        self.assertEqual([row["duration"] for row in rows], [40, 80])
+        self.assertEqual(rows[0]["title"], "Example movie")
+        live, = await client.sessions()
+        self.assertEqual((live["title"], live["episode"], live["position"], live["duration"]), ("Show", "S01E02 · Episode", 900, 1800))
+        self.assertEqual((live["method"], live["video_codec"], live["audio_codec"]), ("Transcoding", "hevc", "aac"))
+        self.assertNotIn("192.0.2.5", json.dumps(live))
+        self.assertNotIn("private", json.dumps(live))
+        with self.assertRaises(MediaError) as caught:
+            await client.validate()
+        self.assertEqual(caught.exception.status, 401)
+        self.assertEqual([call[:2] for call in session.calls], [
+            ("GET", "http://media.test/jellystat/api/getHistory"),
+            ("GET", "http://media.test/jellystat/proxy/getSessions"),
+            ("GET", "http://media.test/jellystat/api/getHistory"),
+        ])
+        self.assertTrue(all(call[2]["headers"]["X-API-Token"] == "key" for call in session.calls))
 
     async def test_no_redirects_with_credentials_and_errors_are_sanitized(self):
         session = Session(Response(status=302, raw="https://bad.test/?apikey=secret"))
@@ -420,6 +452,36 @@ COMMANDS, COORDINATOR = load_framework_isolated_modules()
 
 class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = NoNetworkLoop
+
+    def test_playback_data_is_visible_to_admins_and_selected_viewers(self):
+        coordinator = SimpleNamespace(
+            entry=SimpleNamespace(data={"connections": {"jellystat": {"allowed_viewers": ["family"]}}}),
+            data={"services": {"jellystat": {"data": {"history": ["private title"]}}, "radarr": {"connected": True}}},
+        )
+        for user_id, is_admin, is_active, allowed in (("admin", True, True, True), ("family", False, True, True),
+                                                      ("guest", False, True, False), ("family", False, False, False)):
+            user = SimpleNamespace(id=user_id, is_admin=is_admin, is_active=is_active)
+            state = COMMANDS.snapshot(coordinator, user)
+            self.assertEqual("jellystat" in state["services"], allowed)
+            self.assertIn("radarr", state["services"])
+        self.assertIn("jellystat", coordinator.data["services"])
+
+    async def test_jellystat_session_error_preserves_history_and_last_known_streams(self):
+        class Client:
+            async def sessions(self):
+                raise MediaError("Live sessions unavailable.")
+
+            async def history(self):
+                return [{"title": "Watched title"}]
+
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.data = {"services": {"jellystat": {"data": {"sessions": [{"title": "Last known title"}]}}}}
+        coordinator._cache, coordinator._locks = {}, {}
+        coordinator.clients = {"jellystat": Client()}
+        result = await coordinator._read_service("jellystat")
+        self.assertEqual(result["sessions"], [{"title": "Last known title"}])
+        self.assertEqual(result["sessions_error"], "Live sessions unavailable.")
+        self.assertEqual(result["history"], [{"title": "Watched title"}])
 
     async def test_server_rejects_viewer_writes_before_calling_any_upstream_service(self):
         messages = []

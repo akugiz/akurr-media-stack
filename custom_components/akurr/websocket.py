@@ -35,7 +35,13 @@ def hub(hass, message):
 
 
 def snapshot(coordinator, user):
-    return {**(coordinator.data or {}), "permissions": permissions(coordinator, user)}
+    data = coordinator.data or {}
+    services = data.get("services", {})
+    if "jellystat" in services:
+        viewers = coordinator.entry.data.get("connections", {}).get("jellystat", {}).get("allowed_viewers", [])
+        if not (user and user.is_active and (user.is_admin or user.id in viewers)):
+            data = {**data, "services": {name: service for name, service in services.items() if name != "jellystat"}}
+    return {**data, "permissions": permissions(coordinator, user)}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "akurr/entries"})

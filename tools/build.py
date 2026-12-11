@@ -11,7 +11,7 @@ OUTPUT.mkdir(exist_ok=True)
 
 
 def build_preview():
-    files = [FRONTEND / "helpers.js", FRONTEND / "styles.js", FRONTEND / "live-view.js", FRONTEND / "library-dialogs.js", FRONTEND / "library-filters.js", FRONTEND / "editor.js",
+    files = [FRONTEND / "helpers.js", FRONTEND / "styles.js", FRONTEND / "live-view.js", FRONTEND / "library-dialogs.js", FRONTEND / "library-filters.js", FRONTEND / "playback-view.js", FRONTEND / "editor.js",
              FRONTEND / "akurr-card.js", ROOT / "demo" / "demo-data.js"]
     code = "\n".join(re.sub(r"^import .*?;\s*$", "", p.read_text(encoding="utf-8"), flags=re.M).replace("export ", "") for p in files)
     html = '''<!doctype html>
@@ -22,7 +22,7 @@ def build_preview():
 </style>
 <header class="preview-bar"><div class="preview-title">AKURR / DESIGN PREVIEW<small>One integration. One card. Your whole media stack.</small></div><div class="preview-controls"><button id="desktop" class="active" aria-pressed="true">Desktop</button><button id="phone" aria-pressed="false">Phone</button><select id="role" aria-label="Preview user permissions"><option value="admin">Admin view</option><option value="requester">Household requester</option><option value="viewer">View only</option></select><button id="offline">Test offline service</button></div></header>
 <div class="preview-frame" id="frame"><akurr-card id="card"></akurr-card></div>
-<p class="preview-note">Interactive preview with sample data. Try all six pages, pause a transfer, search for Dune, choose a TV season or find a release. Actions here only change the preview.</p>
+<p class="preview-note">Interactive preview with sample data. Pause a transfer, search for Dune, choose a TV season or open Playback to see a live stream. Actions here only change the preview.</p>
 <script type="module">
 __CODE__
 const demo=createDemoHass();
@@ -45,7 +45,7 @@ window.akurrPreview={card,demo};
 
 
 def build_zip():
-    target = OUTPUT / "akurr-v0.1.8.zip"
+    target = OUTPUT / "akurr-v0.1.9.zip"
     with ZipFile(target, "w", ZIP_DEFLATED) as archive:
         for path in sorted(ROOT.rglob("*")):
             if not path.is_file() or any(p in ("__pycache__", ".git", "node_modules", ".venv") for p in path.relative_to(ROOT).parts):

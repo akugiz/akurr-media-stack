@@ -5,6 +5,7 @@ export const PAGES = [
   {id:"sonarr", label:"Sonarr", short:"TV", icon:"tv", sub:"Series & episodes"},
   {id:"seerr", label:"Seerr", short:"Discover", icon:"search", sub:"Find your next watch"},
   {id:"prowlarr", label:"Torrent.ai", short:"Releases", icon:"spark", sub:"Fresh from your indexer"},
+  {id:"jellystat", label:"Playback", short:"Playback", icon:"play", sub:"Jellystat"},
 ];
 
 export const TRACKER_GROUPS = {

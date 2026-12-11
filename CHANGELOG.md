@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.9
+
+- Add a Jellystat 1.x Playback tab with live streams, playback methods, progress and recent watch history.
+- Allow Home Assistant administrators to select which additional accounts can view Playback.
+
 ## 0.1.8
 
 - Filter Radarr and Sonarr libraries by download status, monitoring, year and genre, and sort by title, release year or recently added.

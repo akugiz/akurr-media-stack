@@ -27,6 +27,10 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._allowed = []
         self._reconfigure_entry = None
 
+    async def _account_options(self):
+        return [{"value": u.id, "label": u.name or u.id} for u in await self.hass.auth.async_get_users()
+                if u.is_active and not u.system_generated]
+
     async def async_step_user(self, user_input=None):
         errors = {}
         if user_input is not None:
@@ -41,16 +45,17 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._pending = [s for s in SERVICES if s in self._selected]
                 return await self._next()
 
-        users = [u for u in await self.hass.auth.async_get_users() if u.is_active and not u.system_generated]
+        users = await self._account_options()
+        default_services = self._selected or [name for name in SERVICES if name != "jellystat"]
         fields = {
             vol.Required("name", default=self._name): str,
-            vol.Required("services", default=self._selected or list(SERVICES)): selector.SelectSelector(selector.SelectSelectorConfig(
+            vol.Required("services", default=default_services): selector.SelectSelector(selector.SelectSelectorConfig(
                 options=[{"value": s, "label": LABELS[s]} for s in SERVICES], multiple=True, mode=selector.SelectSelectorMode.LIST)),
             vol.Required("poll_interval", default=self._poll): vol.All(vol.Coerce(int), vol.Range(min=5, max=300)),
         }
         if users:
             fields[vol.Optional("allowed_requesters", default=self._allowed)] = selector.SelectSelector(selector.SelectSelectorConfig(
-                options=[{"value": u.id, "label": u.name or u.id} for u in users], multiple=True))
+                options=users, multiple=True))
         return self.async_show_form(step_id="user", data_schema=vol.Schema(fields), errors=errors)
 
     async def _next(self):
@@ -106,6 +111,10 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             fields[vol.Required("indexer_id", default=old.get("indexer_id", 1))] = vol.All(vol.Coerce(int), vol.Range(min=1))
         if service == "seerr":
             fields[vol.Optional("user_id", default=old.get("user_id", 0))] = vol.All(vol.Coerce(int), vol.Range(min=0))
+        if service == "jellystat" and (users := await self._account_options()):
+            fields[vol.Optional("allowed_viewers", default=old.get("allowed_viewers", []))] = selector.SelectSelector(
+                selector.SelectSelectorConfig(options=users, multiple=True),
+            )
         return self.async_show_form(step_id=service, data_schema=vol.Schema(fields), errors=errors)
 
     async def async_step_qbittorrent(self, user_input=None):
@@ -122,6 +131,9 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_prowlarr(self, user_input=None):
         return await self._service_step("prowlarr", user_input)
+
+    async def async_step_jellystat(self, user_input=None):
+        return await self._service_step("jellystat", user_input)
 
     async def async_step_reconfigure(self, user_input=None):
         self._reconfigure_entry = self._get_reconfigure_entry()

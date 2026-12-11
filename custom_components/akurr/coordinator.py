@@ -69,6 +69,8 @@ class AkurrCoordinator(DataUpdateCoordinator):
             return data
         if name == "prowlarr":
             return await self.cached("prowlarr/feed", 900, lambda: feed.fetch(client, self.config[name]["indexer_id"]))
+        if name == "jellystat":
+            return await self._read_playback(client)
 
         async def seerr_snapshot():
             movies, shows = await asyncio.gather(
@@ -79,6 +81,24 @@ class AkurrCoordinator(DataUpdateCoordinator):
                 "tv": [item for raw in shows[:12] if (item := media_result(raw, "tv"))],
             }
         return await self.cached("seerr/discover", 120, seerr_snapshot)
+
+    async def _read_playback(self, client):
+        previous = (self.data or {}).get("services", {}).get("jellystat", {}).get("data") or {}
+        sessions, history = await asyncio.gather(
+            client.sessions(), self.cached("jellystat/history", 120, client.history), return_exceptions=True,
+        )
+        if isinstance(sessions, MediaError) and isinstance(history, MediaError):
+            raise sessions
+        data = {}
+        for key, result in (("sessions", sessions), ("history", history)):
+            if isinstance(result, MediaError):
+                data[key] = previous.get(key, [])
+                data[f"{key}_error"] = str(result)
+            elif isinstance(result, BaseException):
+                raise result
+            else:
+                data[key] = result
+        return data
 
     async def _async_update_data(self):
         previous = (self.data or {}).get("services", {})
