@@ -1,5 +1,5 @@
-import {PAGES, esc} from "./helpers.js?v=0.1.13";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.13";
+import {PAGES, esc} from "./helpers.js?v=0.1.14";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.14";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
@@ -150,7 +150,7 @@ class AkurrEditor extends HTMLElement {
       <button type="button" class="tv-refresh" data-tv-refresh ${this._tvLoading ? "disabled" : ""}>${this._tvLoading ? "Finding devices…" : "Refresh devices"}</button>
       ${this._tvError ? `<p role="alert">${esc(this._tvError)}</p>` : ""}
       ${tvSelect(config, "jellyfin_device_id", "Jellyfin device", "Disabled", players)}
-      ${config.jellyfin_device_id ? tvSelect(config, "webos_tv_entity", "Open the app on an LG webOS TV", "Open the app manually", tvs) : ""}
+      ${config.jellyfin_device_id ? tvSelect(config, "webos_tv_entity", "Wake an LG webOS TV and open the app", "Open the app manually", tvs) : ""}
       ${config.jellyfin_device_id && config.webos_tv_entity ?
         tvSelect(config, "webos_app_source", "Jellyfin app source", "Choose the app", sources.map(name => ({id: name, name}))) : ""}
     </fieldset>`;

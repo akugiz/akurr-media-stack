@@ -32,7 +32,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.13
+    - url: /akurr/akurr-card.js?v=0.1.14
       type: module
 ```
 
@@ -71,7 +71,7 @@ Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval, connec
 
 1. In **Settings → Devices & services → Akurr → Reconfigure**, enable **Jellyfin (Library & Play on TV)**. Enter the Jellyfin server URL and an API key from **Jellyfin Dashboard → API Keys**. If Jellyfin is already connected in Akurr, open the new **Jellyfin** tab.
 2. Open the Jellyfin app on the TV and sign in to that server. In **Edit card → Play on TV**, select the TV under **Jellyfin device**. Use **Refresh devices** after opening the app.
-3. If you've paired an LG TV with the **LG webOS TV** integration, select it and its Jellyfin app source in the same card settings. With your TV on, Akurr can open the selected app and wait for it to connect.
+3. If you've paired an LG TV with the **LG webOS TV** integration, select it and its Jellyfin app source in the same card settings. From standby, Akurr uses the TV's Home Assistant power action, waits for the TV to finish starting, and opens Jellyfin. Verify that the TV's **Turn on** button in Home Assistant works with your Wake on LAN automation.
 4. Open a movie in the **Jellyfin** tab and press **Play on TV**. You can also play downloaded movies from **Radarr → Library** or **Discover**. If those tabs find several copies in Jellyfin, choose the one you want.
 
 Use **All movies** to browse the full catalogue. Search by title, filter by Jellyfin library or genre, or sort by title, date added, release year, or rating. Open a poster for the synopsis, genres, runtime and available video and audio details.

@@ -646,6 +646,49 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(messages), len(actions))
         self.assertTrue(all(message[1] == "unauthorized" for message in messages))
 
+    async def test_native_tv_playback_wakes_the_lg_and_waits_for_its_app_sources(self):
+        movie_id = "d" * 32
+        entity_id = "media_player.lg_tv"
+        context = object()
+        tv = SimpleNamespace(name="Living room TV", state="off", attributes={})
+        events = []
+
+        async def service(domain, action, data, **kwargs):
+            events.append(action)
+            if action == "turn_on":
+                loop = asyncio.get_running_loop()
+                loop.call_soon(setattr, tv, "state", "on")
+                loop.call_later(0.01, tv.attributes.update, {"source": "HDMI 1", "source_list": ["Jellyfin"]})
+            else:
+                self.assertEqual(tv.state, "on")
+                self.assertIn("Jellyfin", tv.attributes["source_list"])
+
+        async def players(device_id):
+            events.append("find_player")
+            return [{"session_id": "tv-session", "name": "Living room TV"}]
+
+        async def play(session_id, item_id):
+            events.append("play")
+            self.assertEqual((session_id, item_id), ("tv-session", movie_id))
+
+        call = AsyncMock(side_effect=service)
+        hass = SimpleNamespace(
+            states={entity_id: tv},
+            entity_registry=SimpleNamespace(async_get={entity_id: SimpleNamespace(platform="webostv")}.get),
+            services=SimpleNamespace(async_call=call),
+        )
+        client = SimpleNamespace(library_movie=AsyncMock(return_value={"id": movie_id}), players=players, play=play)
+        result = await COMMANDS.tv_playback.play_movie(
+            hass, client, context, item_id=movie_id, device_id="lg-device", tv_entity=entity_id, app_source="Jellyfin",
+        )
+        self.assertEqual(result, {"device": "Living room TV"})
+        self.assertEqual(events, ["turn_on", "select_source", "find_player", "play"])
+        self.assertEqual(call.await_args_list[0].args, ("media_player", "turn_on", {"entity_id": entity_id}))
+        self.assertEqual(call.await_args_list[0].kwargs, {"blocking": True, "context": context})
+        self.assertEqual(call.await_args_list[1].args, (
+            "media_player", "select_source", {"entity_id": entity_id, "source": "Jellyfin"},
+        ))
+
     async def test_native_tv_playback_launches_the_app_and_resolves_the_selected_movie_and_device(self):
         wrong_movie = {"Id": "a" * 32, "Type": "Movie", "Name": "Same title", "ProviderIds": {"Tmdb": "111"}}
         movie = {

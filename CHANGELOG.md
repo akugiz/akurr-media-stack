@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.14
+
+- Wake the selected LG webOS TV through its Home Assistant power action, then open Jellyfin and start the movie when the TV is ready.
+
 ## 0.1.13
 
 - Add a Jellyfin tab with the complete movie library, poster grid, search, filters, sorting and movie details.
