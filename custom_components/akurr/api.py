@@ -199,18 +199,24 @@ class QbitClient(JsonClient):
             "torrents": [{k: row.get(k) for k in fields} for row in torrents],
         }
 
-    async def control(self, action: str, torrent_hash: str):
+    @staticmethod
+    def _torrent_hash_parameter(torrent_hashes: str | list[str]) -> str:
+        hashes = [torrent_hashes] if isinstance(torrent_hashes, str) else torrent_hashes
+        if not hashes or any(not re.fullmatch(TORRENT_HASH_PATTERN, value) for value in hashes):
+            raise MediaError("Select valid torrents.")
+        return "|".join(dict.fromkeys(hashes))
+
+    async def control(self, action: str, torrent_hash: str | list[str]):
+        hashes = self._torrent_hash_parameter(torrent_hash)
         if not self.version:
             await self.validate()
         modern = self.version.lstrip("v").split(".")[0].isdigit() and int(self.version.lstrip("v").split(".")[0]) >= 5
         path = ("stop" if action == "pause" else "start") if modern else ("pause" if action == "pause" else "resume")
-        await self.request("POST", f"torrents/{path}", form={"hashes": torrent_hash}, raw=True)
+        await self.request("POST", f"torrents/{path}", form={"hashes": hashes}, raw=True)
 
     async def delete_torrents(self, torrent_hashes: list[str], *, delete_files: bool = False):
-        if not torrent_hashes or any(not re.fullmatch(TORRENT_HASH_PATTERN, value) for value in torrent_hashes):
-            raise MediaError("Select valid torrents to delete.")
         await self.request("POST", "torrents/delete", form={
-            "hashes": "|".join(dict.fromkeys(torrent_hashes)),
+            "hashes": self._torrent_hash_parameter(torrent_hashes),
             "deleteFiles": "true" if delete_files is True else "false",
         }, raw=True)
 

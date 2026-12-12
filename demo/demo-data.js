@@ -320,10 +320,18 @@ export function createDemoHass(){
           tvUpdated = Date.now();
           return {ok: true};
         }
-        if(message.action==="torrent"){
-          const row=torrents.find(t=>t.hash===message.torrent_hash);
-          row.group=message.torrent_action==="pause"?"paused":"downloading";row.state=row.group==="paused"?"stoppedDL":"downloading";
-          row.dlspeed=row.group==="paused"?0:4.2*MiB;update();
+        if (message.action === "torrent") {
+          const hashes = new Set(message.torrent_hashes ?? [message.torrent_hash]);
+          const paused = message.torrent_action === "pause";
+          for (const row of torrents) {
+            if (!hashes.has(row.hash)) continue;
+            const complete = row.progress >= 1;
+            row.group = paused ? "paused" : complete ? "seeding" : "downloading";
+            row.state = paused ? (complete ? "stoppedUP" : "stoppedDL") : complete ? "uploading" : "downloading";
+            row.dlspeed = row.group === "downloading" ? 4.2 * MiB : 0;
+            row.upspeed = paused ? 0 : 85 * 1024;
+          }
+          update();
         }
         if (message.action === "delete_torrent") {
           const hashes = new Set(message.torrent_hashes ?? [message.torrent_hash]);

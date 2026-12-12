@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.35
+
+- Pause and resume multiple torrents together in Downloads.
+
 ## 0.1.34
 
 - Select and delete multiple torrents together in Downloads.

@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.34
+    - url: /akurr/akurr-card.js?v=0.1.35
       type: module
 ```
 
@@ -153,7 +153,7 @@ Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **
 
 Only Home Assistant administrators can pause, resume or delete torrents, grab releases, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
 
-In **Downloads**, use the trash button beside a torrent or choose **Select torrents** to pick several. **Select all shown** selects the torrents that match your current filters. Changing filters keeps your selections, and **Delete selected** lists every selected torrent for review. The confirmation keeps downloaded files on disk by default. Select **Also delete downloaded files** to delete them through qBittorrent.
+In **Downloads**, use **Select torrents** to pick several. **Select all shown** selects the torrents that match your current filters. Use **Pause selected** and **Resume selected** to control the group. Your selections stay checked when you change filters or pause and resume. **Delete selected** lists every selected torrent for review, and each torrent also has its own trash button. The confirmation keeps downloaded files on disk by default. Select **Also delete downloaded files** to delete them through qBittorrent.
 
 Addresses and API keys stay in the integration configuration on the Home Assistant server. Browser messages contain display data and short-lived release selection tokens. Authenticated requests do not forward credentials through HTTP redirects. Public cover images are loaded from their image providers.
 

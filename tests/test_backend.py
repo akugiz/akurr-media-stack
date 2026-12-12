@@ -209,23 +209,26 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_qbit_cookie_and_version_specific_control_endpoints(self):
         cases = (
-            ("v4.6.7", "pause", 200, "Ok.", "SID"),
-            ("v5.1.0", "stop", 200, "Ok.", "SID"),
-            ("v5.2.0", "stop", 204, "", "QBT_SID_8080"),
+            ("v4.6.7", "pause", "resume", 200, "Ok.", "SID"),
+            ("v5.1.0", "stop", "start", 200, "Ok.", "SID"),
+            ("v5.2.0", "stop", "start", 204, "", "QBT_SID_8080"),
         )
-        for version, endpoint, status, body, cookie_name in cases:
+        for version, pause, resume, status, body, cookie_name in cases:
             with self.subTest(version=version):
                 session_cookie = f"{cookie_name}=private-session"
                 session = Session(
                     Response(status=status, raw=body, cookies=f"{session_cookie}; Path=/; HttpOnly"),
-                    Response(raw=version), Response(raw=""),
+                    Response(raw=version), Response(raw=""), Response(raw=""),
                 )
                 client = QbitClient(session, {"url": "http://media.test/qbit", "username": "admin", "password": "secret"})
                 await client.control("pause", "a" * 40)
-                self.assertTrue(session.calls[-1][1].endswith("torrents/" + endpoint))
+                await client.control("resume", ["a" * 40, "b" * 64])
                 self.assertEqual(session.calls[1][2]["headers"]["Cookie"], session_cookie)
-                self.assertEqual(session.calls[-1][2]["headers"]["Cookie"], session_cookie)
-                self.assertEqual(session.calls[-1][2]["data"], {"hashes": "a" * 40})
+                self.assertEqual([(url.rsplit("/", 1)[-1], request["data"]) for _, url, request in session.calls[2:]], [
+                    (pause, {"hashes": "a" * 40}),
+                    (resume, {"hashes": "a" * 40 + "|" + "b" * 64}),
+                ])
+                self.assertTrue(all(call[2]["headers"]["Cookie"] == session_cookie for call in session.calls[2:]))
 
     async def test_qbit_reauthenticates_after_session_expiry(self):
         session = Session(Response(raw="Ok.", cookies="SID=old"), Response(raw="v5.1.0"),
@@ -1182,9 +1185,9 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(messages), len(actions))
         self.assertTrue(all(message[1] == "unauthorized" for message in messages))
 
-    async def test_delete_torrents_posts_exact_hashes_and_keeps_files_by_default(self):
+    async def test_torrent_actions_post_exact_hashes_and_keep_files_by_default(self):
         session = Session(Response(raw="Ok.", cookies="SID=test-session"), Response(raw="v5.1.0"),
-                          Response(raw=""), Response(raw=""), Response(raw=""))
+                          Response(raw=""), Response(raw=""), Response(raw=""), Response(raw=""), Response(raw=""))
         client = QbitClient(session, {"url": "http://media.test/qbit"})
         coordinator = SimpleNamespace(
             entry=SimpleNamespace(data={}), client={"qbittorrent": client}.__getitem__,
@@ -1202,23 +1205,30 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         await COMMANDS.ws_action(hass, connection, {**message, "torrent_hash": first})
         await COMMANDS.ws_action(hass, connection, {**message, "id": 2, "torrent_hash": second, "delete_files": True})
         await COMMANDS.ws_action(hass, connection, {**message, "id": 3, "torrent_hashes": [first, second, first]})
+        control = {**message, "action": "torrent", "torrent_hashes": [first, second]}
+        await COMMANDS.ws_action(hass, connection, {**control, "id": 4, "torrent_action": "pause"})
+        await COMMANDS.ws_action(hass, connection, {**control, "id": 5, "torrent_action": "resume"})
         await asyncio.gather(*refreshes)
-        self.assertEqual(results, [(index, {"ok": True}) for index in (1, 2, 3)])
+        self.assertEqual(results, [(index, {"ok": True}) for index in range(1, 6)])
         self.assertEqual(errors, [])
-        self.assertEqual(coordinator.async_request_refresh.await_count, 3)
+        self.assertEqual(coordinator.async_request_refresh.await_count, 5)
         self.assertEqual([call[:2] for call in session.calls[2:]],
-                         [("POST", "http://media.test/qbit/api/v2/torrents/delete")] * 3)
+                         [("POST", f"http://media.test/qbit/api/v2/torrents/{name}")
+                          for name in ("delete", "delete", "delete", "stop", "start")])
         self.assertEqual([call[2]["data"] for call in session.calls[2:]], [
             {"hashes": first, "deleteFiles": "false"},
             {"hashes": second, "deleteFiles": "true"},
             {"hashes": f"{first}|{second}", "deleteFiles": "false"},
+            {"hashes": f"{first}|{second}"},
+            {"hashes": f"{first}|{second}"},
         ])
         for invalid_hash in ("all", "a" * 40 + "|" + "b" * 40, "a" * 40 + "\n"):
             await COMMANDS.ws_action(hass, connection, {**message, "torrent_hash": invalid_hash, "delete_files": True})
         for invalid_batch in ([], [first, "all"], [f"{first}|{second}"]):
             await COMMANDS.ws_action(hass, connection, {**message, "torrent_hashes": invalid_batch, "delete_files": True})
-        self.assertEqual([error[1] for error in errors], ["media_error"] * 6)
-        self.assertEqual(len(session.calls), 5)
+        await COMMANDS.ws_action(hass, connection, {**control, "torrent_hashes": ["all"], "torrent_action": "pause"})
+        self.assertEqual([error[1] for error in errors], ["media_error"] * 7)
+        self.assertEqual(len(session.calls), 7)
 
     async def test_native_tv_playback_wakes_the_lg_and_waits_for_its_app_sources(self):
         movie_id = "d" * 32

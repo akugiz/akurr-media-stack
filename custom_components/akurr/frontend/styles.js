@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.34";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.35";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -61,6 +61,7 @@ ${cardAppearanceStyles}
 .torrent-actions{display:flex;gap:8px;justify-self:end}
 .torrent-selection-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:-8px 0 12px}
 .torrent-selection-toolbar .button{min-height:36px}
+.torrent-selection-actions{display:flex;flex-wrap:wrap;gap:8px}
 .torrent-selection-count{margin-inline-start:auto;color:var(--om-muted);font-size:12px}
 .torrent-selected{background:var(--om-hover)}
 .torrent-check{width:44px;height:44px;display:grid;place-items:center;justify-self:end;flex-shrink:0;cursor:pointer}

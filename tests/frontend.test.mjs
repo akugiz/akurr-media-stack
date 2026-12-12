@@ -825,6 +825,53 @@ test("Downloads reviews every selected torrent across filters and deletes the ba
   } finally { card.disconnectedCallback(); }
 });
 
+test("Downloads pauses and resumes the same checked torrents in one request per action", async () => {
+  const card = await connectedCard();
+  const writes = [];
+  const pauseRequest = Promise.withResolvers();
+  const callWS = card._hass.callWS.bind(card._hass);
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  card._hass.callWS = async message => {
+    if (message.action === "torrent") {
+      writes.push(message);
+      if (message.torrent_action === "pause") await pauseRequest.promise;
+    }
+    return callWS(message);
+  };
+  try {
+    card._nav("qbittorrent");
+    const {torrents} = card._serviceData("qbittorrent");
+    const selected = [torrents.find(torrent => torrent.group === "downloading"),
+      torrents.find(torrent => torrent.group === "seeding")];
+    const hashes = selected.map(torrent => torrent.hash);
+    const groups = () => card._serviceData("qbittorrent").torrents.filter(torrent => hashes.includes(torrent.hash))
+      .map(torrent => torrent.group);
+    click("toggle-torrent-selection");
+    assert.match(card.shadowRoot.innerHTML, /data-control="pause" disabled/);
+    await click("control-selected-torrents", {control: "pause"});
+    assert.deepEqual(writes, []);
+    for (const hash of hashes) {
+      card._change({target: {dataset: {change: "select-torrent", hash}, checked: true}});
+    }
+    click("torrent-filter", {filter: "seeding"});
+    const paused = click("control-selected-torrents", {control: "pause"});
+    assert.match(card.shadowRoot.innerHTML, /data-control="resume" disabled/);
+    await click("control-selected-torrents", {control: "resume"});
+    assert.equal(writes.length, 1);
+    pauseRequest.resolve();
+    await paused;
+    assert.deepEqual(groups(), ["paused", "paused"]);
+    assert.deepEqual([...card._torrentSelection], hashes);
+    await click("control-selected-torrents", {control: "resume"});
+    assert.deepEqual(groups(), ["downloading", "seeding"]);
+    assert.deepEqual([...card._torrentSelection], hashes);
+    assert.deepEqual(writes.map(({torrent_action, torrent_hashes}) => [torrent_action, torrent_hashes]),
+      [["pause", hashes], ["resume", hashes]]);
+    assert.deepEqual(card._serviceData("qbittorrent").torrents.filter(torrent => !hashes.includes(torrent.hash)),
+      torrents.filter(torrent => !hashes.includes(torrent.hash)));
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Copy title writes the release's clean name and confirms success", async () => {
   const card = await connectedCard();
   const copied = [];

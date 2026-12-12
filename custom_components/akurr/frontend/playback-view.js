@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl} from "./helpers.js?v=0.1.34";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl} from "./helpers.js?v=0.1.35";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 

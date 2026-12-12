@@ -287,11 +287,13 @@ async def ws_action(hass, connection, msg):
             )
             connection.send_result(msg["id"], result)
             return
-        if action == "torrent":
-            await coordinator.client("qbittorrent").control(msg["torrent_action"], msg["torrent_hash"])
-        elif action == "delete_torrent":
+        if action in ("torrent", "delete_torrent"):
             hashes = msg["torrent_hashes"] if "torrent_hashes" in msg else [msg["torrent_hash"]]
-            await coordinator.client("qbittorrent").delete_torrents(hashes, delete_files=msg.get("delete_files", False))
+            client = coordinator.client("qbittorrent")
+            if action == "torrent":
+                await client.control(msg["torrent_action"], hashes)
+            else:
+                await client.delete_torrents(hashes, delete_files=msg.get("delete_files", False))
         elif action == "request":
             result = await coordinator.client("seerr").create_request(
                 msg["media_type"], msg["media_id"], seasons=msg["seasons"], is_4k=msg["is_4k"],
