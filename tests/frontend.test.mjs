@@ -209,7 +209,7 @@ test("Play on TV uses the saved device and the selected Jellyfin movie version",
   }
 });
 
-test("the playback editor saves wake settings and keeps the automation when wake is off", async () => {
+test("the playback editor saves wake, volume and skip settings", async () => {
   const editor = AkurrCard.getConfigElement();
   const hass = createDemoHass();
   const automation = "automation.wake_lg_tv";
@@ -246,6 +246,17 @@ test("the playback editor saves wake settings and keeps the automation when wake
   assert.equal(saved.tv_volume_entity, "media_player.demo_tv");
   editor._change({target: {dataset: {key: "tv_volume_entity"}, value: ""}});
   assert.equal(saved.tv_volume_entity, undefined);
+
+  assert.match(editor.shadowRoot.innerHTML, /data-key="jellyfin_skip_back_seconds"\s+value="10"/);
+  assert.match(editor.shadowRoot.innerHTML, /data-key="jellyfin_skip_forward_seconds"\s+value="30"/);
+  editor._change({target: {dataset: {key: "jellyfin_skip_back_seconds"}, value: "15"}});
+  editor._change({target: {dataset: {key: "jellyfin_skip_forward_seconds"}, value: "60"}});
+  assert.equal(saved.jellyfin_skip_back_seconds, 15);
+  assert.equal(saved.jellyfin_skip_forward_seconds, 60);
+  const invalid = {dataset: {key: "jellyfin_skip_back_seconds"}, value: "0"};
+  editor._change({target: invalid});
+  assert.equal(saved.jellyfin_skip_back_seconds, 10);
+  assert.equal(invalid.value, "10");
 });
 
 test("the production card renders every service page and the full libraries",async()=>{
@@ -410,6 +421,9 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     assert.ok(markup.includes(`src="${coverPath}signed-poster"`));
     assert.equal(reads.at(-1).cached_poster_id, undefined);
     assert.match(markup, /data-live-key="tv-library-playback">[\s\S]*Now playing on TV[\s\S]*Continue Watching/);
+    assert.match(markup, /class="panel tv-library-remote"/);
+    assert.match(markup, /class="playback-track playback-track-direct"><div class="playback-track-head"><strong>Video/);
+    assert.match(markup, /class="playback-track"><div class="playback-track-head"><strong>Audio<\/strong><span class="tag warn">Transcoding/);
     assert.doesNotMatch(markup, /data-action="play-on-tv"/);
     assert.ok(reads.every(message => message.device_id === "demo-tv" && message.jellyfin_item === undefined));
 
@@ -421,6 +435,9 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     await click("resume");
     await refresh();
     assert.match(card.shadowRoot.innerHTML, /data-control="pause"/);
+    card.setConfig({...card._config, jellyfin_skip_back_seconds: 15, jellyfin_skip_forward_seconds: 60});
+    assert.match(card.shadowRoot.innerHTML, /aria-label="Skip back 15 seconds"/);
+    assert.match(card.shadowRoot.innerHTML, /aria-label="Skip forward 60 seconds"/);
     await click("skip_back");
     await click("skip_forward");
     const readout = {textContent: ""};
@@ -434,6 +451,7 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     assert.equal(requests.length, 4);
     await card._change({target: timeline});
     assert.deepEqual(requests.map(message => message.playback_control), ["pause", "resume", "skip_back", "skip_forward", "seek"]);
+    assert.deepEqual(requests.slice(2, 4).map(message => message.skip_seconds), [15, 60]);
     assert.equal(requests.at(-1).position_seconds, 145);
     for (const message of requests) {
       assert.equal(message.device_id, "demo-tv");
@@ -442,7 +460,7 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     }
     playing = {...playing, can_seek: false};
     await refresh();
-    assert.match(card.shadowRoot.innerHTML, /aria-label="Skip forward 30 seconds" disabled/);
+    assert.match(card.shadowRoot.innerHTML, /aria-label="Skip forward 60 seconds" disabled/);
     await click("skip_forward");
     assert.equal(requests.length, 5);
     assert.doesNotMatch(card.shadowRoot.innerHTML, /data-change="tv-seek"/);

@@ -1,4 +1,4 @@
-import {esc} from "./helpers.js?v=0.1.36";
+import {esc} from "./helpers.js?v=0.1.37";
 
 const librarySortOptions = [
   ["", "Title A–Z"],

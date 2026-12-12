@@ -1,7 +1,7 @@
-import {PAGES, esc, icon} from "./helpers.js?v=0.1.36";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.36";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.36";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.36";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.37";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.37";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.37";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.37";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
@@ -74,6 +74,7 @@ const EDITOR_CSS = `
     font: inherit;
   }
   .field input[type="color"] { padding: 3px 6px; cursor: pointer; }
+  .tv-skip-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); column-gap: 12px; }
   .toggle { display: flex; align-items: center; gap: 9px; margin: 14px 0; font-size: 13px; }
   input[type="checkbox"] { accent-color: var(--primary-color); }
   p { font-size: 12px; line-height: 1.6; color: var(--secondary-text-color); }
@@ -314,6 +315,12 @@ class AkurrEditor extends HTMLElement {
         tvSelect(config, "webos_app_source", "Jellyfin app source", "Choose the app", sources.map(name => ({id: name, name}))) : ""}
       ${config.jellyfin_device_id ? `${tvSelect(config, "tv_volume_entity", "TV volume device", config.webos_tv_entity ? "Use selected LG TV" : "Choose a TV or soundbar", mediaPlayers)}
       <p>Choose the Home Assistant media player that controls the TV's sound.</p>` : ""}
+      <div class="tv-skip-settings">
+        <label class="field">Skip back (seconds)<input type="number" min="1" step="1" data-key="jellyfin_skip_back_seconds"
+          value="${tvSkipSetting(config, "jellyfin_skip_back_seconds")}"></label>
+        <label class="field">Skip forward (seconds)<input type="number" min="1" step="1" data-key="jellyfin_skip_forward_seconds"
+          value="${tvSkipSetting(config, "jellyfin_skip_forward_seconds")}"></label>
+      </div>
       ${config.jellyfin_device_id ? `<label class="toggle"><input type="checkbox" data-key="wake_tv_on_play" ${autoWake ? "checked" : ""}>Wake TV when playing</label>
       <p>Let Play on TV wake the TV from standby. Switch this off to turn on the TV yourself.</p>
       ${autoWake ? `${tvSelect(config, "tv_wake_automation", "Wake automation", pairedLg ? "Use TV power action" : "Choose an automation", automations)}
@@ -518,9 +525,14 @@ class AkurrEditor extends HTMLElement {
       if (!Object.keys(visibility).length) delete this._config.tab_visibility;
       if (el.type !== "checkbox") this._render();
     } else if (key) {
-      const exploreSetting = Object.hasOwn(EXPLORE_PAGE_SETTINGS, key);
-      const value = exploreSetting ? explorePageSetting({[key]: el.value}, key) : el.type === "checkbox" ? el.checked : el.value;
-      if (exploreSetting) el.value = String(value);
+      let value = el.type === "checkbox" ? el.checked : el.value;
+      if (Object.hasOwn(EXPLORE_PAGE_SETTINGS, key)) {
+        value = explorePageSetting({[key]: value}, key);
+        el.value = String(value);
+      } else if (Object.hasOwn(TV_SKIP_SETTINGS, key)) {
+        value = tvSkipSetting({[key]: value}, key);
+        el.value = String(value);
+      }
       this._config = {...this._config, [key]: value};
       if (value === "" && (["entry_id", "jellyfin_device_id", "jellyfin_resume_profile", "webos_tv_entity", "webos_app_source", "tv_wake_automation", "tv_volume_entity"].includes(key) ||
           key.endsWith("_quality_profile") || key.endsWith("_root_folder"))) {

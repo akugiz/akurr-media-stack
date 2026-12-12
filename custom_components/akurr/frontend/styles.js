@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.36";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.37";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -145,8 +145,15 @@ input:placeholder-shown+.clear-input{display:none}
 .tv-playback .playback-session{grid-template-columns:minmax(0,1fr)}
 .tv-playback-summary{display:grid;grid-template-columns:58px minmax(0,1fr);align-items:center;gap:11px}
 .tv-playback-summary .playback-title>strong{font-size:14px}
+.tv-playback .playback-title .tag.good{font-size:12px;font-weight:650;padding:5px 9px}
+.tv-playback .playback-track-direct{
+  border-color:var(--om-success-border);border-inline-start:4px solid var(--om-success);
+  background:linear-gradient(90deg,color-mix(in srgb,var(--om-success) 20%,var(--om-bg)),var(--om-bg) 85%);
+}
+.tv-playback .playback-track-direct .tag.good{font-size:11px;font-weight:650}
+.tv-controls{display:grid;gap:5px;min-width:0}
 .tv-transport{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:6px 0}
-.tv-transport .button{min-height:44px;padding-inline:8px}
+.tv-transport .button{min-height:44px;padding-inline:8px;white-space:normal;overflow-wrap:anywhere}
 .tv-range input[type="range"]{display:block;width:100%;height:34px;margin:0;accent-color:var(--om-accent);cursor:pointer;touch-action:pan-y}
 .tv-range input[type="range"]:disabled{opacity:.55;cursor:default}
 .tv-volume{display:grid;gap:6px;margin:3px 0 5px}
@@ -157,6 +164,16 @@ input:placeholder-shown+.clear-input{display:none}
 .tv-volume .tv-volume-step{font-size:18px;line-height:1}
 .tv-volume-mute{margin-inline-start:auto}
 .tv-volume>p{margin:0}
+@container(min-width:761px){
+  .tv-library-remote{max-width:860px}
+  .tv-library-remote .panel-head,.tv-library-remote .playback-session{padding:10px 14px}
+  .tv-library-remote .tv-playback-summary{grid-template-columns:44px minmax(0,1fr)}
+  .tv-library-remote .tv-controls-with-volume{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;align-items:end}
+  .tv-library-remote .tv-transport,.tv-library-remote .tv-volume{margin:0}
+  .tv-library-remote .tv-transport .button,.tv-library-remote .tv-volume .button{min-height:36px}
+  .tv-library-remote .tv-volume .button{min-width:36px}
+  .tv-library-remote .playback-body>.tv-range input[type="range"]{height:26px}
+}
 .feed-actions{display:flex;align-items:center;gap:6px}
 .feed-actions .button{min-height:36px}
 .release-grab-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-inline-start:auto}

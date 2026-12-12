@@ -893,6 +893,19 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((method, url), ("POST", f"https://media.test/Sessions/tv-session/Playing/{command}"))
                 self.assertEqual(kwargs["params"], None if seek_ticks is None else {"seekPositionTicks": seek_ticks})
 
+        for control, seconds, expected in (("skip_back", 17, 130_000_000), ("skip_forward", 45, 750_000_000),
+                                           ("skip_forward", 75, 900_000_000)):
+            playing = {**active, "PlayState": {**active["PlayState"], "PositionTicks": 300_000_000}}
+            session.responses.extend((Response([playing]), Response(status=204, raw="")))
+            await COMMANDS.ws_action(hass, connection, {**action, "playback_control": control, "skip_seconds": seconds})
+            self.assertEqual(session.calls[-1][:2], ("POST", "https://media.test/Sessions/tv-session/Playing/Seek"))
+            self.assertEqual(session.calls[-1][2]["params"], {"seekPositionTicks": expected})
+
+        session.responses.append(Response([active]))
+        await COMMANDS.ws_action(hass, connection, {**action, "playback_control": "skip_back", "skip_seconds": 0})
+        self.assertIn("Choose a positive number of seconds", errors[-1][2])
+        self.assertEqual(session.calls[-1][0], "GET")
+
         for requested, expected in ((25, 250_000_000), (120, 900_000_000)):
             session.responses.extend((Response([active]), Response(status=204, raw="")))
             await COMMANDS.ws_action(hass, connection, {**action, "playback_control": "seek", "position_seconds": requested})

@@ -314,8 +314,8 @@ export function createDemoHass(){
           switch (message.playback_control) {
             case "pause": tvPlayback.paused = true; tvPlayback.position = start; break;
             case "resume": tvPlayback.paused = false; tvPlayback.position = start; break;
-            case "skip_back": tvPlayback.position = Math.max(0, start - 10); break;
-            case "skip_forward": tvPlayback.position = Math.min(tvPlayback.duration, start + 30); break;
+            case "skip_back": tvPlayback.position = Math.max(0, start - (message.skip_seconds ?? 10)); break;
+            case "skip_forward": tvPlayback.position = Math.min(tvPlayback.duration, start + (message.skip_seconds ?? 30)); break;
             case "seek": tvPlayback.position = Math.min(tvPlayback.duration, Math.max(0, message.position_seconds)); break;
           }
           tvUpdated = Date.now();

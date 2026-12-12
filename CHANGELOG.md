@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.37
+
+- Make the desktop TV player more compact and highlight direct playback.
+- Set independent skip-back and skip-forward durations in the card editor.
+
 ## 0.1.36
 
 - Add a Recently added button to Radarr and Sonarr library views.

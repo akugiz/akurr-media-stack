@@ -15,6 +15,7 @@ TV_STARTUP_TIMEOUT = 30
 JELLYFIN_CONNECT_TIMEOUT = 20
 PLAYSTATE_COMMANDS = {"pause": "Pause", "resume": "Unpause"}
 SKIP_SECONDS = {"skip_back": -10, "skip_forward": 30}
+MAX_SKIP_SECONDS = 2 ** 53 - 1
 
 
 def _webos_tv(hass, entity_id):
@@ -170,7 +171,7 @@ async def play_media(
     return {"device": player["name"], "item_id": item["id"]}
 
 
-async def control_playback(client, device_id, item_id, session_id, control, *, position_seconds=None):
+async def control_playback(client, device_id, item_id, session_id, control, *, position_seconds=None, skip_seconds=None):
     playback = await client.now_playing(device_id, item_id, session_id)
     if playback is None:
         raise MediaError("This title is no longer playing in the selected TV session.")
@@ -186,6 +187,11 @@ async def control_playback(client, device_id, item_id, session_id, control, *, p
             raise MediaError("Choose a valid playback position.")
         position = position_seconds
     else:
-        position = playback["position"] + SKIP_SECONDS[control]
+        offset = SKIP_SECONDS[control]
+        if skip_seconds is not None:
+            if type(skip_seconds) is not int or not 1 <= skip_seconds <= MAX_SKIP_SECONDS:
+                raise MediaError("Choose a positive number of seconds to skip.")
+            offset = -skip_seconds if offset < 0 else skip_seconds
+        position = playback["position"] + offset
     seek_ticks = round(min(max(position, 0), playback["duration"]) * TICKS_PER_SECOND)
     await client.playstate(session_id, "Seek", seek_ticks=seek_ticks)

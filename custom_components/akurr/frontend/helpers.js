@@ -1,3 +1,11 @@
+export const TV_SKIP_SETTINGS = {jellyfin_skip_back_seconds: 10, jellyfin_skip_forward_seconds: 30};
+
+export function tvSkipSetting(config, key) {
+  const value = config?.[key];
+  const seconds = typeof value === "string" ? Number(value) : value;
+  return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : TV_SKIP_SETTINGS[key];
+}
+
 export const PAGES = [
   {id:"overview", label:"Overview", short:"Home", icon:"grid", sub:"Your server at a glance"},
   {id:"qbittorrent", label:"qBittorrent", short:"Downloads", icon:"download", sub:"Downloads & transfers"},

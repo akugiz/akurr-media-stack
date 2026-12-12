@@ -1,13 +1,13 @@
-import {styles} from "./styles.js?v=0.1.36";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.36";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty} from "./helpers.js?v=0.1.36";
-import {updateLiveView} from "./live-view.js?v=0.1.36";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.36";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.36";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.36";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.36";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.36";
-import "./editor.js?v=0.1.36";
+import {styles} from "./styles.js?v=0.1.37";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.37";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.37";
+import {updateLiveView} from "./live-view.js?v=0.1.37";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.37";
+import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.37";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.37";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.37";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.37";
+import "./editor.js?v=0.1.37";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -191,7 +191,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.36</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.37</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -260,6 +260,8 @@ export class AkurrCard extends HTMLElement {
     const volume = this._tvVolume();
     return renderTvPlayback(this._tvSession(dialog), {
       showCover: !dialog,
+      skipBack: tvSkipSetting(this._config, "jellyfin_skip_back_seconds"),
+      skipForward: tvSkipSetting(this._config, "jellyfin_skip_forward_seconds"),
       waiting: launch?.until ? `Waiting for ${launch.name || "the TV"} to start playing…` : "",
       readError: playback?.readError,
       controlError: playback?.controlError,
@@ -337,9 +339,13 @@ export class AkurrCard extends HTMLElement {
     const session = this._tvSession(this._dialog);
     if (!session || playback.pending || playback.readError || this._pending.has("play-on-tv")) return;
     if (control !== "pause" && control !== "resume" && !session.can_seek) return;
+    const timing = {};
     if (control === "seek") {
       if (!Number.isInteger(position) || position < 0 || position > session.duration) return;
       playback.seekPosition = position;
+      timing.position_seconds = position;
+    } else if (control === "skip_back" || control === "skip_forward") {
+      timing.skip_seconds = tvSkipSetting(this._config, `jellyfin_${control}_seconds`);
     }
     playback.pending = true;
     playback.controlError = null;
@@ -348,7 +354,7 @@ export class AkurrCard extends HTMLElement {
       await this._ws("action", {
         action: "tv_playback_control", device_id: playback.deviceId, jellyfin_item: session.item_id,
         playback_session: session.id, playback_control: control,
-        ...(control === "seek" ? {position_seconds: position} : {}),
+        ...timing,
       });
     } catch (error) {
       playback.seekPosition = null;

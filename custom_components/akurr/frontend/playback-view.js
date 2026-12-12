@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl} from "./helpers.js?v=0.1.36";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.37";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -31,9 +31,10 @@ function renderPlaybackTrack(label, track) {
   const source = formatPlaybackTrack(track.source);
   const output = formatPlaybackTrack(track.output);
   const format = [source, output].filter(Boolean).join(" → ");
+  const direct = track.mode === "direct";
   const mode = track.mode === "transcoding" ? playbackMethodTag("Transcoding")
-    : track.mode === "direct" ? '<span class="tag good">Direct</span>' : "";
-  return `<div class="playback-track"><div class="playback-track-head"><strong>${label}</strong>${mode}</div>
+    : direct ? '<span class="tag good">Direct</span>' : "";
+  return `<div class="playback-track${direct ? " playback-track-direct" : ""}"><div class="playback-track-head"><strong>${label}</strong>${mode}</div>
     ${format ? `<div class="playback-meta">${esc(format)}</div>` : ""}</div>`;
 }
 
@@ -131,22 +132,27 @@ function renderTvVolume(volume) {
   </div>`;
 }
 
-export function renderTvPlayback(session, {waiting, readError, controlError, pending, seekPosition, volume, showCover}) {
+export function renderTvPlayback(session, {
+  waiting, readError, controlError, pending, seekPosition, volume, showCover,
+  skipBack = TV_SKIP_SETTINGS.jellyfin_skip_back_seconds, skipForward = TV_SKIP_SETTINGS.jellyfin_skip_forward_seconds,
+}) {
   if (!session && !waiting) return "";
   const disabled = pending || Boolean(readError);
   const transport = session ? `<div class="tv-transport" role="group" aria-label="TV playback controls">
     <button type="button" class="button" data-action="tv-playback-control" data-control="skip_back"
-      aria-label="Skip back 10 seconds" ${disabled || !session.can_seek ? "disabled" : ""}>−10 s</button>
+      aria-label="Skip back ${skipBack} second${skipBack === 1 ? "" : "s"}" ${disabled || !session.can_seek ? "disabled" : ""}>−${skipBack} s</button>
     <button type="button" class="button primary" data-action="tv-playback-control" data-control="${session.paused ? "resume" : "pause"}"
       ${disabled ? "disabled" : ""}>${icon(session.paused ? "play" : "pause")} ${session.paused ? "Resume" : "Pause"}</button>
     <button type="button" class="button" data-action="tv-playback-control" data-control="skip_forward"
-      aria-label="Skip forward 30 seconds" ${disabled || !session.can_seek ? "disabled" : ""}>+30 s</button>
+      aria-label="Skip forward ${skipForward} second${skipForward === 1 ? "" : "s"}" ${disabled || !session.can_seek ? "disabled" : ""}>+${skipForward} s</button>
   </div>` : "";
   const seek = {position: seekPosition, disabled};
   const cover = showCover ? "title" : "none";
-  return `<section class="panel" aria-label="TV playback">
+  const volumeControls = renderTvVolume(volume);
+  const controls = `<div class="tv-controls${volumeControls ? " tv-controls-with-volume" : ""}">${transport}${volumeControls}</div>`;
+  return `<section class="panel${showCover ? " tv-library-remote" : ""}" aria-label="TV playback">
     <div class="panel-head"><h2>${session ? "Now playing on TV" : "Starting on TV"}</h2></div>
-    ${session ? renderSession(session, null, {cover, seek, controls: transport + renderTvVolume(volume)}) : `<p class="playback-note" role="status">${esc(waiting)}</p>`}
+    ${session ? renderSession(session, null, {cover, seek, controls}) : `<p class="playback-note" role="status">${esc(waiting)}</p>`}
     ${readError ? `<p class="playback-note" role="status">${esc(readError)}</p>` : ""}
     ${controlError ? `<p class="playback-note" role="alert">${esc(controlError)}</p>` : ""}
   </section>`;
