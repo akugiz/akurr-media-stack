@@ -29,7 +29,7 @@ if importlib.util.find_spec("aiohttp") is None:
 from akurr_test.api import JellyfinClient, JellystatClient, JsonClient, MediaError, QbitClient, SeerrClient, clean_url
 from akurr_test.feed import grab as feed_grab, parse_feed, release_key
 from akurr_test.manager import ReleaseSelections, activity, delete_movie_file, library, movie_files
-from akurr_test.models import activity_row, media_result, public_url, torrent_group
+from akurr_test.models import activity_row, media_result, public_url, seerr_details, torrent_group
 
 
 class Response:
@@ -75,6 +75,23 @@ class ModelTests(unittest.TestCase):
             self.assertIsNone(public_url(value))
         self.assertIsNone(public_url("https://not-torrent-ai.test/a", tracker_only=True))
         self.assertEqual(public_url("https://torrent.ai/torrent/12", tracker_only=True), "https://torrent.ai/torrent/12")
+
+    def test_seerr_trailers_prefer_official_videos_and_ignore_untrusted_links(self):
+        trailer = {"type": "Trailer", "site": "YouTube", "key": "Way9Dexny3w", "size": 1080}
+        invalid = [None, "bad", {**trailer, "site": "Other"}, {**trailer, "type": "Clip"},
+                   {**trailer, "type": "Teaser"}, {**trailer, "key": "Way9Dexny3w&token=secret"},
+                   {**trailer, "key": "bad/url"}, {"url": "https://private.test/?token=secret"}]
+        for videos in (None, {}, "bad", invalid):
+            with self.subTest(videos=videos):
+                self.assertNotIn("youtube_trailer_id", seerr_details({"relatedVideos": videos}, "tv"))
+        videos = [
+            {**trailer, "name": "Unofficial trailer", "size": 2160},
+            {**trailer, "key": "Aa-bB_Cc123", "official": True, "size": 720},
+            {**trailer, "key": "U2Qp5pL3ovA", "name": "Official Trailer 3", "url": "https://private.test/secret"},
+        ]
+        details = seerr_details({"relatedVideos": videos}, "movie")
+        self.assertEqual(details["youtube_trailer_id"], "U2Qp5pL3ovA")
+        self.assertNotIn("private.test", json.dumps(details))
 
     def test_feed_parser_keeps_safe_fields_and_native_category(self):
         body = b'''<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item>
@@ -1326,6 +1343,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         session = Session(
             Response({
                 "runtime": 108, "overview": "Full synopsis", "voteAverage": 7.4, "imdbId": "tt34375721",
+                "relatedVideos": [{"type": "Trailer", "site": "YouTube", "key": "Way9Dexny3w", "size": 1080}],
                 "genres": [{"name": "Drama"}, {"name": "Thriller"}, {"name": "Drama"}],
                 "credits": {
                     "cast": [None, {"name": "Actor", "character": "Role", "profilePath": "/portrait.jpg"},
@@ -1341,6 +1359,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             }),
             Response({
                 "episodeRunTime": [48, 42, 48, 0, None], "numberOfSeasons": 2, "numberOfEpisodes": 16,
+                "relatedVideos": [{"type": "trailer", "site": "youtube", "key": "XZ8daibM3AE"}],
                 "createdBy": [{"name": "Creator"}], "genres": [{"name": "Comedy"}], "externalIds": {"imdbId": "tt0903747"},
                 "contentRatings": {"results": [{"iso_3166_1": "US", "rating": "TV-14"}]},
             }),
@@ -1356,6 +1375,8 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         await COMMANDS.ws_data(hass, connection, {**message, "id": 2, "media_type": "tv", "media_id": 43})
         self.assertEqual(errors, [])
         movie, show = (detail for _, detail in results)
+        self.assertEqual(movie["youtube_trailer_id"], "Way9Dexny3w")
+        self.assertEqual(show["youtube_trailer_id"], "XZ8daibM3AE")
         self.assertEqual(movie["runtime_minutes"], 108)
         self.assertEqual(movie["genres"], ["Drama", "Thriller"])
         self.assertEqual(movie["directors"], ["Director Name"])

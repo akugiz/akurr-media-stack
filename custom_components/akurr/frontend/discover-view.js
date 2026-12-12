@@ -1,5 +1,5 @@
-import {empty, esc, eta, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.44";
-import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.44";
+import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.45";
+import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.45";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {
@@ -148,6 +148,22 @@ export function renderTitleCast(cast = []) {
     }).join("")}</ul></section>`;
 }
 
+function renderDiscoverTrailer({row, details, detailsLoading}) {
+  if (detailsLoading) return "";
+  const key = details?.youtube_trailer_id;
+  const direct = typeof key === "string" && /^[A-Za-z0-9_-]{11}$/.test(key);
+  const title = typeof row.title === "string" ? row.title.trim() : "";
+  if (!direct && (!title || title === "Unknown title")) return "";
+  const label = direct ? "Watch trailer" : "Find trailer";
+  const query = [title, row.year, row.media_type === "tv" ? "TV series" : "movie", "official trailer"].filter(Boolean).join(" ");
+  const url = direct ? `https://www.youtube.com/watch?v=${key}`
+    : `https://www.youtube.com/results?${new URLSearchParams({search_query: query})}`;
+  return `<a class="button discover-trailer" href="${esc(url)}" target="_blank" rel="noopener noreferrer"
+    aria-label="${label} for ${esc(title)} on YouTube, opens in a new tab" title="${label} on YouTube">
+    ${icon(direct ? "play" : "search")} ${label} <span aria-hidden="true">↗</span>
+  </a>`;
+}
+
 export function renderDiscoverDetails(dialog, {label, tone}) {
   const {row, details = {}} = dialog;
   const tv = row.media_type === "tv";
@@ -171,6 +187,7 @@ export function renderDiscoverDetails(dialog, {label, tone}) {
       <h3>${esc(row.title)}</h3>
       <div class="detail-meta">${facts.map(value => `<span>${esc(value)}</span>`).join("")}<span class="tag ${tone}">${esc(label)}</span></div>
       <p>${esc(details.overview || row.overview || "No overview available.")}</p>
+      ${renderDiscoverTrailer(dialog)}
     </div></div>
     ${dialog.detailsLoading ? '<p class="discover-label" role="status">Loading title details…</p>' :
       dialog.detailsError ? '<p class="discover-label" role="status">Extra title details are unavailable.</p>' : ""}

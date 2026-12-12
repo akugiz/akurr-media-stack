@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.44
+    - url: /akurr/akurr-card.js?v=0.1.45
       type: module
 ```
 
@@ -152,6 +152,8 @@ Choose a folder from the category row. Use **Filters** beside the library search
 In **Discover**, movie posters and details show **Downloaded** when Radarr has imported a file or Seerr reports the movie available. **In progress** shows the percentage available from Radarr's queue. The badges update with the card's live Radarr data.
 
 Open any title in **Discover** for genres, runtime, age rating, director or creators, and up to six cast members with their roles and portraits where available. TV shows can include episode length and the number of seasons and episodes. The details label TMDB, Rotten Tomatoes critics and audience, and IMDb movie scores separately when Seerr provides them.
+
+Select **Watch trailer** below the synopsis to open a movie or TV trailer on YouTube in a new tab. If Seerr has no usable YouTube trailer, **Find trailer** searches YouTube for the title, year and media type. Your request options stay open in Akurr.
 
 With Radarr connected, Discover also checks its metadata for the exact movie by TMDB ID. This can fill in IMDb and Rotten Tomatoes scores and add Metacritic and Trakt scores. The lookup works for movies you have yet to add to Radarr. Each score is displayed when a provider returns it for the title.
 

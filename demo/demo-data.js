@@ -61,6 +61,7 @@ const demoJellyfinShows = shows.map((show, index) => {
 });
 const demoDiscoverDetails = new Map([
   [693134, {
+    youtube_trailer_id: "Way9Dexny3w",
     genres: ["Science fiction", "Adventure"], runtime_minutes: 166, directors: ["Denis Villeneuve"], certification: "PG-13 (US)", imdb_id: "tt15239678",
     cast: [
       {name: "Timothée Chalamet", character: "Paul Atreides"}, {name: "Zendaya", character: "Chani"},
@@ -69,6 +70,7 @@ const demoDiscoverDetails = new Map([
     ],
   }],
   [1396, {
+    youtube_trailer_id: "XZ8daibM3AE",
     genres: ["Drama", "Crime"], creators: ["Vince Gilligan"], episode_minutes: [45, 50], seasons: 5, episodes: 62,
     certification: "TV-MA (US)", imdb_id: "tt0903747", cast: [
       {name: "Bryan Cranston", character: "Walter White"}, {name: "Aaron Paul", character: "Jesse Pinkman"},

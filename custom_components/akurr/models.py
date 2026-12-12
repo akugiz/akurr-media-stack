@@ -111,6 +111,23 @@ def _rating_link_value(url, domain, pattern):
     return match.group(1) if match else None
 
 
+def _seerr_trailer_id(videos):
+    """Select a YouTube trailer without forwarding third-party URLs or query strings."""
+    best_key = None
+    best_rank = (-1, -1)
+    for video in _detail_records(videos):
+        if _detail_text(video.get("type")).lower() != "trailer" or _detail_text(video.get("site")).lower() != "youtube":
+            continue
+        key = _detail_text(video.get("key"))
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", key):
+            continue
+        official = video.get("official") is True or bool(re.search(r"\bofficial\b", _detail_text(video.get("name")), re.I))
+        rank = (official, _positive_int(video.get("size")) or 0)
+        if rank > best_rank:
+            best_key, best_rank = key, rank
+    return best_key
+
+
 def _seerr_certification(item, media_type, country):
     ratings = item.get("contentRatings" if media_type == "tv" else "releases")
     if not isinstance(ratings, dict):
@@ -156,6 +173,9 @@ def seerr_details(item, media_type, country=None):
         "certification": _seerr_certification(item, media_type, country),
         "tmdb_score": _media_score(item.get("voteAverage"), 10),
     }
+    trailer_id = _seerr_trailer_id(item.get("relatedVideos"))
+    if trailer_id:
+        details["youtube_trailer_id"] = trailer_id
     external_ids = item.get("externalIds")
     imdb = imdb_title_id(item.get("imdbId"))
     if not imdb and isinstance(external_ids, dict):

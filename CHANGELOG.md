@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.45
+
+- Add Watch trailer to Seerr movie and TV details. When no direct trailer is available, Find trailer opens a YouTube search.
+
 ## 0.1.44
 
 - Remove the duplicate Folder dropdown from Radarr and Sonarr filters. Category tabs stay selected when you reset filters and no longer increase the filter count.

@@ -4,6 +4,7 @@ import {esc,safeUrl,bytes,eta,percent,isLithuanian,feedMediaTitle,copyText,media
 import {releaseIndexers, renderReleases, visibleReleases} from "../custom_components/akurr/frontend/library-dialogs.js";
 import {filterLibraryRows} from "../custom_components/akurr/frontend/library-filters.js";
 import {ratingProviderLinks} from "../custom_components/akurr/frontend/rating-providers.js";
+import {renderDiscoverDetails} from "../custom_components/akurr/frontend/discover-view.js";
 import {renderTvPlayback} from "../custom_components/akurr/frontend/playback-view.js";
 import {createDemoHass} from "../demo/demo-data.js";
 
@@ -1393,17 +1394,21 @@ test("Discover loads movie and TV metadata independently of request options", as
   try {
     const opening = card._openMedia(movie);
     assert.match(html(), /Loading title details/);
+    assert.doesNotMatch(html(), /Watch trailer|Find trailer/);
     await card._loadOptions4k(true);
     assert.equal(card._dialog.loading, false);
     assert.match(html(), /Ultra HD/);
     details.resolve({
       genres: ["Adventure", "Science fiction"], runtime_minutes: 166, directors: ["Denis Villeneuve"],
-      certification: "15A (IE)", imdb_id: "tt15239678",
+      certification: "15A (IE)", imdb_id: "tt15239678", youtube_trailer_id: "Way9Dexny3w",
       cast: [{name: "Actor & Actor", character: "Character <one>", portrait: "https://image.tmdb.org/t/p/w185/actor.jpg"}],
     });
     await opening;
     assert.equal(card._dialog.is4k, true);
     assert.match(html(), /2h 46m/);
+    assert.match(html(), /href="https:\/\/www\.youtube\.com\/watch\?v=Way9Dexny3w" target="_blank" rel="noopener noreferrer"/);
+    assert.match(html(), /Watch trailer for Dune: Part Two on YouTube/);
+    assert.doesNotMatch(html(), /Find trailer|<iframe/);
     assert.match(html(), /Adventure, Science fiction/);
     assert.match(html(), /Denis Villeneuve/);
     assert.match(html(), /15A \(IE\)/);
@@ -1424,10 +1429,26 @@ test("Discover loads movie and TV metadata independently of request options", as
     assert.deepEqual(requests.map(message => message.kind), ["seerr_details", "ratings"]);
     assert.match(html(), /45–50 min per episode/);
     assert.match(html(), /5 seasons · 62 episodes/);
+    assert.match(html(), /href="https:\/\/www\.youtube\.com\/watch\?v=XZ8daibM3AE"/);
+    assert.match(html(), /Watch trailer for Breaking Bad on YouTube/);
+    assert.doesNotMatch(html(), /Way9Dexny3w/);
     assert.match(html(), /Bryan Cranston/);
     assert.doesNotMatch(html(), /data-change="request-4k"/);
   } finally {
     card.disconnectedCallback();
+  }
+});
+
+test("Discover offers a labelled YouTube search when it has no usable trailer", () => {
+  const row = {id: 42, media_type: "movie", title: 'Bad Day & "More"', year: "2026"};
+  for (const details of [undefined, {}, {youtube_trailer_id: 'Way9Dexny3w&token=private'}]) {
+    const html = renderDiscoverDetails({row, details}, {label: "Available", tone: "good"});
+    assert.match(html, /Find trailer/);
+    assert.doesNotMatch(html, /Watch trailer|token=private|<iframe/);
+    const href = html.match(/class="button discover-trailer" href="([^"]+)"/)[1];
+    const url = new URL(href);
+    assert.equal(url.origin + url.pathname, "https://www.youtube.com/results");
+    assert.equal(url.searchParams.get("search_query"), 'Bad Day & "More" 2026 movie official trailer');
   }
 });
 
