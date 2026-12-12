@@ -433,6 +433,7 @@ test("the TV remote keeps the title and controls outside the collapsed stream de
   assert.match(player, /aria-valuetext="3:00 of 12:00"[^>]+--tv-fill:25%/);
   assert.match(player, /data-change="tv-volume"[^>]+--tv-fill:4%/);
   assert.match(player, /aria-label="Mute"/);
+  assert.match(player, /data-control="stop"[^>]+aria-label="Stop playback"/);
   assert.doesNotMatch(player, /previous_episode|next_episode|H264|Viewer|webOS/);
   assert.match(info, /^[^>]*data-preserve-open>/);
   assert.doesNotMatch(info.split(">")[0], /\sopen\b/);
@@ -447,7 +448,7 @@ test("episode controls flank the skips and play button, including with missing T
     volume: {muted: true, error: "Could not unmute"},
   });
   assert.deepEqual([...markup.matchAll(/data-control="([^"]+)"/g)].map(match => match[1]),
-    ["previous_episode", "skip_back", "pause", "skip_forward", "next_episode", "volume_mute"]);
+    ["stop", "previous_episode", "skip_back", "pause", "skip_forward", "next_episode", "volume_mute"]);
   assert.match(markup, /aria-label="Previous episode"[^>]+disabled/);
   assert.match(markup, /aria-label="Next episode"[^>]+title="A &quot;special&quot; episode"/);
   assert.match(markup, /aria-label="Skip back 1 second" disabled/);
@@ -483,14 +484,18 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
       host.style.width = width + "px";
       const panel = rect(".tv-player");
       const play = rect(".tv-play");
+      const stop = rect(".tv-stop");
       const volume = rect(".tv-volume");
       const buttons = [...root.querySelectorAll(".tv-transport button")].map(b => b.getBoundingClientRect());
       const info = get("details");
       const closed = !info.open && info.offsetHeight === get("summary").offsetHeight;
       get("summary").click();
       const expanded = info.open && rect(".tv-player").height > panel.height;
-      const fits = get(".tv-player").scrollWidth <= panel.width && buttons.every((b, i) =>
-        b.width >= 40 && b.height >= 44 && (!i || b.left >= buttons[i-1].right));
+      const fits = get(".tv-player").scrollWidth <= panel.width &&
+        stop.width >= 44 && stop.height >= 44 && stop.bottom <= rect(".tv-timeline").top &&
+        stop.left >= rect(".tv-header").right && (width < 600 || stop.left >= volume.right) &&
+        buttons.every((b, i) =>
+          b.width >= 40 && b.height >= 44 && (!i || b.left >= buttons[i-1].right));
       info.open = false;
       return {width, height:panel.height, fits, expanded, closed,
         centred:Math.abs(play.left + play.width/2 - panel.left - panel.width/2) < 1,
@@ -528,6 +533,7 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     if (message.action === "play_on_tv") return {device: "Living room TV", item_id: itemId};
     if (message.action === "tv_playback_control") {
       requests.push(message);
+      if (message.playback_control === "stop") playing = null;
       if (message.playback_control === "pause") playing = {...playing, paused: true};
       if (message.playback_control === "resume") playing = {...playing, paused: false};
       if (message.playback_control === "seek") playing = {...playing, position: message.position_seconds};
@@ -639,12 +645,78 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     await refresh();
     assert.equal(reads.at(-1).cached_poster_id, undefined);
     assert.ok(card.shadowRoot.innerHTML.includes(`src="${coverPath}renewed-poster"`));
+    assert.equal(card.shadowRoot.innerHTML.split('data-control="stop"').length - 1, 2);
+    await click("stop");
+    assert.equal(requests.at(-1).playback_control, "stop");
+    await refresh();
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-control="stop"/);
+    assert.match(card.shadowRoot.innerHTML, /data-action="play-on-tv"/);
+    await card._playOnTv();
+    playing = {id: "second-session", item_id: itemId, title: "Dune: Part Two", paused: false, can_seek: true};
+    await refresh();
     card._closeDialog();
     assert.match(card.shadowRoot.innerHTML, /Now playing on TV/);
     assert.ok(card._tvPlaybackRefresh);
     card._nav("overview");
     assert.equal(card._tvPlaybackRefresh, null);
   } finally {
+    card.disconnectedCallback();
+  }
+});
+
+test("Stop targets the displayed paused episode and waits for Jellyfin to finish playback", async () => {
+  const card = await connectedCard();
+  const episode = {id: "tv-session", item_id: "b".repeat(32), series_id: "c".repeat(32),
+    title: "Test show", episode: "S01E02", paused: true, can_seek: false};
+  let playing = episode;
+  let reject = true;
+  const actions = [], services = [];
+  const callWS = card._hass.callWS;
+  card._hass.callService = (...args) => services.push(args);
+  card._hass.callWS = async message => {
+    if (message.kind === "tv_playback_status") return playing;
+    if (message.kind === "tv_episode_neighbors") return {previous: {title: "Pilot"}, next: null};
+    if (message.action === "tv_playback_control") {
+      actions.push(message);
+      if (reject) throw new Error("TV rejected the stop command");
+      return {ok: true};
+    }
+    return callWS(message);
+  };
+  const click = control => card._click({target: {closest: () => ({dataset: {action: "tv-playback-control", control}})}});
+  try {
+    card.setConfig({jellyfin_device_id: "demo-tv", webos_tv_entity: "media_player.demo_tv"});
+    card.isConnected = true;
+    card._nav("jellyfin");
+    const state = card._tvPlaybackRefresh;
+    const refresh = () => { clearTimeout(state.timer); return card._refreshTvPlayback(state); };
+    await new Promise(resolve => setImmediate(resolve));
+    await click("stop");
+    assert.match(card.shadowRoot.innerHTML, /TV rejected the stop command/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Stopping…/);
+    reject = false;
+    await click("stop");
+    assert.deepEqual(actions.at(-1), {
+      type: "akurr/action", entry_id: "akurr-demo", device_id: "demo-tv", action: "tv_playback_control",
+      jellyfin_item: episode.item_id, playback_session: episode.id, playback_control: "stop",
+    });
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /Stopping…/);
+    assert.match(card.shadowRoot.innerHTML, /data-control="stop"[^>]+disabled/);
+    await click("stop");
+    await click("previous_episode");
+    assert.equal(actions.length, 2);
+    state.stopUntil = Date.now() - 1;
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /Try Stop again/);
+    await click("stop");
+    playing = null;
+    await refresh();
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-control="stop"|Stopping…|Try Stop again/);
+    assert.equal(state.stopUntil, null);
+    assert.deepEqual(services, []);
+  } finally {
+    card.isConnected = false;
     card.disconnectedCallback();
   }
 });

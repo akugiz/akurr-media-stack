@@ -954,7 +954,8 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         action = {**target, "action": "tv_playback_control", "playback_session": "tv-session", "playback_control": "pause"}
         await COMMANDS.ws_data(hass, connection, status)
         await COMMANDS.ws_action(hass, connection, action)
-        self.assertEqual([error[1] for error in errors], ["unauthorized", "unauthorized"])
+        await COMMANDS.ws_action(hass, connection, {**action, "playback_control": "stop"})
+        self.assertEqual([error[1] for error in errors], ["unauthorized"] * 3)
         self.assertFalse(session.calls)
 
         connection.user.is_admin = True
@@ -975,13 +976,14 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("poster", results[-1][1])
 
         for stale_row in (other_title, other_device, {**active, "Id": "new-session"}):
-            session.responses.append(Response([stale_row]))
-            await COMMANDS.ws_action(hass, connection, action)
-            self.assertIn("no longer playing", errors[-1][2])
+            for control in ("pause", "stop"):
+                session.responses.append(Response([stale_row]))
+                await COMMANDS.ws_action(hass, connection, {**action, "playback_control": control})
+                self.assertIn("no longer playing", errors[-1][2])
         self.assertTrue(all(call[0] == "GET" for call in session.calls))
 
         for control, command, position, seek_ticks in (
-            ("pause", "Pause", 3, None), ("resume", "Unpause", 3, None),
+            ("pause", "Pause", 3, None), ("resume", "Unpause", 3, None), ("stop", "Stop", 3, None),
             ("skip_back", "Seek", 3, 0), ("skip_forward", "Seek", 89, 900_000_000),
         ):
             with self.subTest(control=control):
@@ -1091,6 +1093,13 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             "adjacentTo": current["Id"], "userId": profile, "isMissing": "false",
             "enableImages": "false", "enableUserData": "false",
         })
+
+        paused = {**active, "PlayState": {"CanSeek": False, "IsPaused": True}}
+        session.responses.extend((Response([paused]), Response(status=204, raw="")))
+        await COMMANDS.ws_action(hass, connection, {**action, "playback_control": "stop"})
+        self.assertEqual(results[-1][1], {"ok": True})
+        self.assertEqual(session.calls[-1][:2], ("POST", "https://media.test/Sessions/tv-session/Playing/Stop"))
+        self.assertIsNone(session.calls[-1][2]["params"])
 
         for control, episode in (("next_episode", following), ("previous_episode", previous)):
             session.responses.extend((Response([active]), Response(candidates), Response([active]), Response(status=204, raw="")))

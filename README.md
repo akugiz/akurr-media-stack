@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.42
+    - url: /akurr/akurr-card.js?v=0.1.43
       type: module
 ```
 
@@ -98,6 +98,7 @@ In **Edit card → Jellyfin → Continue Watching**, choose the Jellyfin profile
 
 **Now playing** appears above **Continue Watching** when the selected TV is playing. The same remote is available in the active title's details dialog.
 
+- Tap **■ Stop** at the top right to end the current movie or episode and leave the TV on. On the narrowest cards, the button shows just the square. The remote closes when Jellyfin reports that playback has ended.
 - Tap the centre button to pause or resume. The curved arrows skip by the number of seconds inside them. Drag the timeline to seek when the TV app supports it.
 - For TV shows, the outer **Previous** and **Next** buttons play the adjacent available episode, including across seasons. On phones, look for the triangle and vertical bar at either end of the row.
 - Tap the speaker to mute or unmute. The volume slider and **−** and **+** controls appear when supported. On phones, volume sits below playback.

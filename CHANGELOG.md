@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.43
+
+- Add a Stop button to the Jellyfin remote for movies and episodes. The TV stays on.
+
 ## 0.1.42
 
 - Simplify the Jellyfin TV remote with one row of playback controls, a timeline with elapsed and total time, and separate volume controls on phones.

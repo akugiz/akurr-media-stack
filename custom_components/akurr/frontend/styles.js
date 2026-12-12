@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.42";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.43";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -164,7 +164,7 @@ input:placeholder-shown+.clear-input{display:none}
 .tv-playback>.panel{container:tv-remote / inline-size}
 .tv-library-remote{max-width:860px}
 .tv-player{
-  display:grid;grid-template-columns:minmax(0,1fr);align-items:center;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
   padding:15px 15px 0;min-width:0;
   background:radial-gradient(ellipse at top left,color-mix(in srgb,var(--om-accent) 7%,transparent),transparent 65%)
 }
@@ -198,6 +198,12 @@ input:placeholder-shown+.clear-input{display:none}
   transition:background-color .15s,transform .15s
 }
 .tv-player button:disabled{opacity:.32}
+.tv-player .tv-stop{
+  grid-column:-2;grid-row:1;min-width:44px;margin-inline-start:10px;padding-inline:12px;
+  font-size:12px;font-weight:600;gap:5px;border-radius:12px;
+  color:var(--om-danger-text);background:var(--om-danger-bg);border:1px solid var(--om-danger-border)
+}
+.tv-stop .icon{width:17px;height:17px}
 @media(hover:hover){
   .tv-player button:not(:disabled):not(.tv-play):hover{background:color-mix(in srgb,var(--om-text) 8%,transparent)}
   .tv-player .tv-play:not(:disabled):hover{transform:scale(1.05)}
@@ -218,7 +224,7 @@ input:placeholder-shown+.clear-input{display:none}
 .tv-skip[data-control="skip_forward"] .icon{transform:scaleX(-1)}
 .tv-skip span{line-height:1;padding-top:2px;max-width:22px;overflow:hidden;text-overflow:ellipsis}
 .tv-skip .tv-long-skip{font-size:9px}
-.tv-volume{margin:0 auto 8px;width:100%;max-width:338px}
+.tv-volume{grid-column:1/-1;margin:0 auto 8px;width:100%;max-width:338px}
 .tv-volume-controls{gap:2px}
 .tv-volume-controls>.icon{margin-inline:10px}
 .tv-volume-controls input[type="range"]{--tv-ink:var(--om-text);--tv-size:4px;--tv-thumb:12px}
@@ -256,7 +262,8 @@ summary.tv-status::-webkit-details-marker{display:none}
   .tv-method+.tv-details-label{display:inline;padding-inline-start:15px;margin-inline-start:6px;border-inline-start:1px solid var(--om-line)}
 }
 @container tv-remote (min-width:600px){
-  .tv-player{grid-template-columns:minmax(0,1fr) auto;column-gap:18px;padding:18px 22px 0}
+  .tv-player{grid-template-columns:minmax(0,1fr) auto auto;column-gap:14px;padding:18px 22px 0}
+  .tv-player .tv-stop{margin-inline-start:0}
   .tv-title h2{font-size:20px}
   .tv-title{font-size:13px}
   .tv-header .playback-cover{width:54px}
@@ -268,6 +275,8 @@ summary.tv-status::-webkit-details-marker{display:none}
 }
 @container tv-remote (max-width:300px){
   .tv-player{padding:12px 10px 0}
+  .tv-player .tv-stop{padding:0}
+  .tv-stop span{display:none}
   .tv-header{gap:10px}
   .tv-header .playback-cover{width:42px}
   .tv-title h2{font-size:16px}

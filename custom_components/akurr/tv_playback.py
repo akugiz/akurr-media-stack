@@ -13,7 +13,7 @@ from .playback import TICKS_PER_SECOND
 TV_STANDBY_STATES = ("off", "standby", "unavailable", "unknown")
 TV_STARTUP_TIMEOUT = 30
 JELLYFIN_CONNECT_TIMEOUT = 20
-PLAYSTATE_COMMANDS = {"pause": "Pause", "resume": "Unpause"}
+PLAYSTATE_COMMANDS = {"pause": "Pause", "resume": "Unpause", "stop": "Stop"}
 EPISODE_CONTROLS = {"previous_episode": "previous", "next_episode": "next"}
 SKIP_SECONDS = {"skip_back": -10, "skip_forward": 30}
 MAX_SKIP_SECONDS = 2 ** 53 - 1

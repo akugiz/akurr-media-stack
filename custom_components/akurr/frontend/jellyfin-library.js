@@ -1,6 +1,6 @@
-import {bytes, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.42";
-import {renderTitleCast, renderTitleFacts, renderTitleRatings} from "./discover-view.js?v=0.1.42";
-import {playbackBitrate} from "./playback-view.js?v=0.1.42";
+import {bytes, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.43";
+import {renderTitleCast, renderTitleFacts, renderTitleRatings} from "./discover-view.js?v=0.1.43";
+import {playbackBitrate} from "./playback-view.js?v=0.1.43";
 
 const JELLYFIN_SORT_OPTIONS = [
   ["title", "Title A–Z"], ["year", "Newest release"], ["rating", "Highest rated"],

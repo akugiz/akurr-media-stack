@@ -129,6 +129,7 @@ const paths={
   refresh:'<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.6-2L20 8M4 16l2.3 3A7 7 0 0 0 18 17"/>',
   arrow:'<path d="M5 12h14m-5-5 5 5-5 5"/>',
   check:'<path d="m5 12 4 4L19 6"/>',
+  stop:'<rect x="4" y="4" width="16" height="16" rx="2.5" fill="currentColor" stroke="none"/>',
   pause:'<path d="M8 5v14M16 5v14"/>',
   play:'<path d="m8 4 12 8-12 8Z"/>',
   equalizer:'<path stroke-width="2.8" d="M3 9v6M9 4v16M15 7v10M21 10v4"/>',

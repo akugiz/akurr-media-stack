@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.42";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.43";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -178,19 +178,21 @@ function renderTvDetails(row) {
   </details>`;
 }
 
-function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, skipBack, skipForward, pending, readError}) {
-  const disabled = pending || Boolean(readError);
+function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, skipBack, skipForward, pending, readError, stopping}) {
+  const disabled = pending || stopping || Boolean(readError);
   const transport = renderTvTransport(row, disabled, episodeChoices,
     skipBack ?? TV_SKIP_SETTINGS.jellyfin_skip_back_seconds, skipForward ?? TV_SKIP_SETTINGS.jellyfin_skip_forward_seconds);
   return `<article class="tv-player" aria-label="Now playing on TV"${playbackKey(row)}>
     <div class="tv-header">
       ${showCover ? renderPlaybackCover(row) : ""}
       <div class="tv-title">
-        <span class="tv-state">${icon(row.paused ? "pause" : "equalizer")}${row.paused ? "Paused" : "Now playing"}</span>
+        <span class="tv-state" role="status">${stopping ? "Stopping…" : `${icon(row.paused ? "pause" : "equalizer")}${row.paused ? "Paused" : "Now playing"}`}</span>
         <h2>${esc(row.title)}</h2>
         ${row.episode ? `<div>${esc(row.episode)}</div>` : ""}
       </div>
     </div>
+    <button type="button" class="tv-stop" data-action="tv-playback-control" data-control="stop"
+      aria-label="Stop playback" title="Stop playback" ${disabled ? "disabled" : ""}>${icon("stop")}<span>Stop</span></button>
     ${renderPlaybackPosition(row, {position: seekPosition, disabled})}
     ${transport}
     ${renderTvVolume(volume)}

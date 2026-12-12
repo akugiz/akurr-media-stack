@@ -383,6 +383,7 @@ export function createDemoHass(){
           }
           const start = tvPosition();
           switch (message.playback_control) {
+            case "stop": tvPlayback = null; break;
             case "pause": tvPlayback.paused = true; tvPlayback.position = start; break;
             case "resume": tvPlayback.paused = false; tvPlayback.position = start; break;
             case "skip_back": tvPlayback.position = Math.max(0, start - (message.skip_seconds ?? 10)); break;
