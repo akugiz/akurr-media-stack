@@ -185,7 +185,8 @@ export function createDemoHass(){
           if (role !== "admin") throw new Error("TV playback controls are available to administrators.");
           if (message.device_id !== "demo-tv" || !tvPlayback ||
               (message.jellyfin_item && tvPlayback.item_id !== message.jellyfin_item)) return null;
-          return {...tvPlayback, position: tvPosition()};
+          const {poster, ...status} = tvPlayback;
+          return {...status, ...(message.cached_poster_id === status.poster_id ? {} : {poster}), position: tvPosition()};
         }
         if (message.kind.startsWith("jellyfin_") || message.kind === "tv_player_options") {
           if (role !== "admin") throw new Error("The Jellyfin library is available to allowed viewers.");
@@ -256,6 +257,7 @@ export function createDemoHass(){
           const sample = state.services.jellystat.data.sessions[1];
           tvPlayback = {
             ...sample, id: "demo-tv-session", item_id: item.id, title: item.series || item.title,
+            poster: item.poster, poster_id: item.poster_id || item.id,
             episode: item.series ? item.title : null, device: "Living room TV", user: "Erin", client: "Jellyfin for webOS",
             duration: (item.minutes || 47) * 60, position: message.jellyfin_profile ? 720 : 0, paused: false, can_seek: true,
           };

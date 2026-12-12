@@ -1,9 +1,8 @@
-import {empty, esc, eta, icon, percent, poster} from "./helpers.js?v=0.1.21";
+import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.22";
 
 const JELLYFIN_SORT_OPTIONS = [
   ["title", "Title A–Z"], ["added", "Recently added"], ["year", "Newest release"], ["rating", "Highest rated"],
 ];
-const JELLYFIN_POSTER_PATH = /^\/api\/akurr\/[a-z0-9_-]+\/jellyfin\/posters\/[a-f0-9]{32}\?authSig=[a-z0-9._%-]+$/i;
 
 export function newJellyfinLibrary(mediaType = "movie") {
   return {mediaType, query: "", libraryId: "", genreId: "", sort: "title", request: 0};

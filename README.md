@@ -34,7 +34,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.21
+    - url: /akurr/akurr-card.js?v=0.1.22
       type: module
 ```
 
@@ -86,9 +86,9 @@ Administrators can browse the library by default. Choose **Allowed library viewe
 
 In **Edit card → Jellyfin → Continue Watching**, choose the Jellyfin profile you use on the TV. Home Assistant administrators can see its in-progress movies and episodes on **Overview** and **Jellyfin**. Open a title and select **Resume on TV** to start from its saved position. A series can also show **Play next episode** for the selected profile.
 
-**Now playing on TV** appears above **Continue Watching** on the Jellyfin tab while the selected TV is playing. The same controls are available in the active title's details dialog. Pause or resume playback, or use the timeline to seek when the TV app supports it. Drag the thumb or click the timeline to choose a time. Use the **−10 s** and **+30 s** buttons for shorter jumps. The panel shows play method, video and audio formats, bitrate, and transcoding details reported by Jellyfin.
+**Now playing on TV** appears above **Continue Watching** on the Jellyfin tab while the selected TV is playing. The panel shows the Jellyfin cover alongside the title when artwork is available. The same controls are available in the active title's details dialog. Pause or resume playback, or use the timeline to seek when the TV app supports it. Drag the thumb or click the timeline to choose a time. Use the **−10 s** and **+30 s** buttons for shorter jumps. The panel shows play method, video and audio formats, bitrate, and transcoding details reported by Jellyfin.
 
-**TV volume** uses the LG TV selected in **Edit card → Jellyfin → Play on TV**. Choose **TV volume device** there to use a different Home Assistant media player, such as a soundbar. The available volume controls depend on what the device reports to Home Assistant.
+**TV volume** has **−** and **+** buttons for small adjustments alongside the slider and mute control when supported. It uses the LG TV selected in **Edit card → Jellyfin → Play on TV**. Choose **TV volume device** there to use a different Home Assistant media player, such as a soundbar.
 
 ## Phone notifications
 

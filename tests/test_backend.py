@@ -703,11 +703,11 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         other_device = {**active, "DeviceId": "another-device"}
         session = Session(Response([other_title, other_device, active]))
         client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
-        coordinator = SimpleNamespace(entry=SimpleNamespace(data={}), client=lambda name: client)
+        coordinator = SimpleNamespace(entry=SimpleNamespace(entry_id="entry-1", data={}), client=lambda name: client)
         hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
         results, errors = [], []
         connection = SimpleNamespace(
-            user=SimpleNamespace(id="viewer", is_admin=False, is_active=True),
+            user=SimpleNamespace(id="viewer", is_admin=False, is_active=True), refresh_token_id="token",
             send_result=lambda *args: results.append(args), send_error=lambda *args: errors.append(args),
         )
         target = {"id": 1, "entry_id": "entry-1", "device_id": "lg-device", "jellyfin_item": movie_id}
@@ -727,10 +727,13 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["video"]["output"]["codec"], "h264")
         self.assertEqual(row["encoding_fps"], 120)
         self.assertEqual(row["transcode_reasons"], ["VideoCodecNotSupported"])
+        self.assertEqual(row["poster"], f"/api/akurr/entry-1/jellyfin/posters/{movie_id}?authSig=preview-signature")
 
         session.responses.append(Response([other_device, active]))
-        await COMMANDS.ws_data(hass, connection, {key: value for key, value in status.items() if key != "jellyfin_item"})
+        await COMMANDS.ws_data(hass, connection, {"id": 2, "entry_id": "entry-1", "kind": "tv_playback_status",
+                                                "device_id": "lg-device", "cached_poster_id": movie_id})
         self.assertEqual(results[-1][1]["item_id"], movie_id)
+        self.assertNotIn("poster", results[-1][1])
 
         for stale_row in (other_title, other_device, {**active, "Id": "new-session"}):
             session.responses.append(Response([stale_row]))

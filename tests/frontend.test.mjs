@@ -195,13 +195,19 @@ test("the library and movie dialog show the live TV remote with seeking and volu
   const callWS = card._hass.callWS;
   const callService = card._hass.callService;
   const itemId = "1".padStart(32, "0");
+  const coverPath = `/api/akurr/akurr-demo/jellyfin/posters/${itemId}?authSig=`;
   const entity = "media_player.demo_tv";
   const requests = [], reads = [], services = [];
   let playing = null;
   card.setConfig({jellyfin_device_id: "demo-tv", webos_tv_entity: entity, jellyfin_resume_profile: "c".repeat(32)});
   card._hass.callService = (...args) => { services.push(args); return callService(...args); };
   card._hass.callWS = async message => {
-    if (message.kind === "tv_playback_status") { reads.push(message); return playing; }
+    if (message.kind === "tv_playback_status") {
+      reads.push(message);
+      if (!playing) return null;
+      const {poster, ...session} = playing;
+      return message.cached_poster_id === session.poster_id ? session : {...session, poster};
+    }
     if (message.action === "play_on_tv") return {device: "Living room TV", item_id: itemId};
     if (message.action === "tv_playback_control") {
       requests.push(message);
@@ -227,6 +233,7 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     assert.match(card.shadowRoot.innerHTML, /Starting on TV/);
     playing = {
       id: "current-tv-session", item_id: itemId, title: "Dune: Part Two", client: "Jellyfin for webOS",
+      poster_id: itemId, poster: coverPath + "signed-poster",
       paused: false, can_seek: true, position: 72, duration: 5400, method: "Transcoding",
       video: {mode: "direct", source: {codec: "hevc", width: 1920, height: 1080}},
       audio: {mode: "transcoding", source: {codec: "dts"}, output: {codec: "aac", channels: 2}},
@@ -236,13 +243,17 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     const markup = card.shadowRoot.innerHTML;
     for (const label of [/Now playing on TV/, /Transcoding/, /DTS.*AAC/, /124 fps/, /1:12<\/span> \/ 1:30:00/,
       /Skip back 10 seconds/, /Skip forward 30 seconds/, /data-control="pause"/, /data-change="tv-seek"/,
-      /data-change="tv-volume"/, /24%/]) assert.match(markup, label);
+      /data-change="tv-volume"/, /aria-label="Volume down"/, /aria-label="Volume up"/, /24%/]) assert.match(markup, label);
+    assert.ok(markup.includes(`src="${coverPath}signed-poster"`));
+    assert.equal(reads.at(-1).cached_poster_id, undefined);
     assert.match(markup, /data-live-key="tv-library-playback">[\s\S]*Now playing on TV[\s\S]*Continue Watching/);
     assert.doesNotMatch(markup, /data-action="play-on-tv"/);
     assert.ok(reads.every(message => message.device_id === "demo-tv" && message.jellyfin_item === undefined));
 
     await click("pause");
     await refresh();
+    assert.equal(reads.at(-1).cached_poster_id, itemId);
+    assert.ok(card.shadowRoot.innerHTML.includes(`src="${coverPath}signed-poster"`));
     assert.match(card.shadowRoot.innerHTML, /data-control="resume"/);
     await click("resume");
     await refresh();
@@ -275,6 +286,8 @@ test("the library and movie dialog show the live TV remote with seeking and volu
 
     await card._change({target: {dataset: {change: "tv-volume"}, valueAsNumber: 32}});
     const volumeClick = control => card._click({target: {closest: () => ({dataset: {action: "tv-volume", control}})}});
+    await volumeClick("volume_down");
+    await volumeClick("volume_up");
     await volumeClick("volume_mute");
     assert.match(card.shadowRoot.innerHTML, /Unmute/);
     const tv = card._hass.states[entity];
@@ -282,11 +295,23 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     assert.match(card.shadowRoot.innerHTML, /aria-label="Volume up"/);
     assert.doesNotMatch(card.shadowRoot.innerHTML, /data-change="tv-volume"/);
     await volumeClick("volume_up");
+    card.hass = {...card._hass, states: {...card._hass.states, [entity]: {...tv, attributes: {...tv.attributes, supported_features: 4, volume_level: 0.41}}}};
+    assert.match(card.shadowRoot.innerHTML, /aria-label="Volume down"/);
+    assert.match(card.shadowRoot.innerHTML, /data-change="tv-volume"/);
+    await volumeClick("volume_down");
     assert.deepEqual(services, [
       ["media_player", "volume_set", {entity_id: entity, volume_level: 0.32}],
+      ["media_player", "volume_down", {entity_id: entity}],
+      ["media_player", "volume_up", {entity_id: entity}],
       ["media_player", "volume_mute", {entity_id: entity, is_volume_muted: true}],
       ["media_player", "volume_up", {entity_id: entity}],
+      ["media_player", "volume_set", {entity_id: entity, volume_level: 0.40}],
     ]);
+    card._tvPlaybackRefresh.posterRefreshAt = 0;
+    playing = {...playing, poster: coverPath + "renewed-poster"};
+    await refresh();
+    assert.equal(reads.at(-1).cached_poster_id, undefined);
+    assert.ok(card.shadowRoot.innerHTML.includes(`src="${coverPath}renewed-poster"`));
     card._closeDialog();
     assert.match(card.shadowRoot.innerHTML, /Now playing on TV/);
     assert.ok(card._tvPlaybackRefresh);

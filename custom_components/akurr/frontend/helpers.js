@@ -19,6 +19,8 @@ export function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 
+export const JELLYFIN_POSTER_PATH = /^\/api\/akurr\/[a-z0-9_-]+\/jellyfin\/posters\/[a-f0-9]{32}\?authSig=[a-z0-9._%-]+$/i;
+
 export function safeUrl(value) {
   try {
     const url = new URL(value);

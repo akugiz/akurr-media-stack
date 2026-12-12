@@ -53,10 +53,14 @@ def snapshot(coordinator, user):
     return {**data, "services": services, "permissions": permissions(coordinator, user)}
 
 
+def _signed_jellyfin_poster(hass, connection, coordinator, poster_id):
+    url = JELLYFIN_POSTER_URL.format(entry_id=coordinator.entry.entry_id, movie_id=poster_id)
+    return async_sign_path(hass, url, timedelta(hours=1), refresh_token_id=connection.refresh_token_id)
+
+
 def _library_poster(hass, connection, coordinator, item):
     if item.pop("has_poster", False):
-        url = JELLYFIN_POSTER_URL.format(entry_id=coordinator.entry.entry_id, movie_id=item.get("poster_id") or item["id"])
-        item["poster"] = async_sign_path(hass, url, timedelta(hours=1), refresh_token_id=connection.refresh_token_id)
+        item["poster"] = _signed_jellyfin_poster(hass, connection, coordinator, item.get("poster_id") or item["id"])
 
 
 @websocket_api.websocket_command({vol.Required("type"): "akurr/entries"})
@@ -101,6 +105,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("season_number"): vol.All(int, vol.Range(min=0)),
     vol.Optional("is_4k", default=False): bool,
     vol.Optional("poster_ids"): vol.All([vol.Match(r"^[0-9a-f]{32}$")], vol.Length(min=1, max=20)),
+    vol.Optional("cached_poster_id"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("jellyfin_item"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("jellyfin_season"): vol.Match(r"^[a-f0-9]{32}$"),
@@ -130,6 +135,8 @@ async def ws_data(hass, connection, msg):
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can view TV playback controls.")
                 return
             result = await coordinator.client("jellyfin").now_playing(msg["device_id"], msg.get("jellyfin_item"))
+            if result and (poster_id := result.get("poster_id")) and poster_id != msg.get("cached_poster_id"):
+                result["poster"] = _signed_jellyfin_poster(hass, connection, coordinator, poster_id)
         elif kind in ("jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode"):
             if not permissions(coordinator, connection.user)["manage"]:
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can access Jellyfin watch progress.")

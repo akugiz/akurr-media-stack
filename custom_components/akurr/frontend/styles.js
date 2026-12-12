@@ -61,7 +61,7 @@ input:placeholder-shown+.clear-input{display:none}
 .playback-cover{position:relative;display:grid;place-items:center;aspect-ratio:2/3;overflow:hidden;border:1px solid var(--om-line);background:var(--om-bg);border-radius:8px;color:var(--om-muted)}
 .playback-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .playback-cover .icon{width:20px;height:20px}
-.playback-body{display:grid;min-width:0;gap:5px}
+.playback-body,.playback-summary{display:grid;min-width:0;gap:5px}
 .playback-title{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;font-size:13px}
 .playback-title>strong{min-width:0;overflow-wrap:anywhere}
 .playback-title>span{display:flex;gap:4px;justify-content:flex-end;flex-wrap:wrap}
@@ -78,13 +78,18 @@ input:placeholder-shown+.clear-input{display:none}
 @container(max-width:760px){.playback-grid{grid-template-columns:minmax(0,1fr)}.playback-session{grid-template-columns:48px minmax(0,1fr)}}
 .tv-playback:not(:empty){margin-bottom:18px}
 .tv-playback .playback-session{grid-template-columns:minmax(0,1fr)}
+.tv-playback-summary{display:grid;grid-template-columns:58px minmax(0,1fr);align-items:center;gap:11px}
+.tv-playback-summary .playback-title>strong{font-size:14px}
 .tv-transport{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:6px 0}
 .tv-transport .button{min-height:44px;padding-inline:8px}
 .tv-range input[type="range"]{display:block;width:100%;height:34px;margin:0;accent-color:var(--om-accent);cursor:pointer;touch-action:pan-y}
 .tv-range input[type="range"]:disabled{opacity:.55;cursor:default}
-.tv-volume{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;margin:3px 0 5px}
+.tv-volume{display:grid;gap:6px;margin:3px 0 5px}
 .tv-volume-label{display:flex;justify-content:space-between;gap:8px}
-.tv-volume-steps{display:flex;gap:6px;margin-top:4px}
-.tv-volume .button{min-height:44px}
-.tv-volume>p{grid-column:1/-1;margin:0}
+.tv-volume-controls{display:flex;align-items:center;gap:7px;min-width:0}
+.tv-volume-controls input[type="range"]{flex:1;min-width:0}
+.tv-volume .button{min-height:44px;min-width:44px;padding-inline:8px;flex-shrink:0}
+.tv-volume .tv-volume-step{font-size:18px;line-height:1}
+.tv-volume-mute{margin-inline-start:auto}
+.tv-volume>p{margin:0}
 `;

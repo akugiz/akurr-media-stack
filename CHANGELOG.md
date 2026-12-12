@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.22
+
+- Add cover artwork to the Jellyfin Now Playing panel.
+- Put volume down and up buttons beside the TV volume slider.
+
 ## 0.1.21
 
 - Show Now Playing above Continue Watching on the Jellyfin tab and make the TV playback timeline draggable.
