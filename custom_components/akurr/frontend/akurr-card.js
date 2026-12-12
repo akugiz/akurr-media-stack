@@ -1,13 +1,13 @@
-import {styles} from "./styles.js?v=0.1.32";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.32";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty} from "./helpers.js?v=0.1.32";
-import {updateLiveView} from "./live-view.js?v=0.1.32";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.32";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.32";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.32";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.32";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.32";
-import "./editor.js?v=0.1.32";
+import {styles} from "./styles.js?v=0.1.33";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.33";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty} from "./helpers.js?v=0.1.33";
+import {updateLiveView} from "./live-view.js?v=0.1.33";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.33";
+import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.33";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.33";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.33";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.33";
+import "./editor.js?v=0.1.33";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -174,6 +174,7 @@ export class AkurrCard extends HTMLElement {
     if (!canSearch && (this._query || this._searching || this._searchData || this._searchError)) this._resetSearch();
     if (!canSearch) this._explore = null;
     if (this._dialog && (!this._canSeeTab(this._dialog.kind === "media" ? "seerr" : this._dialog.service) ||
+        (this._dialog.kind === "torrent-delete" && !this._manage()) ||
         (this._dialog.resumeProfile && (!this._canContinueWatching() || this._dialog.resumeProfile !== this._config.jellyfin_resume_profile)))) {
       this._dialogSeq++;
       this._dialog = null;
@@ -184,7 +185,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.32</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.33</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -506,10 +507,47 @@ export class AkurrCard extends HTMLElement {
     ${this._stats(managers, showDownloads)}${this._continueWatching()}${panels}
     ${this._config.show_popular && pages.some(page => page.id === "seerr") ? this._posterSection("Popular movies", "A little inspiration for tonight.", this._serviceData("seerr").movies || [], "movie") : ""}`;
   }
-  _downloadRow(t,full=false){
-    const paused=t.group==="paused",key=`torrent:${t.hash}`,progress=percent(Number(t.progress)*100);
+  _downloadRow(t, full = false) {
+    const paused = t.group === "paused";
+    const key = `torrent:${t.hash}`;
+    const pending = this._pending.has(key);
+    const progress = percent(Number(t.progress) * 100);
     const identity = t.hash ? ` data-live-key="${esc(key)}"` : "";
-    return `<div class="download-row ${full?"torrent-full":""}"${identity}><div class="download-top"><div class="file-mark">${icon(t.category?.toLowerCase().includes("tv")?"tv":"film")}</div><div class="download-name"><strong title="${esc(t.name)}">${esc(t.name)}</strong><div class="download-meta"><span>${esc(bytes(t.downloaded))} / ${esc(bytes(t.size))}</span><span>${esc(full?t.state:eta(t.eta)+" left")}</span>${full?`<span>Ratio ${Number(t.ratio||0).toFixed(2)}</span>`:""}</div>${full?`<div class="mobile-stats"><span>↓ ${esc(bytes(t.dlspeed,true))}</span><span>↑ ${esc(bytes(t.upspeed,true))}</span><span>${esc(eta(t.eta))}</span></div>`:""}</div><span class="speed">↓ ${esc(bytes(t.dlspeed,true))}</span>${full?`<span class="up-rate">↑ ${esc(bytes(t.upspeed,true))}</span>`:""}${this._manage()?`<button class="icon-button" data-action="torrent" data-hash="${esc(t.hash)}" data-control="${paused?"resume":"pause"}" title="${paused?"Resume":"Pause"} torrent" aria-label="${paused?"Resume":"Pause"} ${esc(t.name)}" ${this._pending.has(key)?"disabled":""}>${icon(this._pending.has(key)?"refresh":paused?"play":"pause",this._pending.has(key)?"spin":"")}</button>`:""}</div><div class="download-progress"><div class="track" role="progressbar" aria-label="Download progress" aria-valuenow="${progress.toFixed(1)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${progress}%"></span></div><small>${progress.toFixed(0)}%</small></div></div>`;
+    const name = esc(t.name);
+    const label = paused ? "Resume" : "Pause";
+    const downloadRate = esc(bytes(t.dlspeed, true));
+    const uploadRate = esc(bytes(t.upspeed, true));
+    let actions = "";
+    if (this._manage()) {
+      actions = `<button type="button" class="icon-button" data-action="torrent" data-hash="${esc(t.hash)}"
+        data-control="${label.toLowerCase()}" title="${label} torrent" aria-label="${label} ${name}" ${pending ? "disabled" : ""}>
+        ${icon(pending ? "refresh" : paused ? "play" : "pause", pending ? "spin" : "")}</button>`;
+      if (full) {
+        actions = `<div class="torrent-actions">${actions}
+          <button type="button" class="icon-button torrent-delete" data-action="review-torrent-delete" data-hash="${esc(t.hash)}"
+            title="Delete torrent" aria-label="Delete torrent ${name}" ${pending || !t.hash || !this._service("qbittorrent")?.connected ? "disabled" : ""}>
+            ${icon("trash")}</button></div>`;
+      }
+    }
+    return `<div class="download-row ${full ? "torrent-full" : ""}"${identity}>
+      <div class="download-top">
+        <div class="file-mark">${icon(t.category?.toLowerCase().includes("tv") ? "tv" : "film")}</div>
+        <div class="download-name">
+          <strong title="${name}">${name}</strong>
+          <div class="download-meta">
+            <span>${esc(bytes(t.downloaded))} / ${esc(bytes(t.size))}</span><span>${esc(full ? t.state : eta(t.eta) + " left")}</span>
+            ${full ? `<span>Ratio ${Number(t.ratio || 0).toFixed(2)}</span>` : ""}
+          </div>
+          ${full ? `<div class="mobile-stats"><span>↓ ${downloadRate}</span><span>↑ ${uploadRate}</span><span>${esc(eta(t.eta))}</span></div>` : ""}
+        </div>
+        <span class="speed">↓ ${downloadRate}</span>${full ? `<span class="up-rate">↑ ${uploadRate}</span>` : ""}${actions}
+      </div>
+      <div class="download-progress">
+        <div class="track" role="progressbar" aria-label="Download progress" aria-valuenow="${progress.toFixed(1)}" aria-valuemin="0" aria-valuemax="100">
+          <span style="width:${progress}%"></span>
+        </div><small>${progress.toFixed(0)}%</small>
+      </div>
+    </div>`;
   }
   _activityRow(r){
     const imported=["downloadFolderImported","episodeFileImported","downloadImported"].includes(r.state);
@@ -887,10 +925,11 @@ export class AkurrCard extends HTMLElement {
   }
   _renderDialog(){
     const d=this._dialog;
+    const torrentDelete = d.kind === "torrent-delete";
     const title = d.kind === "jellyfin-movie" ? "Jellyfin movie" : d.kind === "jellyfin-show" ? "Jellyfin series" :
       d.kind === "jellyfin-resume" ? "Continue Watching" : d.kind === "media" ? "A closer look" :
       d.kind === "episodes" ? "Choose a season or episode" : d.kind === "releases" ? "Choose a release" :
-      d.kind === "replacement-import" ? "Import replacement" : "In your library";
+      d.kind === "replacement-import" ? "Import replacement" : torrentDelete ? "Delete torrent" : "In your library";
     let body;
     switch (d.kind) {
       case "jellyfin-movie":
@@ -905,12 +944,30 @@ export class AkurrCard extends HTMLElement {
       }
       case "media": body = this._mediaDialog(d); break;
       case "library": body = this._libraryDialog(d); break;
+      case "torrent-delete": body = this._torrentDeleteDialog(d); break;
       case "replacement-import": body = renderReplacementImports(d); break;
       case "episodes": body = renderSonarrPicker(d); break;
       default: body = this._releasesDialog(d);
     }
-    return `<dialog aria-labelledby="dialog-title"><header class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="icon-button" data-action="close-dialog" aria-label="Close details">${icon("close")}</button></header><div class="dialog-body">
+    return `<dialog aria-labelledby="dialog-title"${torrentDelete ? ' class="torrent-delete-dialog" aria-describedby="torrent-delete-note"' : ""}>
+      <header class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="icon-button" data-action="close-dialog"
+        aria-label="${torrentDelete ? "Close confirmation" : "Close details"}" ${torrentDelete && d.deleting ? "disabled" : ""}>${icon("close")}</button></header><div class="dialog-body">
       <div class="tv-playback" data-live-key="tv-playback">${this._tvPlaybackMarkup(d)}</div>${body}</div></dialog>`;
+  }
+  _torrentDeleteDialog(dialog) {
+    const {row, deleting, deleteFiles, error} = dialog;
+    const label = deleteFiles ? "Delete torrent and files" : "Delete torrent";
+    return `<div class="torrent-delete-confirmation">
+      <strong>${esc(row.name)}</strong>
+      <label class="toggle"><input type="checkbox" data-change="torrent-delete-files" ${deleteFiles ? "checked" : ""} ${deleting ? "disabled" : ""}> Also delete downloaded files</label>
+      <p id="torrent-delete-note">${deleteFiles ? "Downloaded files will be deleted from disk." : "Downloaded files will stay on disk."}</p>
+      ${error ? `<div class="inline-error" role="alert">${esc(error)}</div>` : ""}
+      <div class="file-actions">
+        <button type="button" class="button" data-action="close-dialog" autofocus ${deleting ? "disabled" : ""}>Cancel</button>
+        <button type="button" class="button danger" data-action="confirm-torrent-delete" ${deleting || !this._service("qbittorrent")?.connected ? "disabled" : ""}>
+          ${deleting ? "Deleting…" : label}</button>
+      </div>
+    </div>`;
   }
   _canPlayOnTv() {
     return Boolean(this._manage() && this._config.jellyfin_device_id && this._service("jellyfin"));
@@ -994,7 +1051,13 @@ export class AkurrCard extends HTMLElement {
       if (this._dialog === dialog) this._render({live: true});
     }
   }
-  _closeDialog(){this._dialogSeq++;this._dialog=null;this._render();}
+  _closeDialog() {
+    const torrentDelete = this._dialog?.kind === "torrent-delete";
+    if (torrentDelete && this._dialog.deleting) return;
+    this._dialogSeq++;
+    this._dialog = null;
+    this._render({live: torrentDelete});
+  }
   async _loadOptions4k(checked){
     const d=this._dialog;if(d?.kind !== "media" || d.sending || !this._canRequest())return;
     const seq=++this._dialogSeq;d.is4k=checked;d.loading=true;d.error=null;d.profile="";d.folder="";this._render({live: true});
@@ -1120,6 +1183,37 @@ export class AkurrCard extends HTMLElement {
     } finally {
       dialog.deleting = false;
       dialog.confirmFile = null;
+      if (this._dialog === dialog) this._render({live: true});
+    }
+  }
+  _reviewTorrentDeletion(hash) {
+    const service = this._service("qbittorrent");
+    if (!hash || !this._manage() || !service?.connected || this._pending.has(`torrent:${hash}`)) return;
+    const row = service.data?.torrents?.find(torrent => torrent.hash === hash);
+    if (!row) return;
+    this._dialogSeq++;
+    this._dialog = {kind: "torrent-delete", service: "qbittorrent", row, deleteFiles: false};
+    this._render({live: true});
+  }
+  async _deleteTorrent() {
+    const dialog = this._dialog;
+    if (dialog?.kind !== "torrent-delete" || dialog.deleting || !this._manage() || !this._service("qbittorrent")?.connected) return;
+    const generation = this._generation;
+    dialog.deleting = true;
+    dialog.error = null;
+    this._render({live: true});
+    try {
+      await this._ws("action", {action: "delete_torrent", torrent_hash: dialog.row.hash, delete_files: dialog.deleteFiles});
+      if (generation !== this._generation) return;
+      if (this._dialog === dialog) {
+        this._dialogSeq++;
+        this._dialog = null;
+      }
+      this._notify(dialog.deleteFiles ? "Torrent and files deleted." : "Torrent removed. Downloaded files kept.");
+    } catch (error) {
+      dialog.error = error.message || "Could not delete the torrent.";
+    } finally {
+      dialog.deleting = false;
       if (this._dialog === dialog) this._render({live: true});
     }
   }
@@ -1291,6 +1385,8 @@ export class AkurrCard extends HTMLElement {
     else if(a==="refresh")this._action("refresh",{action:"refresh"},"Refreshing your services.");
     else if(a==="torrent-filter"){this._torrentFilter=el.dataset.filter;this._render();}
     else if(a==="torrent")this._action(`torrent:${el.dataset.hash}`,{action:"torrent",torrent_action:el.dataset.control,torrent_hash:el.dataset.hash},`Torrent ${el.dataset.control==="pause"?"paused":"resumed"}.`);
+    else if(a==="review-torrent-delete")this._reviewTorrentDeletion(el.dataset.hash);
+    else if(a==="confirm-torrent-delete")return this._deleteTorrent();
     else if(a==="manager-tab"){this._managerTabs[this._page]=el.dataset.tab;this._libraryQuery="";this._render();if(el.dataset.tab!=="activity")this._loadLibrary(this._page);}
     else if (a === "toggle-library-filters" && this._libraryFilters[this._page]) {
       if (this._expandedLibraryFilters.has(this._page)) this._expandedLibraryFilters.delete(this._page);
@@ -1452,6 +1548,10 @@ export class AkurrCard extends HTMLElement {
     else if(type==="lt"){this._ltOnly=el.checked;this._render();}
     else if(type==="tracker"){el.checked?this._trackerIds.add(el.value):this._trackerIds.delete(el.value);this._render();}
     else if(type==="animation-manager"){this._animationManager=el.value;this._render();}
+    else if (type === "torrent-delete-files" && this._dialog?.kind === "torrent-delete" && !this._dialog.deleting) {
+      this._dialog.deleteFiles = el.checked;
+      this._render({live: true});
+    }
     else if (type === "explore-filter" && this._explore) {
       const {filters} = this._explore;
       const key = el.dataset.filter;

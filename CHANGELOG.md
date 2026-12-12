@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.33
+
+- Add per-torrent deletion in Downloads with an option to delete downloaded files.
+
 ## 0.1.32
 
 - Add provider icons and links to Discover rating tiles, and enlarge cast portraits.

@@ -124,6 +124,7 @@ const paths={
   pause:'<path d="M8 5v14M16 5v14"/>',
   play:'<path d="m8 4 12 8-12 8Z"/>',
   close:'<path d="m6 6 12 12M6 18 18 6"/>',
+  trash:'<path d="M3 6h18M9 6V3h6v3m4 0-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6m5 4v7m4-7v7"/>',
   server:'<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M12 6.5h5m-5 11h5"/>',
   queue:'<path d="M5 5h14M5 11h14M5 17h8m4-2 4 3-4 3"/>',
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',

@@ -739,9 +739,48 @@ test("the production card hides write controls for viewers",async()=>{
   try{
     card._hass.setRole("viewer");card._nav("qbittorrent");
     assert.equal(card.shadowRoot.innerHTML.includes('data-action="torrent"'),false);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="review-torrent-delete"/);
     card._nav("prowlarr");assert.equal(card.shadowRoot.innerHTML.includes('data-action="feed-grab"'),false);
     assert.match(card.shadowRoot.innerHTML, /data-action="feed-copy-title" data-title="Dune: Part Two"/);
   }finally{card.disconnectedCallback();}
+});
+
+test("Downloads confirms deletion of a single torrent and keeps its files unless selected", async () => {
+  const card = await connectedCard();
+  const writes = [];
+  const callWS = card._hass.callWS.bind(card._hass);
+  const click = (action, hash) => card._click({target: {closest: () => ({dataset: {action, hash}})}});
+  card._hass.callWS = async message => {
+    if (message.action === "delete_torrent") writes.push(message);
+    return callWS(message);
+  };
+  try {
+    card._nav("qbittorrent");
+    const {torrents} = card._serviceData("qbittorrent");
+    const [first, second] = torrents;
+    assert.match(card.shadowRoot.innerHTML, /data-action="review-torrent-delete"/);
+    click("review-torrent-delete", first.hash);
+    assert.match(card.shadowRoot.innerHTML, /Downloaded files will stay on disk/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-change="torrent-delete-files" checked/);
+    click("close-dialog");
+    assert.equal(writes.length, 0);
+    assert.equal(card._serviceData("qbittorrent").counts.all, torrents.length);
+
+    click("review-torrent-delete", first.hash);
+    await click("confirm-torrent-delete");
+    assert.equal(card._dialog, null);
+    assert.match(card.shadowRoot.innerHTML, /Downloaded files kept/);
+    assert.equal(card._serviceData("qbittorrent").counts.all, torrents.length - 1);
+    assert.equal(card._serviceData("qbittorrent").torrents[0].hash, second.hash);
+
+    click("review-torrent-delete", second.hash);
+    card._change({target: {dataset: {change: "torrent-delete-files"}, checked: true}});
+    assert.match(card.shadowRoot.innerHTML, /Delete torrent and files/);
+    await click("confirm-torrent-delete");
+    assert.deepEqual(writes.map(({torrent_hash, delete_files}) => [torrent_hash, delete_files]),
+      [[first.hash, false], [second.hash, true]]);
+    assert.equal(card._serviceData("qbittorrent").counts.all, torrents.length - 2);
+  } finally { card.disconnectedCallback(); }
 });
 
 test("Copy title writes the release's clean name and confirms success", async () => {

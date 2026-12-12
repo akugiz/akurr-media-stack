@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from base64 import b64encode
 import json
+import re
 from typing import Any
 from urllib.parse import quote, urlsplit
 from uuid import UUID
@@ -12,7 +13,7 @@ from uuid import UUID
 from aiohttp import ClientError
 
 from . import jellyfin_library
-from .const import VERSION
+from .const import TORRENT_HASH_PATTERN, VERSION
 from .models import media_result, seerr_details, seerr_ratings
 from .playback import HISTORY_LIMIT, history_rows, session_row
 
@@ -204,6 +205,13 @@ class QbitClient(JsonClient):
         modern = self.version.lstrip("v").split(".")[0].isdigit() and int(self.version.lstrip("v").split(".")[0]) >= 5
         path = ("stop" if action == "pause" else "start") if modern else ("pause" if action == "pause" else "resume")
         await self.request("POST", f"torrents/{path}", form={"hashes": torrent_hash}, raw=True)
+
+    async def delete_torrent(self, torrent_hash: str, *, delete_files: bool = False):
+        if not re.fullmatch(TORRENT_HASH_PATTERN, torrent_hash):
+            raise MediaError("Select one torrent to delete.")
+        await self.request("POST", "torrents/delete", form={
+            "hashes": torrent_hash, "deleteFiles": "true" if delete_files is True else "false",
+        }, raw=True)
 
 
 class SeerrClient(JsonClient):

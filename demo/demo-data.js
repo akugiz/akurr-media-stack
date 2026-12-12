@@ -74,7 +74,7 @@ function demoJellyfinEpisodes(show, season) {
 const now=Date.now();
 const ago=m=>new Date(now-m*60000).toISOString();
 const torrent=(n,title,progress,speed,group="downloading",category="movies")=>({hash:String(n).repeat(40),name:title,progress,size:(n+4)*GiB,downloaded:(n+4)*GiB*progress,uploaded:GiB,dlspeed:speed,upspeed:85*1024,eta:progress===1?8640000:Math.round((1-progress)*(n+4)*GiB/(speed||1)),ratio:.32*n,num_seeds:24+n*4,num_leechs:3,category,state:group==="seeding"?"uploading":group==="paused"?"stoppedDL":"downloading",group});
-const torrents=[
+const demoTorrents=[
   torrent(1,"Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.HEVC",.68,4.2*MiB),
   torrent(2,"The.Last.of.Us.S02E03.1080p.WEB.H264",.42,2.7*MiB,"downloading","tv"),
   torrent(3,"The.Wild.Robot.2024.1080p.BluRay.LT-EN",.14,1.5*MiB),
@@ -130,6 +130,7 @@ export function createDemoHass(){
     {id: "viewer", name: "Viewer", is_admin: false, is_active: true},
   ];
   const subscribers=new Set();
+  const torrents = structuredClone(demoTorrents);
   const libraries = structuredClone(demoLibraries);
   const demoMovieFiles = new Map(libraries.radarr.filter(movie => movie.has_file).map(movie => {
     const name = `${movie.title} (${movie.year}).mkv`;
@@ -323,6 +324,11 @@ export function createDemoHass(){
           const row=torrents.find(t=>t.hash===message.torrent_hash);
           row.group=message.torrent_action==="pause"?"paused":"downloading";row.state=row.group==="paused"?"stoppedDL":"downloading";
           row.dlspeed=row.group==="paused"?0:4.2*MiB;update();
+        }
+        if (message.action === "delete_torrent") {
+          const index = torrents.findIndex(torrent => torrent.hash === message.torrent_hash);
+          if (index >= 0) torrents.splice(index, 1);
+          update();
         }
         if(message.action==="request"){
           const row=[...movies,...shows].find(m=>m.id===message.media_id);

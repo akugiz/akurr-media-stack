@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.32
+    - url: /akurr/akurr-card.js?v=0.1.33
       type: module
 ```
 
@@ -63,7 +63,7 @@ tv_root_folder: /data/media/tv
 
 | Service | What to enter | Used for |
 | --- | --- | --- |
-| qBittorrent | Web UI base URL, username and password | Transfer totals, per-torrent speeds, progress, ETA, ratio, pause and resume |
+| qBittorrent | Web UI base URL, username and password | Transfer totals, per-torrent speeds, progress, ETA, ratio, pause, resume and delete |
 | Radarr | Base URL and API key from Settings → General | Movie library, missing items, queue, history, release search and grabs |
 | Sonarr | Base URL and API key from Settings → General | Series library, missing series, episode picker, queue, history and release grabs |
 | Seerr | Base URL and API key; optional numeric Seerr user ID | Popular titles, search, details, ratings, quality/folder choices, season and 4K requests |
@@ -111,7 +111,7 @@ Expand the phone notification to see the movie or series cover when it is availa
 | Page | What you can do |
 | --- | --- |
 | Overview | Transfer statistics, free space on the qBittorrent download drive, combined queue count, active transfers, recent imports and popular movies |
-| qBittorrent | Status filters, name filtering, individual speeds, progress, ETA, ratios, pause/resume and lifetime traffic totals |
+| qBittorrent | Status filters, name filtering, individual speeds, progress, ETA, ratios, pause/resume, torrent deletion and lifetime traffic totals |
 | Radarr | Activity, movie library, downloaded file paths and formats, individual file deletion, and manual release search |
 | Sonarr | Activity, series library, missing/unmonitored/upcoming views and manual release search for whole seasons or individual episodes |
 | Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
@@ -151,7 +151,9 @@ To add **Playback**, open **Akurr → Reconfigure** and select **Jellystat (Play
 
 Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **Selected users**, or **Hidden** for each tab. Use the account checkboxes to choose individual Home Assistant users. The rules apply to this card's tabs, shortcuts and Overview panels. Akurr's integration settings control who can request or manage downloads.
 
-Only Home Assistant administrators can pause or resume torrents, grab releases, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
+Only Home Assistant administrators can pause, resume or delete torrents, grab releases, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
+
+In **Downloads**, select the trash button beside a torrent and confirm its removal. The confirmation keeps downloaded files on disk by default. Select **Also delete downloaded files** to delete them through qBittorrent.
 
 Addresses and API keys stay in the integration configuration on the Home Assistant server. Browser messages contain display data and short-lived release selection tokens. Authenticated requests do not forward credentials through HTTP redirects. Public cover images are loaded from their image providers.
 
