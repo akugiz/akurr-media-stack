@@ -286,13 +286,17 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             Response(status=404),
             Response({"criticsScore": 67, "audienceScore": -1}),
             Response({"audienceScore": 88}),
+            Response({"imdb": {"criticsScore": 8.1}}),
+            Response(status=500),
         )
         client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})
         self.assertEqual(await client.title_ratings("movie", 42), {"criticsScore": 82, "audienceScore": 0, "imdbScore": 7.6})
         self.assertEqual(await client.title_ratings("movie", 43), {"criticsScore": 67})
         self.assertEqual(await client.title_ratings("tv", 44), {"audienceScore": 88})
+        self.assertEqual(await client.title_ratings("movie", 45), {"imdbScore": 8.1})
         self.assertEqual([url.split("/api/v1/", 1)[1] for _, url, _ in session.calls],
-                         ["movie/42/ratingscombined", "movie/43/ratingscombined", "movie/43/ratings", "tv/44/ratings"])
+                         ["movie/42/ratingscombined", "movie/43/ratingscombined", "movie/43/ratings", "tv/44/ratings",
+                          "movie/45/ratingscombined", "movie/45/ratings"])
 
     async def test_seerr_editor_loads_default_tv_destination_without_a_series_id(self):
         session = Session(
@@ -1076,6 +1080,41 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(show["creators"], ["Creator"])
         self.assertEqual(show["certification"], "TV-14 (US)")
         self.assertEqual([url.split("/api/v1/", 1)[1] for _, url, _ in session.calls], ["movie/42", "tv/43"])
+
+    async def test_discover_radarr_ratings_use_the_exact_movie_and_return_only_valid_scores(self):
+        session = Session(
+            Response({"tmdbId": 42, "ratings": {
+                "imdb": {"value": 7.8, "votes": 200}, "tmdb": {"value": 6.9},
+                "rottenTomatoes": {"value": 0, "type": "critic"}, "metacritic": {"value": 79},
+                "trakt": {"value": 8.3}, "secret": "private-token",
+            }}),
+            Response({"tmdbId": 99, "ratings": {"imdb": {"value": 8.9}}}),
+            Response({"tmdbId": 43, "ratings": {
+                "imdb": {"value": True}, "tmdb": {"value": 0}, "trakt": {"value": 14},
+                "rottenTomatoes": {"value": 64, "type": "user"}, "metacritic": {"value": -1},
+            }}),
+            Response({"tmdbId": 44, "ratings": {"rottenTomatoes": {"value": 75}}}),
+            Response(status=404),
+        )
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.clients = {"radarr": JsonClient(session, {"url": "http://radarr.test", "api_key": "secret"}, "radarr")}
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        errors, results = [], []
+        connection = SimpleNamespace(
+            user=SimpleNamespace(id="viewer", is_admin=False, is_active=True),
+            send_error=lambda *args: errors.append(args), send_result=lambda *args: results.append(args),
+        )
+        message = {"id": 1, "kind": "radarr_ratings", "entry_id": "entry-1", "media_id": 42}
+        for index, media_id in enumerate((42, 42, 43, 44, 45), start=1):
+            await COMMANDS.ws_data(hass, connection, {**message, "id": index, "media_id": media_id})
+        self.assertEqual(errors, [])
+        self.assertEqual([result for _, result in results], [
+            {"imdbScore": 7.8, "tmdbScore": 6.9, "criticsScore": 0, "metacriticScore": 79, "traktScore": 8.3},
+            {}, {"audienceScore": 64}, {"rottenTomatoesScore": 75}, {},
+        ])
+        self.assertEqual([url for _, url, _ in session.calls], ["http://radarr.test/api/v3/movie/lookup/tmdb"] * 5)
+        self.assertEqual([params["params"]["tmdbId"] for _, _, params in session.calls], [42, 42, 43, 44, 45])
+        self.assertTrue(all(method == "GET" for method, _, _ in session.calls))
 
     async def test_seerr_explore_reuses_cached_pages_and_reads_past_the_shelf(self):
         def film(media_id):

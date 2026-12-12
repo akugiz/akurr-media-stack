@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.30";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.31";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -32,6 +32,7 @@ ${cardAppearanceStyles}
 .discover-ratings>div{min-width:0;border:1px solid var(--om-line);background:var(--om-panel);border-radius:8px;padding:8px 10px}
 .discover-ratings dt{font-size:10px;line-height:1.35;color:var(--om-muted)}
 .discover-ratings dd{margin:4px 0 0;font-size:15px;font-weight:650}
+.discover-rating-status{margin:8px 0 0;font-size:11px;color:var(--om-muted)}
 .discover-cast{margin-top:16px}
 .discover-cast h4{margin:0 0 8px;font-size:13px;font-weight:650}
 .discover-cast ul{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;list-style:none;padding:0;margin:0}

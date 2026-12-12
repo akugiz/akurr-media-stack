@@ -166,6 +166,27 @@ def seerr_ratings(rt, imdb=None):
     return ratings
 
 
+def radarr_ratings(raw):
+    if not isinstance(raw, dict):
+        return {}
+    ratings = {}
+    for source, key, maximum in (
+        ("imdb", "imdbScore", 10), ("tmdb", "tmdbScore", 10),
+        ("trakt", "traktScore", 10), ("metacritic", "metacriticScore", 100),
+    ):
+        record = raw.get(source)
+        if isinstance(record, dict):
+            score = _media_score(record.get("value"), maximum)
+            if score is not None and (maximum == 100 or score > 0):
+                ratings[key] = score
+    tomatoes = raw.get("rottenTomatoes")
+    if isinstance(tomatoes, dict) and (score := _media_score(tomatoes.get("value"), 100)) is not None:
+        kind = _detail_text(tomatoes.get("type")).lower()
+        key = {"critic": "criticsScore", "user": "audienceScore"}.get(kind, "rottenTomatoesScore")
+        ratings[key] = score
+    return ratings
+
+
 def torrent_group(row):
     state = row.get("state") or ""
     if state in ("error", "missingFiles", "unknown"):

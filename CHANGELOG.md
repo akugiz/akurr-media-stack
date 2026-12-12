@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.31
+
+- Use Radarr movie metadata to fill in additional Discover ratings, including IMDb, Rotten Tomatoes, Metacritic, and Trakt.
+
 ## 0.1.30
 
 - Add runtime, genres, cast, credits, age ratings, and separate rating sources to Discover title details.

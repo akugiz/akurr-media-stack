@@ -93,6 +93,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("entry_id"): str,
     vol.Required("kind"): vol.In((
         "library", "movie_files", "radarr_replacement_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
+        "radarr_ratings",
         "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
     )),
@@ -203,6 +204,8 @@ async def ws_data(hass, connection, msg):
         elif kind == "seerr_details":
             country = getattr(getattr(hass, "config", None), "country", None)
             result = await coordinator.client("seerr").title_details(msg["media_type"], msg["media_id"], country)
+        elif kind == "radarr_ratings":
+            result = await manager.movie_ratings(coordinator.client("radarr"), msg["media_id"])
         elif kind == "releases":
             result = await coordinator.selections.search(
                 coordinator.client(msg["service"]), msg.get("media_id"),

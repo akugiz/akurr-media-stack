@@ -1,4 +1,4 @@
-import {empty, esc, eta, poster, safeUrl} from "./helpers.js?v=0.1.30";
+import {empty, esc, eta, poster, safeUrl} from "./helpers.js?v=0.1.31";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {
@@ -101,8 +101,32 @@ export function renderExplore({type, filters, filtersOpen, catalogues, page: req
     ${pager}`;
 }
 
+function renderDiscoverRatings(dialog) {
+  const {row, details = {}} = dialog;
+  const ratings = {...dialog.radarrRatings, ...dialog.ratings};
+  const tmdb = Number(details.tmdb_score || row.rating || ratings.tmdbScore);
+  const hasTomatoesSplit = Number.isFinite(ratings.criticsScore) || Number.isFinite(ratings.audienceScore);
+  const hasTomatoes = hasTomatoesSplit || Number.isFinite(ratings.rottenTomatoesScore);
+  const scores = [
+    ["TMDB", 0 < tmdb && tmdb <= 10 && `${tmdb.toFixed(1)}/10`],
+    ["IMDb", Number.isFinite(ratings.imdbScore) && `${ratings.imdbScore.toFixed(1)}/10`],
+    ["Rotten Tomatoes critics", Number.isFinite(ratings.criticsScore) && `${Math.round(ratings.criticsScore)}%`],
+    ["Rotten Tomatoes audience", Number.isFinite(ratings.audienceScore) && `${Math.round(ratings.audienceScore)}%`],
+    ["Rotten Tomatoes", !hasTomatoesSplit && hasTomatoes && `${Math.round(ratings.rottenTomatoesScore)}%`],
+    ["Metacritic", Number.isFinite(ratings.metacriticScore) && `${Math.round(ratings.metacriticScore)}/100`],
+    ["Trakt", Number.isFinite(ratings.traktScore) && `${ratings.traktScore.toFixed(1)}/10`],
+  ].filter(([, value]) => value);
+  const status = dialog.ratingsLoading ? "Checking ratings…" :
+    !hasTomatoes && !Number.isFinite(ratings.imdbScore) ? "IMDb and Rotten Tomatoes scores unavailable for this title." : "";
+  return `<div data-live-key="discover-rating-panel">
+    ${scores.length ? `<dl class="discover-ratings" aria-label="Ratings">${scores.map(([name, value]) =>
+      `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
+    ${status ? `<p class="discover-rating-status" role="status">${status}</p>` : ""}
+  </div>`;
+}
+
 export function renderDiscoverDetails(dialog, {label, tone}) {
-  const {row, details = {}, ratings = {}} = dialog;
+  const {row, details = {}} = dialog;
   const tv = row.media_type === "tv";
   const episodeMinutes = details.episode_minutes || [];
   const episodeRange = episodeMinutes.length > 1 ? `${episodeMinutes[0]}–${episodeMinutes.at(-1)}` : episodeMinutes[0];
@@ -119,13 +143,6 @@ export function renderDiscoverDetails(dialog, {label, tone}) {
     [tv ? "Created by" : "Directed by", (tv ? details.creators : details.directors)?.join(", ")],
     ["Series length", seriesLength],
   ].filter(([, value]) => value);
-  const tmdb = Number(details.tmdb_score || row.rating);
-  const scores = [
-    ["TMDB", 0 < tmdb && tmdb <= 10 && `${tmdb.toFixed(1)}/10`],
-    ["IMDb", Number.isFinite(ratings.imdbScore) && `${ratings.imdbScore.toFixed(1)}/10`],
-    ["Rotten Tomatoes critics", Number.isFinite(ratings.criticsScore) && `${Math.round(ratings.criticsScore)}%`],
-    ["Rotten Tomatoes audience", Number.isFinite(ratings.audienceScore) && `${Math.round(ratings.audienceScore)}%`],
-  ].filter(([, value]) => value);
   const cast = details.cast || [];
   return `<section class="discover-details" data-live-key="discover-details" aria-label="Title details">
     <div class="media-detail discover-title-summary">${poster(row)}<div class="detail-copy">
@@ -136,8 +153,7 @@ export function renderDiscoverDetails(dialog, {label, tone}) {
     ${dialog.detailsLoading ? '<p class="discover-label" role="status">Loading title details…</p>' :
       dialog.detailsError ? '<p class="discover-label" role="status">Extra title details are unavailable.</p>' : ""}
     ${info.length ? `<dl class="movie-file-info discover-facts">${info.map(([name, value]) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
-    ${scores.length ? `<dl class="discover-ratings" aria-label="Ratings">${scores.map(([name, value]) =>
-      `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
+    ${renderDiscoverRatings(dialog)}
     ${cast.length ? `<section class="discover-cast" aria-label="Cast"><h4>Cast</h4>
       <ul>${cast.map(({name, character, portrait}) => {
         const image = safeUrl(portrait);

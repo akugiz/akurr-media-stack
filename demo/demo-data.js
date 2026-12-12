@@ -267,6 +267,8 @@ export function createDemoHass(){
         if (message.kind === "ratings") return {
           criticsScore: 91, audienceScore: 94, ...(message.media_id === 693134 ? {imdbScore: 8.5} : {}),
         };
+        if (message.kind === "radarr_ratings") return message.media_id === 693134
+          ? {imdbScore: 8.4, criticsScore: 92, metacriticScore: 79, traktScore: 8.3} : {};
         if(message.kind==="episodes")return structuredClone(demoEpisodes);
         if (message.kind === "radarr_replacement_imports") {
           const item = demoReplacementImports.get(message.media_id);

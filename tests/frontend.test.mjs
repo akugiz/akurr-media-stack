@@ -844,6 +844,43 @@ test("Discover loads movie and TV metadata independently of request options", as
   }
 });
 
+test("Discover displays Radarr movie ratings independently and prefers Seerr for overlapping scores", async () => {
+  const card = await connectedCard();
+  const movie = card._serviceData("seerr").movies[0];
+  const seerr = Promise.withResolvers();
+  const callWS = card._hass.callWS;
+  const html = () => card.shadowRoot.innerHTML;
+  card._hass.callWS = message => {
+    if (message.kind === "ratings" && message.media_id === movie.id) return seerr.promise;
+    if (message.kind === "radarr_ratings" && message.media_id === movie.id) {
+      return Promise.resolve({imdbScore: 7.6, tmdbScore: 7.4, audienceScore: 86, metacriticScore: 79, traktScore: 8.3});
+    }
+    if (message.kind === "ratings" || message.kind === "radarr_ratings") return Promise.reject(new Error("Service unavailable"));
+    return callWS(message);
+  };
+  try {
+    const opening = card._openMedia(movie);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(html(), /Checking ratings/);
+    assert.match(html(), /IMDb<\/dt><dd>7\.6\/10/);
+    assert.match(html(), /Metacritic<\/dt><dd>79\/100/);
+    assert.match(html(), /Trakt<\/dt><dd>8\.3\/10/);
+    assert.match(html(), /TMDB<\/dt><dd>8\.2\/10/);
+    seerr.resolve({imdbScore: 8.2, criticsScore: 90});
+    await opening;
+    assert.match(html(), /IMDb<\/dt><dd>8\.2\/10/);
+    assert.match(html(), /Rotten Tomatoes audience<\/dt><dd>86%/);
+    assert.match(html(), /Rotten Tomatoes critics<\/dt><dd>90%/);
+    assert.doesNotMatch(html(), /Checking ratings/);
+    await card._openMedia(card._serviceData("seerr").movies[1]);
+    assert.match(html(), /TMDB<\/dt><dd>8\.5\/10/);
+    assert.match(html(), /IMDb and Rotten Tomatoes scores unavailable for this title/);
+    assert.doesNotMatch(html(), /Metacritic<\/dt>/);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("Explore opens a filterable mixed grid and returns to both Discover shelves", async () => {
   const card = await connectedCard();
   card.setConfig({explore_page_size: 24});

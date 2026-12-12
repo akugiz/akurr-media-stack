@@ -10,7 +10,7 @@ import secrets
 from time import monotonic
 
 from .api import MediaError
-from .models import activity_row, download_percent, poster_url
+from .models import activity_row, download_percent, poster_url, radarr_ratings
 
 
 def _movie_queue_progress(records):
@@ -130,6 +130,18 @@ async def movie_files(client, movie_id):
         raise MediaError("Radarr returned an invalid movie file list.")
     return [_movie_file_details(record) for record in records if isinstance(record, dict)
             and record.get("movieId") == movie_id and type(record.get("id")) is int and record["id"] > 0]
+
+
+async def movie_ratings(client, tmdb_id):
+    try:
+        movie = await client.request("GET", "movie/lookup/tmdb", params={"tmdbId": tmdb_id}, timeout=8)
+    except MediaError as err:
+        if err.status != 404:
+            raise
+        return {}
+    if not isinstance(movie, dict) or type(movie.get("tmdbId")) is not int or movie["tmdbId"] != tmdb_id:
+        return {}
+    return radarr_ratings(movie.get("ratings"))
 
 
 async def _verify_movie_file(client, movie_id, file_id, revision):

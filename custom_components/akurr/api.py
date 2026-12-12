@@ -238,19 +238,22 @@ class SeerrClient(JsonClient):
 
     async def title_ratings(self, media_type: str, media_id: int):
         path = f"{media_type}/{media_id}/ratings"
+        ratings = {}
         if media_type == "movie":
             try:
                 combined = await self.request("GET", path + "combined", timeout=10)
             except MediaError:
                 combined = None
-            if isinstance(combined, dict) and (ratings := seerr_ratings(combined.get("rt"), combined.get("imdb"))):
-                return ratings
+            if isinstance(combined, dict):
+                ratings = seerr_ratings(combined.get("rt"), combined.get("imdb"))
+                if "criticsScore" in ratings or "audienceScore" in ratings:
+                    return ratings
         try:
-            return seerr_ratings(await self.request("GET", path, timeout=10))
+            return {**seerr_ratings(await self.request("GET", path, timeout=10)), **ratings}
         except MediaError as err:
-            if err.status != 404:
+            if err.status != 404 and not ratings:
                 raise
-            return {}
+            return ratings
 
     async def request_options(self, media_type: str, media_id: int | None = None, is_4k=False):
         seasons = []
