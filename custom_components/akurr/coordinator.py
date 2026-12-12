@@ -177,5 +177,21 @@ class AkurrCoordinator(DataUpdateCoordinator):
             if row["has_file"] and type(row["tmdb_id"]) is int and row["tmdb_id"] > 0
         })
 
+    async def _library_snapshot(self, name, *, force=False):
+        async def read():
+            records = await manager.library_records(self.client(name))
+            return records, manager.library_rows(records, name)
+
+        return await self.cached(f"{name}/library", 0 if force else 120, read)
+
     async def library(self, name, *, force=False):
-        return await self.cached(f"{name}/library", 0 if force else 120, lambda: manager.library(self.client(name)))
+        _, rows = await self._library_snapshot(name, force=force)
+        return rows
+
+    async def library_details(self, name):
+        client = self.client(name)
+        (records, _), roots = await asyncio.gather(
+            self._library_snapshot(name),
+            self.cached(f"{name}/root_folders", 120, lambda: manager.library_root_folders(client)),
+        )
+        return manager.library_details(records, name, roots)

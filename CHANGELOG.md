@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.38
+
+- Add Radarr and Sonarr category shortcuts below the view tabs, with defaults from each service's root folders.
+- Customize folder and genre shortcuts in the card editor.
+
 ## 0.1.37
 
 - Make the desktop TV player more compact and highlight direct playback.

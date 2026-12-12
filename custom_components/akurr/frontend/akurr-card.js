@@ -1,13 +1,13 @@
-import {styles} from "./styles.js?v=0.1.37";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.37";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.37";
-import {updateLiveView} from "./live-view.js?v=0.1.37";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.37";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.37";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.37";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.37";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.37";
-import "./editor.js?v=0.1.37";
+import {styles} from "./styles.js?v=0.1.38";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.38";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.38";
+import {updateLiveView} from "./live-view.js?v=0.1.38";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.38";
+import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.38";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.38";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.38";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.38";
+import "./editor.js?v=0.1.38";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -31,10 +31,11 @@ export class AkurrCard extends HTMLElement {
   static getStubConfig(){return {title:"Akurr",default_page:"overview",show_popular:true,show_service_status:true};}
   constructor(){
     super();this.attachShadow({mode:"open"});
-    this._page="overview";this._data=null;this._libraries={};this._loadingLibraries=new Set();this._libraryErrors={};
+    this._page="overview";this._data=null;this._libraries={};this._loadingLibraries=new Map();this._libraryErrors={};
     this._managerTabs={radarr:"activity",sonarr:"activity"};this._torrentFilter="all";this._torrentQuery="";this._libraryQuery="";
     this._torrentSelection = null;
     this._libraryFilters = {radarr: {}, sonarr: {}};
+    this._libraryRootFolders = {};
     this._jellyfinView = "movie";
     this._jellyfinLibraries = {movie: newJellyfinLibrary(), tv: newJellyfinLibrary("tv")};
     this._jellyfinResume = {};
@@ -114,13 +115,20 @@ export class AkurrCard extends HTMLElement {
     this._jellyfinLibraries = {movie: newJellyfinLibrary(), tv: newJellyfinLibrary("tv")};
     this._jellyfinResume = {};
     this._explore = null;
-    this._libraries={};this._libraryErrors={};this._entries=null;this._render();
+    this._libraries = {};
+    this._libraryRootFolders = {};
+    this._loadingLibraries = new Map();
+    this._libraryErrors={};this._entries=null;this._render();
     try{
       const entries=await this._hass.callWS({type:"akurr/entries"});
       if(generation!==this._generation)return;
       this._entries=entries;
       if(!entries.length)throw new Error("Add Akurr under Settings → Devices & services first.");
-      this._entryId=this._config.entry_id||this._chosenEntry||(entries.length===1?entries[0].entry_id:null);
+      const entryId = this._config.entry_id || this._chosenEntry || (entries.length === 1 ? entries[0].entry_id : null);
+      if (this._entryId !== entryId) {
+        for (const filters of Object.values(this._libraryFilters)) delete filters.rootFolder;
+      }
+      this._entryId = entryId;
       if(!this._entryId){this._connecting=false;this._render();return;}
       const unsub=await this._hass.connection.subscribeMessage(data=>{
         if(generation!==this._generation)return;
@@ -133,7 +141,7 @@ export class AkurrCard extends HTMLElement {
         }
         this._syncExploreShelfStatus();
         this._render(renderOptions);
-        if (["radarr", "sonarr"].includes(this._page) && this._managerTabs[this._page] !== "activity") {
+        if (Object.hasOwn(this._managerTabs, this._page)) {
           this._loadLibrary(this._page, false, renderOptions);
         }
       },{type:"akurr/subscribe",entry_id:this._entryId});
@@ -159,7 +167,7 @@ export class AkurrCard extends HTMLElement {
   _nav(page){
     if (!this._canSeeTab(page)) return;
     this._page=page;this._libraryQuery="";this._render();
-    if(["radarr","sonarr"].includes(page)&&this._managerTabs[page]!=="activity")this._loadLibrary(page);
+    if (Object.hasOwn(this._managerTabs, page)) this._loadLibrary(page);
   }
   _render({live = false} = {}){
     if(!this._config)return;
@@ -191,7 +199,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.37</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.38</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -655,18 +663,37 @@ export class AkurrCard extends HTMLElement {
     ${this._torrentSelectionToolbar(rows)}
     <div class="panel">${rows.length?`<div class="table-head"><span>TORRENT / PROGRESS</span><span>DOWNLOAD</span><span>UPLOAD</span><span></span></div>${rows.map(t=>this._downloadRow(t,true)).join("")}`:empty("No matching transfers","Try a different filter or start a download.","download")}</div><div class="discover-label" style="margin-top:16px">Lifetime: ↓ ${esc(bytes(qb.stats?.alltime_dl))} · ↑ ${esc(bytes(qb.stats?.alltime_ul))}</div>`;
   }
+  _managerCategories(service) {
+    return managerShortcuts(this._config[`${service}_categories`], this._libraryRootFolders[service]);
+  }
+  _selectManagerCategory(index) {
+    const service = this._page;
+    const filters = this._libraryFilters[service];
+    if (!filters) return;
+    const category = index === "all" ? {} : this._managerCategories(service)[Number(index)];
+    if (!category) return;
+    delete filters.rootFolder;
+    delete filters.genre;
+    if (category.root_folder) filters.rootFolder = category.root_folder;
+    if (category.genre) filters.genre = category.genre;
+    if (this._managerTabs[service] === "activity") this._managerTabs[service] = "library";
+    this._render({live: true});
+    return this._loadLibrary(service, false, {live: true});
+  }
   _manager(service){
     const data=this._serviceData(service),tab=this._managerTabs[service];
     const tabs={activity:"Activity",library:"Library",missing:"Missing",optional:"Unmonitored",unreleased:"Upcoming"};
     const filters = this._libraryFilters[service];
     const filtersOpen = this._expandedLibraryFilters.has(service);
     const filterCount = Object.keys(filters).length;
-    const search = tab !== "activity" ? `<div class="library-search"><div class="filter-input">${icon("search")}<input data-focus="library-query" data-input="library-query" value="${esc(this._libraryQuery)}" placeholder="Filter your library…" aria-label="Filter library">${clearInputButton("Clear library filter")}</div>
+    const search = tab !== "activity" ? `<div class="library-search manager-search"><div class="filter-input">${icon("search")}<input data-focus="library-query" data-input="library-query" value="${esc(this._libraryQuery)}" placeholder="Filter your library…" aria-label="Filter library">${clearInputButton("Clear library filter")}</div>
       <button type="button" class="button library-filter-button" data-action="toggle-library-filters" aria-expanded="${filtersOpen}"${filtersOpen ? ' aria-controls="library-filters"' : ""}>Filters${filterCount ? `<span class="count-badge">${filterCount}</span>` : ""}</button></div>` : "";
-    let html=`<div class="toolbar"><div class="tabs" role="group" aria-label="Library view">${Object.entries(tabs).map(([id,label])=>`<button class="tab ${tab===id?"active":""}" data-action="manager-tab" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join("")}</div>${search}</div>`;
+    let html=`<div class="toolbar manager-switcher"><div class="tabs" role="group" aria-label="Library view">${Object.entries(tabs).map(([id,label])=>`<button class="tab ${tab===id?"active":""}" data-action="manager-tab" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join("")}</div></div>`;
+    html += renderManagerCategories(service, tab, this._managerCategories(service), filters);
     if (tab === "activity") return html + this._managerActivity(service, data);
+    html += search;
     const library = this._libraries[service] || [];
-    if (filtersOpen) html += renderLibraryFilters(library, service, filters);
+    if (filtersOpen) html += renderLibraryFilters(library, service, filters, this._libraryRootFolders[service]);
     if(this._loadingLibraries.has(service)&&!this._libraries[service])return html+empty("Loading your library…","", "refresh");
     if(this._libraryErrors[service])return html+`<div class="inline-error">${esc(this._libraryErrors[service])}</div><button class="button" data-action="reload-library">Try again</button>`;
     const viewRows = tab === "library" ? library : library.filter(row => tab === "optional" ? ["optional", "unmonitored"].includes(row.category) : row.category === tab);
@@ -701,11 +728,32 @@ export class AkurrCard extends HTMLElement {
       <div class="panel">${history?.rows?.length ? history.rows.map(row => this._activityRow(row)).join("") : empty("No history yet", "", "clock")}</div>`;
   }
   async _loadLibrary(service,force=false,renderOptions){
-    if(!this._canSeeTab(service)||this._loadingLibraries.has(service)||this._libraries[service]&&!force)return;
-    const generation=this._generation;this._loadingLibraries.add(service);delete this._libraryErrors[service];this._render(renderOptions);
-    try{const rows=await this._ws("data",{kind:"library",service});if(generation===this._generation)this._libraries[service]=rows;}
-    catch(e){if(generation===this._generation)this._libraryErrors[service]=e.message||"Could not load the library.";}
-    finally{this._loadingLibraries.delete(service);if(generation===this._generation)this._render(renderOptions);}
+    const loading = this._loadingLibraries;
+    if (!this._service(service) || !this._canSeeTab(service)) return;
+    if (loading.has(service)) return loading.get(service);
+    if (this._libraries[service] && !force) return;
+
+    const generation = this._generation;
+    const current = () => generation === this._generation && loading === this._loadingLibraries;
+    const read = async () => {
+      try {
+        const library = await this._ws("data", {kind: "library_details", service});
+        if (current()) {
+          this._libraries[service] = library.rows;
+          this._libraryRootFolders[service] = library.root_folders;
+        }
+      } catch (error) {
+        if (current()) this._libraryErrors[service] = error.message || "Could not load the library.";
+      } finally {
+        loading.delete(service);
+        if (current()) this._render(renderOptions);
+      }
+    };
+    const request = Promise.resolve().then(read);
+    loading.set(service, request);
+    delete this._libraryErrors[service];
+    this._render(renderOptions);
+    return request;
   }
   get _jellyfinLibrary() {
     return this._jellyfinLibraries[this._jellyfinView];
@@ -1467,9 +1515,9 @@ export class AkurrCard extends HTMLElement {
       this._notify(success);
       if (payload.action === "refresh") {
         this._libraries = {};
-        if (["radarr", "sonarr"].includes(this._page) && this._managerTabs[this._page] !== "activity") {
-          this._loadLibrary(this._page, true);
-        }
+        this._libraryRootFolders = {};
+        this._loadingLibraries = new Map();
+        if (Object.hasOwn(this._managerTabs, this._page)) this._loadLibrary(this._page, true);
         if (this._page === "jellyfin") {
           await Promise.all([this._loadJellyfinOptions(), this._loadJellyfinPage(this._jellyfinLibrary.page?.offset || 0)]);
         }
@@ -1503,6 +1551,7 @@ export class AkurrCard extends HTMLElement {
     else if(a==="review-torrent-delete" && !this._pending.has(`torrent:${el.dataset.hash}`))this._reviewTorrentDeletion([el.dataset.hash]);
     else if(a==="confirm-torrent-delete")return this._deleteTorrent();
     else if(a==="manager-tab"){this._managerTabs[this._page]=el.dataset.tab;this._libraryQuery="";this._render();if(el.dataset.tab!=="activity")this._loadLibrary(this._page);}
+    else if (a === "manager-category") return this._selectManagerCategory(el.dataset.category);
     else if (a === "manager-recent" && this._libraryFilters[this._page]) {
       const filters = this._libraryFilters[this._page];
       if (filters.recentlyAdded) delete filters.recentlyAdded;

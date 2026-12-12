@@ -1045,6 +1045,57 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, [item])
         self.assertEqual(results, [(1, {item: "data:image/jpeg;base64,abc"})])
 
+    async def test_manager_categories_share_the_library_and_match_configured_paths(self):
+        radarr = Session(
+            Response([
+                {"title": "Nested", "path": "/media/movies/animation/Title", "rootFolderPath": "/media/movies",
+                 "genres": ["Animation"]},
+                {"title": "Similar prefix", "path": "/media/movies2/Another title"},
+                {"title": "Other case", "path": "/media/Movies/Title"},
+            ]),
+            Response([{"path": "/media/movies"}, {"path": "/media/movies/animation/"}, {"path": "/media/movies-lt"}]),
+        )
+        sonarr = Session(
+            Response([{"title": "Series", "path": r"d:\Media\TV\Series", "genres": ["Comedy"]}]),
+            Response([{"path": r"D:\media\tv"}, {"path": r"D:\media\anime"}]),
+        )
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.clients = {
+            "radarr": JsonClient(radarr, {"url": "http://radarr.test"}, "radarr"),
+            "sonarr": JsonClient(sonarr, {"url": "http://sonarr.test"}, "sonarr"),
+        }
+        coordinator._cache, coordinator._locks = {}, {}
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        errors, results = [], {}
+        conn = SimpleNamespace(send_error=lambda *args: errors.append(args), send_result=results.__setitem__)
+        msg = {"entry_id": "entry-1", "service": "radarr"}
+        await COMMANDS.ws_data(hass, conn, {**msg, "id": 1, "kind": "library_details"})
+        await COMMANDS.ws_data(hass, conn, {**msg, "id": 2, "kind": "library_options"})
+        await COMMANDS.ws_data(hass, conn, {**msg, "id": 3, "kind": "library"})
+        await COMMANDS.ws_data(hass, conn, {**msg, "id": 4, "kind": "library_details", "service": "sonarr"})
+        self.assertEqual(errors, [])
+        self.assertEqual({row["title"]: row["root_folder"] for row in results[1]["rows"]}, {
+            "Nested": "/media/movies/animation/", "Similar prefix": "", "Other case": "",
+        })
+        self.assertEqual(results[2], {
+            "root_folders": ["/media/movies", "/media/movies-lt", "/media/movies/animation/"], "genres": ["Animation"],
+        })
+        self.assertEqual(results[3], [
+            {key: value for key, value in row.items() if key != "root_folder"} for row in results[1]["rows"]
+        ])
+        self.assertEqual(results[4]["rows"][0]["root_folder"], r"D:\media\tv")
+        self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in radarr.calls], ["movie", "rootfolder"])
+        self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in sonarr.calls], ["series", "rootfolder"])
+
+    async def test_manager_library_still_loads_if_root_folders_are_unavailable(self):
+        session = Session(Response([{"title": "Sample", "rootFolderPath": "/media/movies"}]), Response(status=403))
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.clients = {"radarr": JsonClient(session, {"url": "http://radarr.test"}, "radarr")}
+        coordinator._cache, coordinator._locks = {}, {}
+        result = await coordinator.library_details("radarr")
+        self.assertEqual(result["root_folders"], ["/media/movies"])
+        self.assertEqual(result["rows"][0]["root_folder"], "/media/movies")
+
     async def test_fast_playback_reads_share_the_session_cache_and_require_access(self):
         calls = []
 

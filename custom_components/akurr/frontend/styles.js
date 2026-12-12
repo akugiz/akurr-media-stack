@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.37";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.38";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -8,8 +8,9 @@ export const styles = `
 .resume-shelf .media-tile{align-self:start;scroll-snap-align:start}
 .resume-shelf .media-tile .track{height:3px;margin-top:5px}
 .resume-shelf .media-tile small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tabs.jellyfin-categories{max-width:100%;overflow:auto;flex-wrap:nowrap}
-.jellyfin-categories .tab{flex-shrink:0}
+.tabs.jellyfin-categories,.tabs.manager-categories{max-width:100%;overflow-x:auto;flex-wrap:nowrap}
+.jellyfin-categories .tab,.manager-categories .tab{flex-shrink:0}
+.manager-categories .tab{min-height:36px}
 .jellyfin-warning{display:flex;gap:12px;align-items:center;color:var(--om-muted);font-size:12px}
 @container(max-width:760px){}
 :host{container-type:inline-size;display:block;min-width:0;color-scheme:dark;--om-font:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-family:var(--om-font);font-size:14px;line-height:1.5;color:var(--om-text)}
@@ -109,8 +110,9 @@ input:placeholder-shown+.clear-input{display:none}
 .library-filters>.text-button{justify-self:end;min-height:37px}
 .library-filters>.text-button:disabled{opacity:.5;cursor:default}
 @container(max-width:760px){.library-search{width:100%}}
-.library-search.jellyfin-toolbar{width:min(440px,100%);margin:16px 0 12px}
-.jellyfin-toolbar>.filter-input{max-width:none}
+.library-search.jellyfin-toolbar,.library-search.manager-search{width:min(440px,100%);margin:16px 0 12px}
+.jellyfin-toolbar>.filter-input,.manager-search>.filter-input{max-width:none}
+.manager-switcher{margin-bottom:10px}
 .library-results-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:16px}
 .library-recent{margin-inline-start:auto;min-height:44px}
 .explore-back{min-height:44px;margin:0 0 12px;scroll-margin-top:16px}
