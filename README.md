@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.35
+    - url: /akurr/akurr-card.js?v=0.1.36
       type: module
 ```
 
@@ -123,7 +123,11 @@ Downloads from the release browser go to **Radarr or Sonarr**, which choose thei
 
 In **Radarr → Library**, open a movie to see its downloaded files, quality, size, video and audio details, and Radarr path. **Delete file** asks you to review the individual file before Radarr removes it. The movie stays in your library. In **Find releases**, sort by seeders or manager order and choose which indexers to show.
 
-When a movie has a download in Radarr's queue, use **Grab & replace** in **Find releases**. Review the existing download and confirm the replacement. Akurr checks that Radarr grabbed a distinct download before asking it to remove the selected queue item and its download data.
+Use **Recently added** above the Radarr and Sonarr library results to see the newest additions first with your current filters. Select it again to return to your chosen sort order.
+
+In Radarr's **Activity** queue, select **Find another release** beside a movie to search for a different version of that movie. In **Choose a release**, tap indexer buttons to filter the results and use **All** to see every indexer.
+
+Use **Grab & replace** on a release to review and replace the queued download. Akurr checks that Radarr grabbed a distinct download before asking it to remove the selected queue item and its download data.
 
 **Grab & replace** also works when you already have the movie file. Your current file stays available during the download. If Radarr holds the finished copy for review, reopen the movie and choose **Import replacement**. Confirm the finished file to submit it through Radarr's manual import.
 

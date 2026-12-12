@@ -1,4 +1,4 @@
-import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.35";
+import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.36";
 
 export function renderPlayOnTv(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
@@ -186,13 +186,14 @@ export function renderReleases(dialog, canDownload, pending, sent) {
     ${dialog.service === "sonarr" ? `<label class="field">Release type<select data-change="release-type">
       ${typeOptions.map(([id, label]) => `<option value="${id}" ${releaseType === id ? "selected" : ""}>${label}</option>`).join("")}
     </select></label>` : ""}
-    <details class="release-indexers" ${dialog.indexersOpen ? "open" : ""}>
-      <summary data-action="toggle-release-indexers">Indexers · ${selected ? `${selected.size} of ${indexers.length}` : "All"}</summary>
+    <div class="release-indexers">
+      <span class="discover-label">Indexers</span>
       <div class="release-indexer-list" role="group" aria-label="Indexers to show">
-        ${indexers.map(name => `<label class="toggle"><input type="checkbox" data-change="release-indexer" value="${esc(name)}" ${!selected || selected.has(name) ? "checked" : ""}>${esc(name)}</label>`).join("")}
-        ${selected ? `<button class="button" data-action="all-release-indexers">Show all indexers</button>` : ""}
+        <button type="button" class="button" data-action="all-release-indexers" aria-pressed="${!selected}">All</button>
+        ${indexers.map(name => `<button type="button" class="button" data-action="release-indexer" data-indexer="${esc(name)}"
+          aria-pressed="${Boolean(selected?.has(name))}">${esc(name)}</button>`).join("")}
       </div>
-    </details>
+    </div>
   </div>
   <p class="discover-label" role="status">${scope ? `${esc(scope)} · ` : ""}${resultCount} · Download through ${service}</p>
   ${results.map(({row, index}) => {

@@ -105,6 +105,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("media_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
     vol.Optional("series_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
     vol.Optional("season_number"): vol.All(int, vol.Range(min=0)),
+    vol.Optional("replace_queue_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("is_4k", default=False): bool,
     vol.Optional("poster_ids"): vol.All([vol.Match(r"^[0-9a-f]{32}$")], vol.Length(min=1, max=20)),
     vol.Optional("cached_poster_id"): vol.Match(r"^[a-f0-9]{32}$"),
@@ -210,7 +211,7 @@ async def ws_data(hass, connection, msg):
             result = await coordinator.selections.search(
                 coordinator.client(msg["service"]), msg.get("media_id"),
                 connection.user.id if permissions(coordinator, connection.user)["manage"] else None,
-                msg.get("series_id"), season_number=msg.get("season_number"),
+                msg.get("series_id"), season_number=msg.get("season_number"), replace_queue_id=msg.get("replace_queue_id"),
             )
         elif kind == "request_options":
             if not permissions(coordinator, connection.user)["request"]:

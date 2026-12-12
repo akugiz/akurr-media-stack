@@ -449,6 +449,24 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([(method, path) for method, path, _ in writes], expected)
                 self.assertFalse(session.responses)
 
+    async def test_radarr_queue_search_limits_replacement_to_the_selected_item(self):
+        candidate = {"guid": "new-release", "indexerId": 7, "title": "New release", "mappedMovieId": 42}
+        queued = {"id": 80, "movieId": 42, "title": "First download",
+                  "downloadId": "first-hash", "trackedDownloadState": "downloading"}
+        selected = {**queued, "id": 81, "title": "Selected download", "downloadId": "selected-hash"}
+        other_movie = {**queued, "id": 82, "movieId": 43}
+        session = Session(Response([candidate]), Response([queued, selected, other_movie]))
+        client = JsonClient(session, {"url": "http://radarr.test", "api_key": "test-key"}, "radarr")
+        selections = ReleaseSelections()
+        [release] = await selections.search(client, 42, "admin", replace_queue_id=81)
+        self.assertEqual(release["replace_options"], [{"id": 81, "title": "Selected download"}])
+        self.assertNotIn("replace_file", release)
+        with self.assertRaises(MediaError):
+            await selections.grab(client, release["token"], "admin", replace_queue_id=80)
+        self.assertEqual([(method, url.rsplit("/api/v3/", 1)[-1], kwargs["params"])
+                          for method, url, kwargs in session.calls],
+                         [("GET", "release", {"movieId": 42}), ("GET", "queue/details", {"movieId": 42})])
+
     async def test_radarr_existing_file_replacement_keeps_the_file_until_a_reviewed_import(self):
         candidate = {"guid": "selected-guid", "indexerId": 7, "title": "New release", "mappedMovieId": 42}
         old = {"id": 80, "movieId": 42, "path": "/library/Movie/Old.mkv", "relativePath": "Old.mkv", "size": 500}

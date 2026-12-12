@@ -145,7 +145,7 @@ export function createDemoHass(){
   const demoReplacementImports = new Map();
   const state={entry_id:"akurr-demo",title:"Akurr",services:{
     qbittorrent:{connected:true,error:null,data:{version:"v5.1.0",stats:{dl_info_speed:8.4*MiB,up_info_speed:512*1024,alltime_dl:4.2*1024**4,alltime_ul:1.6*1024**4,free_space_on_disk:1.24*1024**4},torrents}},
-    radarr:{connected:true,error:null,data:{queue:{total:2,movie_progress:{[movies[0].id]:68,[movies[2].id]:14},rows:[{...movies[0],percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},{...movies[2],percent:14,state:"downloading",quality:"Bluray-1080p"}]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
+    radarr:{connected:true,error:null,data:{queue:{total:2,movie_progress:{[movies[0].id]:68,[movies[2].id]:14},rows:[{...movies[0],media_id:1,percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},{...movies[2],media_id:3,percent:14,state:"downloading",quality:"Bluray-1080p"}]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
     sonarr:{connected:true,error:null,data:{queue:{total:1,rows:[{...shows[1],percent:42,state:"downloading",episode:"S02E03",quality:"WEB-1080p",eta:"00:09:00"}]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
     seerr:{connected:true,error:null,data:{movies,tv:shows,requests:[]}},
     jellyfin:{connected:true,error:null,data:{}},
@@ -279,8 +279,9 @@ export function createDemoHass(){
         if (message.kind === "releases") {
           if (message.service === "sonarr") return structuredClone(demoSonarrReleases(message));
           const movie = libraries.radarr.find(item => item.id === message.media_id);
-          const queued = state.services.radarr.data.queue.rows.find(row => row.id === movie?.tmdb_id);
-          const current = demoMovieFiles.get(message.media_id)?.[0];
+          const queued = state.services.radarr.data.queue.rows.find(row =>
+            row.media_id === movie?.id && (message.replace_queue_id == null || row.id === message.replace_queue_id));
+          const current = message.replace_queue_id == null ? demoMovieFiles.get(message.media_id)?.[0] : null;
           return structuredClone(role === "admin" ? demoReleases.map(release => ({
             ...release,
             ...(queued ? {replace_options: [{id: queued.id, title: `${queued.title} · ${queued.quality}`}]} : {}),

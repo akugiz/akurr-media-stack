@@ -1,4 +1,4 @@
-import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.35";
+import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.36";
 
 const JELLYFIN_SORT_OPTIONS = [
   ["title", "Title A–Z"], ["year", "Newest release"], ["rating", "Highest rated"],
@@ -59,9 +59,9 @@ export function renderJellyfinLibrary(state, savedCategories, clearButton, {nowP
       <div class="filter-input">${icon("search")}<input type="text" data-input="jellyfin-query" data-focus="jellyfin-query" aria-label="Search Jellyfin ${labels.search}" placeholder="Search ${labels.search}…" maxlength="200" value="${esc(state.query)}">${clearButton}</div>
       <button type="button" class="button library-filter-button" data-action="toggle-jellyfin-filters" aria-expanded="${state.filtersOpen}"${state.filtersOpen ? ' aria-controls="jellyfin-filters"' : ""}>Filters${filterCount ? `<span class="count-badge">${filterCount}</span>` : ""}</button>
     </div>${filters}
-    <div class="jellyfin-results-toolbar" data-live-key="jellyfin-results-toolbar">
+    <div class="library-results-toolbar" data-live-key="jellyfin-results-toolbar">
       <span class="discover-label" role="status">${count}</span>
-      <button type="button" class="button jellyfin-recent" data-action="jellyfin-recent" aria-pressed="${state.recentlyAdded}">${icon("clock")}Recently added</button>
+      <button type="button" class="button library-recent" data-action="jellyfin-recent" aria-pressed="${state.recentlyAdded}">${icon("clock")}Recently added</button>
     </div>`;
   const reload = `<button class="button" data-action="jellyfin-retry">Reload library</button>`;
   const optionWarning = state.optionsError ? `<div class="jellyfin-warning" role="status">${esc(state.optionsError)} ${reload}</div>` : "";

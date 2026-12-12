@@ -734,6 +734,31 @@ test("year and added-date sorting handles older library data without reordering 
   assert.equal(rows[0].title, "A title without dates");
 });
 
+test("Recently added applies to Radarr and Sonarr and restores the chosen sort", async () => {
+  const card = await connectedCard();
+  const click = action => card._click({target: {closest: () => ({dataset: {action}})}});
+  const titles = () => card._visibleLibrary.map(row => row.title);
+  try {
+    for (const service of ["radarr", "sonarr"]) {
+      card._libraries[service] = [
+        {id: 1, title: "Older addition", year: 2020, added: "2026-01-03T00:00:00Z"},
+        {id: 2, title: "Newer addition", year: 2026, added: "2026-12-03T00:00:00Z"},
+      ];
+      card._managerTabs[service] = "library";
+      card._nav(service);
+      card._change({target: {dataset: {change: "library-filter", filter: "sort"}, value: "year-asc"}});
+      assert.deepEqual(titles(), ["Older addition", "Newer addition"]);
+      click("manager-recent");
+      assert.match(card.shadowRoot.innerHTML, /data-action="manager-recent" aria-pressed="true"/);
+      assert.deepEqual(titles(), ["Newer addition", "Older addition"]);
+      click("manager-recent");
+      assert.match(card.shadowRoot.innerHTML, /data-action="manager-recent" aria-pressed="false"/);
+      assert.deepEqual(titles(), ["Older addition", "Newer addition"]);
+      assert.equal(card._libraryFilters[service].sort, "year-asc");
+    }
+  } finally { card.disconnectedCallback(); }
+});
+
 test("the production card hides write controls for viewers",async()=>{
   const card=await connectedCard();
   try{
@@ -741,6 +766,7 @@ test("the production card hides write controls for viewers",async()=>{
     assert.equal(card.shadowRoot.innerHTML.includes('data-action="torrent"'),false);
     assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="review-torrent-delete"/);
     assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="toggle-torrent-selection"/);
+    card._nav("radarr");assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="find-queue-releases"/);
     card._nav("prowlarr");assert.equal(card.shadowRoot.innerHTML.includes('data-action="feed-grab"'),false);
     assert.match(card.shadowRoot.innerHTML, /data-action="feed-copy-title" data-title="Dune: Part Two"/);
   }finally{card.disconnectedCallback();}
@@ -1538,6 +1564,48 @@ test("Radarr reviews the selected queue item and reports an incomplete replaceme
     assert.equal(actions[0].replace_queue_id, 83);
     assert.match(card.shadowRoot.innerHTML, /Check Activity to confirm the replacement/);
     assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="confirm-release-replace"/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Radarr Activity opens a replacement search for the selected queue item", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const messages = [];
+  const callWS = card._hass.callWS;
+  card._hass.callWS = async message => {
+    if (message.kind === "releases" || message.action === "grab") messages.push(message);
+    const result = await callWS(message);
+    return message.kind === "releases" ? result.map((row, index) => ({
+      ...row, indexer: index === 0 ? "First indexer" : "Second indexer",
+    })) : result;
+  };
+  try {
+    card._nav("radarr");
+    const [queued] = card._serviceData("radarr").queue.rows;
+    assert.match(card.shadowRoot.innerHTML, /data-action="find-queue-releases"/);
+    await click("find-queue-releases", {queueId: String(queued.id)});
+    assert.deepEqual(messages[0], {
+      type: "akurr/data", entry_id: "akurr-demo", kind: "releases", service: "radarr",
+      media_id: queued.media_id, replace_queue_id: queued.id,
+    });
+    assert.match(card.shadowRoot.innerHTML, /Back to download queue/);
+    assert.match(card.shadowRoot.innerHTML, /data-indexer="First indexer"\s+aria-pressed="false"/);
+    click("release-indexer", {indexer: "First indexer"});
+    assert.match(card.shadowRoot.innerHTML, /data-indexer="First indexer"\s+aria-pressed="true"/);
+    assert.match(card.shadowRoot.innerHTML, /1 of 3 releases/);
+    click("release-indexer", {indexer: "Second indexer"});
+    assert.match(card.shadowRoot.innerHTML, /data-indexer="Second indexer"\s+aria-pressed="true"/);
+    click("all-release-indexers");
+    assert.equal(card._dialog.releaseIndexers, null);
+    click("review-release-replace", {index: "0"});
+    assert.match(card.shadowRoot.innerHTML, /Replace queued download/);
+    assert.equal(messages.length, 1);
+    await click("confirm-release-replace");
+    assert.equal(messages[1].replace_queue_id, queued.id);
+    assert.equal(messages[1].replace_file_id, undefined);
+    assert.match(card.shadowRoot.innerHTML, /Replacement sent to Radarr/);
+    click("close-dialog");
+    assert.equal(card._managerTabs.radarr, "activity");
   } finally { card.disconnectedCallback(); }
 });
 

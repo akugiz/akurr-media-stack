@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.35";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.36";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -77,17 +77,19 @@ dialog.torrent-delete-dialog{width:min(440px,calc(100vw - 20px))}
 .torrent-delete-confirmation p{color:var(--om-muted);font-size:12px;margin:0}
 .torrent-delete-confirmation .button{min-height:44px}
 .torrent-delete-confirmation .button.danger{white-space:normal}
+.queue-row-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;padding:0;border:0}
+.queue-release-button{grid-column:4}
 @container(max-width:480px){
+  .queue-release-button{grid-column:2/-1;justify-self:end;min-height:44px}
   .torrent-selection-toolbar .button{min-height:44px;padding-inline:10px}
   .torrent-actions{flex-direction:column;gap:4px}
   .torrent-actions .icon-button{width:44px;height:44px}
 }
 .release-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:13px;margin:0 0 13px}
-.release-indexers{min-width:0;font-size:12px;color:var(--om-text)}
-.release-indexers summary{cursor:pointer;background:var(--om-panel);border:1px solid var(--om-line);border-radius:8px;padding:10px;overflow-wrap:anywhere}
-.release-indexer-list{display:grid;gap:10px;padding:10px;margin-top:6px;max-height:210px;overflow:auto;background:var(--om-panel);border:1px solid var(--om-line);border-radius:8px}
-.release-indexer-list .toggle{min-width:0;overflow-wrap:anywhere}.release-indexer-list .toggle input{flex-shrink:0}
-.release-indexer-list .button{justify-self:start}
+.release-indexers{grid-column:1/-1;min-width:0}
+.release-indexer-list{display:flex;flex-wrap:wrap;gap:7px;margin-top:6px;padding:3px;max-height:190px;overflow:auto}
+.release-indexer-list .button{min-height:36px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.release-indexer-list .button[aria-pressed="true"],.library-recent[aria-pressed="true"]{background:var(--om-selected);color:var(--om-selected-text);border-color:var(--om-selected-border)}
 .season-picker-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px;margin:6px 0 12px}
 .season-picker-actions .button{min-height:38px}
 @container(max-width:480px){.release-filters{grid-template-columns:minmax(0,1fr);gap:10px}.movie-file{padding:10px}}
@@ -109,9 +111,8 @@ input:placeholder-shown+.clear-input{display:none}
 @container(max-width:760px){.library-search{width:100%}}
 .library-search.jellyfin-toolbar{width:min(440px,100%);margin:16px 0 12px}
 .jellyfin-toolbar>.filter-input{max-width:none}
-.jellyfin-results-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:16px}
-.jellyfin-recent{margin-inline-start:auto;min-height:44px}
-.jellyfin-recent[aria-pressed="true"]{background:var(--om-selected);color:var(--om-selected-text);border-color:var(--om-selected-border)}
+.library-results-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.library-recent{margin-inline-start:auto;min-height:44px}
 .explore-back{min-height:44px;margin:0 0 12px;scroll-margin-top:16px}
 .explore-back .icon{transform:rotate(180deg)}
 .explore-toolbar{margin-bottom:12px}

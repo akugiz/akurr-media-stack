@@ -1,11 +1,10 @@
-import {esc} from "./helpers.js?v=0.1.35";
+import {esc} from "./helpers.js?v=0.1.36";
 
 const librarySortOptions = [
   ["", "Title A–Z"],
   ["title-desc", "Title Z–A"],
   ["year-desc", "Newest year"],
   ["year-asc", "Oldest year"],
-  ["recently-added", "Recently added"],
 ];
 
 function libraryYear(row) {
@@ -29,7 +28,7 @@ export function filterLibraryRows(rows, query, filters) {
     return !filters.genre || libraryGenres(row).includes(filters.genre);
   });
 
-  switch (filters.sort) {
+  switch (filters.recentlyAdded ? "recently-added" : filters.sort) {
     case "title-desc": return filtered.sort((a, b) => b.title.localeCompare(a.title, undefined, {sensitivity: "base"}));
     case "year-desc": return filtered.sort((a, b) => (libraryYear(b) || 0) - (libraryYear(a) || 0));
     case "year-asc": return filtered.sort((a, b) => (libraryYear(a) ?? Number.MAX_SAFE_INTEGER) - (libraryYear(b) ?? Number.MAX_SAFE_INTEGER));
@@ -38,8 +37,8 @@ export function filterLibraryRows(rows, query, filters) {
   }
 }
 
-function libraryFilterSelect(key, label, options, value = "") {
-  return `<label class="field">${label}<select data-change="library-filter" data-filter="${key}">${options.map(([id, name]) =>
+function libraryFilterSelect(key, label, options, value = "", disabled = false) {
+  return `<label class="field">${label}<select data-change="library-filter" data-filter="${key}"${disabled ? " disabled" : ""}>${options.map(([id, name]) =>
     `<option value="${esc(id)}" ${id === value ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>`;
 }
 
@@ -60,7 +59,7 @@ export function renderLibraryFilters(rows, service, filters) {
     ${libraryFilterSelect("monitoring", "Monitoring", [["", "All titles"], ["monitored", "Monitored"], ["unmonitored", "Unmonitored"]], filters.monitoring)}
     ${libraryFilterSelect("year", "Year", [["", "Any year"], ...[...years].sort((a, b) => b - a).map(year => [String(year), year])], filters.year)}
     ${libraryFilterSelect("genre", "Genre", [["", "Any genre"], ...[...genres].sort((a, b) => a.localeCompare(b)).map(genre => [genre, genre])], filters.genre)}
-    ${libraryFilterSelect("sort", "Sort by", librarySortOptions, filters.sort)}
+    ${libraryFilterSelect("sort", "Sort by", librarySortOptions, filters.sort, filters.recentlyAdded)}
     <button class="text-button" type="button" data-action="reset-library-filters" ${Object.keys(filters).length ? "" : "disabled"}>Reset filters</button>
   </section>`;
 }

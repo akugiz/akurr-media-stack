@@ -289,7 +289,9 @@ class ReleaseSelections:
         if len(self._imports) > 1000:
             self._imports = dict(list(self._imports.items())[-500:])
 
-    async def search(self, client, media_id, user_id, series_id=None, *, season_number=None):
+    async def search(self, client, media_id, user_id, series_id=None, *, season_number=None, replace_queue_id=None):
+        if replace_queue_id is not None and (client.service != "radarr" or type(replace_queue_id) is not int or replace_queue_id < 1):
+            raise MediaError("Choose a queued Radarr download to search.")
         if season_number is not None:
             if (client.service != "sonarr" or media_id is not None or type(series_id) is not int
                     or series_id < 1 or type(season_number) is not int or season_number < 0):
@@ -310,12 +312,15 @@ class ReleaseSelections:
                 queue = await _radarr_movie_queue(client, media_id)
             except MediaError:
                 pass  # Ordinary grabs still work if we cannot read the queue.
-            try:
-                files = await movie_files(client, media_id)
-                if len(files) == 1:
-                    current = {key: files[0][key] for key in ("id", "name", "revision")}
-            except MediaError:
-                pass  # Existing file replacement needs Radarr's current file details.
+            if replace_queue_id is not None:
+                queue = {replace_queue_id: queue[replace_queue_id]} if replace_queue_id in queue else {}
+            else:
+                try:
+                    files = await movie_files(client, media_id)
+                    if len(files) == 1:
+                        current = {key: files[0][key] for key in ("id", "name", "revision")}
+                except MediaError:
+                    pass  # Existing file replacement needs Radarr's current file details.
         self.prune()
         result = []
         for raw in rows:

@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.36
+
+- Add a Recently added button to Radarr and Sonarr library views.
+- Open a targeted replacement search from a movie in Radarr's download queue.
+- Filter the release picker using indexer buttons.
+
 ## 0.1.35
 
 - Pause and resume multiple torrents together in Downloads.
