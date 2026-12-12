@@ -740,6 +740,7 @@ test("the production card hides write controls for viewers",async()=>{
     card._hass.setRole("viewer");card._nav("qbittorrent");
     assert.equal(card.shadowRoot.innerHTML.includes('data-action="torrent"'),false);
     assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="review-torrent-delete"/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="toggle-torrent-selection"/);
     card._nav("prowlarr");assert.equal(card.shadowRoot.innerHTML.includes('data-action="feed-grab"'),false);
     assert.match(card.shadowRoot.innerHTML, /data-action="feed-copy-title" data-title="Dune: Part Two"/);
   }finally{card.disconnectedCallback();}
@@ -780,6 +781,47 @@ test("Downloads confirms deletion of a single torrent and keeps its files unless
     assert.deepEqual(writes.map(({torrent_hash, delete_files}) => [torrent_hash, delete_files]),
       [[first.hash, false], [second.hash, true]]);
     assert.equal(card._serviceData("qbittorrent").counts.all, torrents.length - 2);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Downloads reviews every selected torrent across filters and deletes the batch once", async () => {
+  const card = await connectedCard();
+  const writes = [];
+  const callWS = card._hass.callWS.bind(card._hass);
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  card._hass.callWS = async message => {
+    if (message.action === "delete_torrent") writes.push(message);
+    return callWS(message);
+  };
+  try {
+    card._nav("qbittorrent");
+    const {torrents} = card._serviceData("qbittorrent");
+    const first = torrents.find(torrent => torrent.group === "downloading");
+    const seeding = torrents.filter(torrent => torrent.group === "seeding");
+    click("toggle-torrent-selection");
+    card._change({target: {dataset: {change: "select-torrent", hash: first.hash}, checked: true}});
+    click("torrent-filter", {filter: "seeding"});
+    assert.match(card.shadowRoot.innerHTML, /1 selected · 1 hidden by filters/);
+    click("toggle-shown-torrents");
+    assert.equal(card._torrentSelection.size, 1 + seeding.length);
+    click("toggle-shown-torrents");
+    assert.deepEqual([...card._torrentSelection], [first.hash]);
+    click("toggle-shown-torrents");
+    click("review-selected-torrent-delete");
+    assert.match(card.shadowRoot.innerHTML, /aria-label="Torrents to delete"/);
+    const selected = [first, ...seeding];
+    assert.deepEqual(card._dialog.rows, selected);
+    click("close-dialog");
+    assert.deepEqual(writes, []);
+    assert.equal(card._torrentSelection.size, selected.length);
+    click("review-selected-torrent-delete");
+    await click("confirm-torrent-delete");
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].torrent_hashes, selected.map(torrent => torrent.hash));
+    assert.equal(writes[0].delete_files, false);
+    assert.equal(card._torrentSelection, null);
+    assert.deepEqual(card._serviceData("qbittorrent").torrents,
+      torrents.filter(torrent => !selected.includes(torrent)));
   } finally { card.disconnectedCallback(); }
 });
 

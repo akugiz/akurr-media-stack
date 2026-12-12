@@ -233,6 +233,7 @@ async def ws_data(hass, connection, msg):
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("torrent_action"): vol.In(("pause", "resume")),
     vol.Optional("torrent_hash"): vol.Match(TORRENT_HASH_PATTERN),
+    vol.Optional("torrent_hashes"): vol.All([vol.Match(TORRENT_HASH_PATTERN)], vol.Length(min=1)),
     vol.Optional("delete_files"): bool,
     vol.Optional("media_type"): vol.In(("movie", "tv")),
     vol.Optional("media_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
@@ -289,7 +290,8 @@ async def ws_action(hass, connection, msg):
         if action == "torrent":
             await coordinator.client("qbittorrent").control(msg["torrent_action"], msg["torrent_hash"])
         elif action == "delete_torrent":
-            await coordinator.client("qbittorrent").delete_torrent(msg["torrent_hash"], delete_files=msg.get("delete_files", False))
+            hashes = msg["torrent_hashes"] if "torrent_hashes" in msg else [msg["torrent_hash"]]
+            await coordinator.client("qbittorrent").delete_torrents(hashes, delete_files=msg.get("delete_files", False))
         elif action == "request":
             result = await coordinator.client("seerr").create_request(
                 msg["media_type"], msg["media_id"], seasons=msg["seasons"], is_4k=msg["is_4k"],

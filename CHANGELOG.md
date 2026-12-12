@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.34
+
+- Select and delete multiple torrents together in Downloads.
+
 ## 0.1.33
 
 - Add per-torrent deletion in Downloads with an option to delete downloaded files.

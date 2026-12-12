@@ -1,13 +1,13 @@
-import {styles} from "./styles.js?v=0.1.33";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.33";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty} from "./helpers.js?v=0.1.33";
-import {updateLiveView} from "./live-view.js?v=0.1.33";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.33";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.33";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.33";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.33";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.33";
-import "./editor.js?v=0.1.33";
+import {styles} from "./styles.js?v=0.1.34";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.34";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty} from "./helpers.js?v=0.1.34";
+import {updateLiveView} from "./live-view.js?v=0.1.34";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.34";
+import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.34";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.34";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.34";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.34";
+import "./editor.js?v=0.1.34";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -33,6 +33,7 @@ export class AkurrCard extends HTMLElement {
     super();this.attachShadow({mode:"open"});
     this._page="overview";this._data=null;this._libraries={};this._loadingLibraries=new Set();this._libraryErrors={};
     this._managerTabs={radarr:"activity",sonarr:"activity"};this._torrentFilter="all";this._torrentQuery="";this._libraryQuery="";
+    this._torrentSelection = null;
     this._libraryFilters = {radarr: {}, sonarr: {}};
     this._jellyfinView = "movie";
     this._jellyfinLibraries = {movie: newJellyfinLibrary(), tv: newJellyfinLibrary("tv")};
@@ -126,6 +127,10 @@ export class AkurrCard extends HTMLElement {
         const renderOptions = {live: Boolean(this._data)};
         this._data = data;
         this._error = null;
+        if (this._torrentSelection?.size && this._service("qbittorrent")?.connected) {
+          const current = new Set((this._serviceData("qbittorrent").torrents || []).map(torrent => torrent.hash));
+          for (const hash of this._torrentSelection) if (!current.has(hash)) this._torrentSelection.delete(hash);
+        }
         this._syncExploreShelfStatus();
         this._render(renderOptions);
         if (["radarr", "sonarr"].includes(this._page) && this._managerTabs[this._page] !== "activity") {
@@ -170,6 +175,7 @@ export class AkurrCard extends HTMLElement {
       this._page = page?.id;
       this._libraryQuery = "";
     }
+    if (this._page !== "qbittorrent" || !this._manage()) this._torrentSelection = null;
     const canSearch = pages.some(item => item.id === "seerr");
     if (!canSearch && (this._query || this._searching || this._searchData || this._searchError)) this._resetSearch();
     if (!canSearch) this._explore = null;
@@ -185,7 +191,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.33</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.34</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -517,8 +523,14 @@ export class AkurrCard extends HTMLElement {
     const label = paused ? "Resume" : "Pause";
     const downloadRate = esc(bytes(t.dlspeed, true));
     const uploadRate = esc(bytes(t.upspeed, true));
+    const selection = full ? this._torrentSelection : null;
     let actions = "";
-    if (this._manage()) {
+    if (selection) {
+      actions = `<label class="torrent-check">
+        <input type="checkbox" data-change="select-torrent" data-hash="${esc(t.hash)}" aria-label="Select ${name}"
+          ${selection.has(t.hash) ? "checked" : ""} ${t.hash ? "" : "disabled"}>
+      </label>`;
+    } else if (this._manage()) {
       actions = `<button type="button" class="icon-button" data-action="torrent" data-hash="${esc(t.hash)}"
         data-control="${label.toLowerCase()}" title="${label} torrent" aria-label="${label} ${name}" ${pending ? "disabled" : ""}>
         ${icon(pending ? "refresh" : paused ? "play" : "pause", pending ? "spin" : "")}</button>`;
@@ -529,7 +541,7 @@ export class AkurrCard extends HTMLElement {
             ${icon("trash")}</button></div>`;
       }
     }
-    return `<div class="download-row ${full ? "torrent-full" : ""}"${identity}>
+    return `<div class="download-row ${full ? "torrent-full" : ""}${selection?.has(t.hash) ? " torrent-selected" : ""}"${identity}>
       <div class="download-top">
         <div class="file-mark">${icon(t.category?.toLowerCase().includes("tv") ? "tv" : "film")}</div>
         <div class="download-name">
@@ -582,10 +594,46 @@ export class AkurrCard extends HTMLElement {
     const subtitle = [row.year, row.media_type === "tv" ? "TV series" : showMovieLabel ? "Movie" : ""].filter(Boolean).join(" · ");
     return `<button class="media-tile" data-action="media" data-source="${source}" data-index="${index}" title="${esc(row.title)}"><div class="tile-art" style="position:relative">${poster(row)}${Number(row.rating)>0?`<span class="rating">★ ${Math.round(row.rating*10)}%</span>`:""}${label!=="Not requested"?`<span class="tag poster-status ${tone}">${esc(label)}</span>`:""}</div><strong>${esc(row.title)}</strong><small>${esc(subtitle)}</small></button>`;
   }
+  _matchingTorrents() {
+    const query = this._torrentQuery.toLowerCase();
+    return (this._serviceData("qbittorrent").torrents || []).filter(torrent =>
+      (this._torrentFilter === "all" || torrent.group === this._torrentFilter) &&
+      String(torrent.name).toLowerCase().includes(query));
+  }
+  _torrentSelectionToolbar(rows) {
+    if (!this._manage()) return "";
+    const selection = this._torrentSelection;
+    const toggle = `<button type="button" class="button" data-action="toggle-torrent-selection" aria-pressed="${Boolean(selection)}"
+      ${!selection && !rows.some(torrent => torrent.hash) ? "disabled" : ""}>${selection ? "Done" : "Select torrents"}</button>`;
+    if (!selection) return `<div class="torrent-selection-toolbar">${toggle}</div>`;
+    const visible = rows.filter(torrent => torrent.hash);
+    const shownSelected = visible.filter(torrent => selection.has(torrent.hash)).length;
+    const hidden = selection.size - shownSelected;
+    const toggleShownLabel = shownSelected === visible.length && shownSelected ? "Deselect shown" : "Select all shown";
+    return `<div class="torrent-selection-toolbar">
+      ${toggle}
+      <button type="button" class="button" data-action="toggle-shown-torrents" ${visible.length ? "" : "disabled"}>${toggleShownLabel}</button>
+      <span class="torrent-selection-count" role="status">${selection.size} selected${hidden > 0 ? ` · ${hidden} hidden by filters` : ""}</span>
+      <button type="button" class="button danger-outline" data-action="review-selected-torrent-delete"
+        ${selection.size && this._service("qbittorrent")?.connected ? "" : "disabled"}>${icon("trash")} Delete selected</button>
+    </div>`;
+  }
+  _toggleShownTorrents() {
+    const selection = this._torrentSelection;
+    if (!selection || !this._manage()) return;
+    const shown = this._matchingTorrents().map(torrent => torrent.hash).filter(Boolean);
+    if (shown.every(hash => selection.has(hash))) {
+      for (const hash of shown) selection.delete(hash);
+    } else {
+      for (const hash of shown) selection.add(hash);
+    }
+    this._render({live: true});
+  }
   _downloads(managers){
-    const qb=this._serviceData("qbittorrent"),counts=qb.counts||{},all=qb.torrents||[];
-    const rows=all.filter(t=>(this._torrentFilter==="all"||t.group===this._torrentFilter)&&String(t.name).toLowerCase().includes(this._torrentQuery.toLowerCase()));
+    const qb=this._serviceData("qbittorrent"),counts=qb.counts||{};
+    const rows = this._matchingTorrents();
     return `${this._stats(managers)}<div class="toolbar"><div class="tabs" role="group" aria-label="Torrent filters">${["all","downloading","seeding","paused","errors"].map(f=>`<button class="tab ${this._torrentFilter===f?"active":""}" data-action="torrent-filter" data-filter="${f}" aria-pressed="${this._torrentFilter===f}">${esc(f[0].toUpperCase()+f.slice(1))}<span class="num">${counts[f]||0}</span></button>`).join("")}</div><div class="filter-input">${icon("search")}<input data-focus="torrent-query" data-input="torrent-query" value="${esc(this._torrentQuery)}" placeholder="Filter torrents…" aria-label="Filter torrents">${clearInputButton("Clear torrent filter")}</div></div>
+    ${this._torrentSelectionToolbar(rows)}
     <div class="panel">${rows.length?`<div class="table-head"><span>TORRENT / PROGRESS</span><span>DOWNLOAD</span><span>UPLOAD</span><span></span></div>${rows.map(t=>this._downloadRow(t,true)).join("")}`:empty("No matching transfers","Try a different filter or start a download.","download")}</div><div class="discover-label" style="margin-top:16px">Lifetime: ↓ ${esc(bytes(qb.stats?.alltime_dl))} · ↑ ${esc(bytes(qb.stats?.alltime_ul))}</div>`;
   }
   _manager(service){
@@ -926,10 +974,11 @@ export class AkurrCard extends HTMLElement {
   _renderDialog(){
     const d=this._dialog;
     const torrentDelete = d.kind === "torrent-delete";
-    const title = d.kind === "jellyfin-movie" ? "Jellyfin movie" : d.kind === "jellyfin-show" ? "Jellyfin series" :
+    const title = torrentDelete ? (d.rows.length === 1 ? "Delete torrent" : `Delete ${d.rows.length} torrents`) :
+      d.kind === "jellyfin-movie" ? "Jellyfin movie" : d.kind === "jellyfin-show" ? "Jellyfin series" :
       d.kind === "jellyfin-resume" ? "Continue Watching" : d.kind === "media" ? "A closer look" :
       d.kind === "episodes" ? "Choose a season or episode" : d.kind === "releases" ? "Choose a release" :
-      d.kind === "replacement-import" ? "Import replacement" : torrentDelete ? "Delete torrent" : "In your library";
+      d.kind === "replacement-import" ? "Import replacement" : "In your library";
     let body;
     switch (d.kind) {
       case "jellyfin-movie":
@@ -944,7 +993,7 @@ export class AkurrCard extends HTMLElement {
       }
       case "media": body = this._mediaDialog(d); break;
       case "library": body = this._libraryDialog(d); break;
-      case "torrent-delete": body = this._torrentDeleteDialog(d); break;
+      case "torrent-delete": body = this._torrentDeleteDialog(d, title); break;
       case "replacement-import": body = renderReplacementImports(d); break;
       case "episodes": body = renderSonarrPicker(d); break;
       default: body = this._releasesDialog(d);
@@ -954,11 +1003,13 @@ export class AkurrCard extends HTMLElement {
         aria-label="${torrentDelete ? "Close confirmation" : "Close details"}" ${torrentDelete && d.deleting ? "disabled" : ""}>${icon("close")}</button></header><div class="dialog-body">
       <div class="tv-playback" data-live-key="tv-playback">${this._tvPlaybackMarkup(d)}</div>${body}</div></dialog>`;
   }
-  _torrentDeleteDialog(dialog) {
-    const {row, deleting, deleteFiles, error} = dialog;
-    const label = deleteFiles ? "Delete torrent and files" : "Delete torrent";
+  _torrentDeleteDialog(dialog, title) {
+    const {rows, deleting, deleteFiles, error} = dialog;
+    const label = deleteFiles ? `${title} and files` : title;
+    const titles = rows.length === 1 ? `<strong>${esc(rows[0].name)}</strong>` :
+      `<ul class="torrent-delete-list" aria-label="Torrents to delete">${rows.map(row => `<li>${esc(row.name)}</li>`).join("")}</ul>`;
     return `<div class="torrent-delete-confirmation">
-      <strong>${esc(row.name)}</strong>
+      ${titles}
       <label class="toggle"><input type="checkbox" data-change="torrent-delete-files" ${deleteFiles ? "checked" : ""} ${deleting ? "disabled" : ""}> Also delete downloaded files</label>
       <p id="torrent-delete-note">${deleteFiles ? "Downloaded files will be deleted from disk." : "Downloaded files will stay on disk."}</p>
       ${error ? `<div class="inline-error" role="alert">${esc(error)}</div>` : ""}
@@ -1186,32 +1237,37 @@ export class AkurrCard extends HTMLElement {
       if (this._dialog === dialog) this._render({live: true});
     }
   }
-  _reviewTorrentDeletion(hash) {
+  _reviewTorrentDeletion(hashes) {
     const service = this._service("qbittorrent");
-    if (!hash || !this._manage() || !service?.connected || this._pending.has(`torrent:${hash}`)) return;
-    const row = service.data?.torrents?.find(torrent => torrent.hash === hash);
-    if (!row) return;
+    if (!hashes || !this._manage() || !service?.connected || this._dialog?.deleting) return;
+    const selected = new Set(hashes);
+    const rows = (service.data?.torrents || []).filter(torrent => torrent.hash && selected.has(torrent.hash));
+    if (!rows.length) return;
     this._dialogSeq++;
-    this._dialog = {kind: "torrent-delete", service: "qbittorrent", row, deleteFiles: false};
+    this._dialog = {kind: "torrent-delete", service: "qbittorrent", rows, deleteFiles: false};
     this._render({live: true});
   }
   async _deleteTorrent() {
     const dialog = this._dialog;
     if (dialog?.kind !== "torrent-delete" || dialog.deleting || !this._manage() || !this._service("qbittorrent")?.connected) return;
     const generation = this._generation;
+    const hashes = dialog.rows.map(torrent => torrent.hash);
+    const target = hashes.length === 1 ? {torrent_hash: hashes[0]} : {torrent_hashes: hashes};
+    const countLabel = hashes.length === 1 ? "Torrent" : `${hashes.length} torrents`;
     dialog.deleting = true;
     dialog.error = null;
     this._render({live: true});
     try {
-      await this._ws("action", {action: "delete_torrent", torrent_hash: dialog.row.hash, delete_files: dialog.deleteFiles});
+      await this._ws("action", {action: "delete_torrent", ...target, delete_files: dialog.deleteFiles});
       if (generation !== this._generation) return;
       if (this._dialog === dialog) {
         this._dialogSeq++;
         this._dialog = null;
+        this._torrentSelection = null;
       }
-      this._notify(dialog.deleteFiles ? "Torrent and files deleted." : "Torrent removed. Downloaded files kept.");
+      this._notify(dialog.deleteFiles ? `${countLabel} and files deleted.` : `${countLabel} removed. Downloaded files kept.`);
     } catch (error) {
-      dialog.error = error.message || "Could not delete the torrent.";
+      dialog.error = error.message || "Could not delete the selected transfers.";
     } finally {
       dialog.deleting = false;
       if (this._dialog === dialog) this._render({live: true});
@@ -1385,7 +1441,13 @@ export class AkurrCard extends HTMLElement {
     else if(a==="refresh")this._action("refresh",{action:"refresh"},"Refreshing your services.");
     else if(a==="torrent-filter"){this._torrentFilter=el.dataset.filter;this._render();}
     else if(a==="torrent")this._action(`torrent:${el.dataset.hash}`,{action:"torrent",torrent_action:el.dataset.control,torrent_hash:el.dataset.hash},`Torrent ${el.dataset.control==="pause"?"paused":"resumed"}.`);
-    else if(a==="review-torrent-delete")this._reviewTorrentDeletion(el.dataset.hash);
+    else if (a === "toggle-torrent-selection" && this._page === "qbittorrent" && this._manage()) {
+      this._torrentSelection = this._torrentSelection ? null : new Set();
+      this._render({live: true});
+    }
+    else if (a === "toggle-shown-torrents") this._toggleShownTorrents();
+    else if (a === "review-selected-torrent-delete") this._reviewTorrentDeletion(this._torrentSelection);
+    else if(a==="review-torrent-delete" && !this._pending.has(`torrent:${el.dataset.hash}`))this._reviewTorrentDeletion([el.dataset.hash]);
     else if(a==="confirm-torrent-delete")return this._deleteTorrent();
     else if(a==="manager-tab"){this._managerTabs[this._page]=el.dataset.tab;this._libraryQuery="";this._render();if(el.dataset.tab!=="activity")this._loadLibrary(this._page);}
     else if (a === "toggle-library-filters" && this._libraryFilters[this._page]) {
@@ -1548,6 +1610,11 @@ export class AkurrCard extends HTMLElement {
     else if(type==="lt"){this._ltOnly=el.checked;this._render();}
     else if(type==="tracker"){el.checked?this._trackerIds.add(el.value):this._trackerIds.delete(el.value);this._render();}
     else if(type==="animation-manager"){this._animationManager=el.value;this._render();}
+    else if (type === "select-torrent" && this._torrentSelection && this._manage() && el.dataset.hash) {
+      if (el.checked) this._torrentSelection.add(el.dataset.hash);
+      else this._torrentSelection.delete(el.dataset.hash);
+      this._render({live: true});
+    }
     else if (type === "torrent-delete-files" && this._dialog?.kind === "torrent-delete" && !this._dialog.deleting) {
       this._dialog.deleteFiles = el.checked;
       this._render({live: true});

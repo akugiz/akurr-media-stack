@@ -130,7 +130,7 @@ export function createDemoHass(){
     {id: "viewer", name: "Viewer", is_admin: false, is_active: true},
   ];
   const subscribers=new Set();
-  const torrents = structuredClone(demoTorrents);
+  let torrents = structuredClone(demoTorrents);
   const libraries = structuredClone(demoLibraries);
   const demoMovieFiles = new Map(libraries.radarr.filter(movie => movie.has_file).map(movie => {
     const name = `${movie.title} (${movie.year}).mkv`;
@@ -326,8 +326,9 @@ export function createDemoHass(){
           row.dlspeed=row.group==="paused"?0:4.2*MiB;update();
         }
         if (message.action === "delete_torrent") {
-          const index = torrents.findIndex(torrent => torrent.hash === message.torrent_hash);
-          if (index >= 0) torrents.splice(index, 1);
+          const hashes = new Set(message.torrent_hashes ?? [message.torrent_hash]);
+          torrents = torrents.filter(torrent => !hashes.has(torrent.hash));
+          state.services.qbittorrent.data.torrents = torrents;
           update();
         }
         if(message.action==="request"){

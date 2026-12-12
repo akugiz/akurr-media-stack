@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.33";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.34";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -59,15 +59,25 @@ ${cardAppearanceStyles}
 .button.danger{background:var(--om-danger);border-color:transparent;color:var(--om-on-danger)}
 .button.danger-outline{background:transparent;color:var(--om-danger-text);border-color:var(--om-danger-border)}
 .torrent-actions{display:flex;gap:8px;justify-self:end}
+.torrent-selection-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:-8px 0 12px}
+.torrent-selection-toolbar .button{min-height:36px}
+.torrent-selection-count{margin-inline-start:auto;color:var(--om-muted);font-size:12px}
+.torrent-selected{background:var(--om-hover)}
+.torrent-check{width:44px;height:44px;display:grid;place-items:center;justify-self:end;flex-shrink:0;cursor:pointer}
+.torrent-check input[type=checkbox]{width:19px;height:19px;cursor:pointer}
 .torrent-delete{color:var(--om-danger-text);border-color:var(--om-danger-border)}
 .torrent-delete:hover{background:var(--om-danger-bg)}
 dialog.torrent-delete-dialog{width:min(440px,calc(100vw - 20px))}
 .torrent-delete-confirmation{display:grid;gap:8px}
 .torrent-delete-confirmation strong{overflow-wrap:anywhere}
+.torrent-delete-list{margin:0;padding:8px 12px 8px 28px;max-height:min(230px,38dvh);overflow:auto;overflow-wrap:anywhere;border:1px solid var(--om-line);border-radius:8px}
+.torrent-delete-list li+li{margin-top:6px}
 .torrent-delete-confirmation .toggle{font-size:13px;color:var(--om-text);justify-self:start;min-height:44px}
 .torrent-delete-confirmation p{color:var(--om-muted);font-size:12px;margin:0}
 .torrent-delete-confirmation .button{min-height:44px}
+.torrent-delete-confirmation .button.danger{white-space:normal}
 @container(max-width:480px){
+  .torrent-selection-toolbar .button{min-height:44px;padding-inline:10px}
   .torrent-actions{flex-direction:column;gap:4px}
   .torrent-actions .icon-button{width:44px;height:44px}
 }

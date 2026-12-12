@@ -206,11 +206,12 @@ class QbitClient(JsonClient):
         path = ("stop" if action == "pause" else "start") if modern else ("pause" if action == "pause" else "resume")
         await self.request("POST", f"torrents/{path}", form={"hashes": torrent_hash}, raw=True)
 
-    async def delete_torrent(self, torrent_hash: str, *, delete_files: bool = False):
-        if not re.fullmatch(TORRENT_HASH_PATTERN, torrent_hash):
-            raise MediaError("Select one torrent to delete.")
+    async def delete_torrents(self, torrent_hashes: list[str], *, delete_files: bool = False):
+        if not torrent_hashes or any(not re.fullmatch(TORRENT_HASH_PATTERN, value) for value in torrent_hashes):
+            raise MediaError("Select valid torrents to delete.")
         await self.request("POST", "torrents/delete", form={
-            "hashes": torrent_hash, "deleteFiles": "true" if delete_files is True else "false",
+            "hashes": "|".join(dict.fromkeys(torrent_hashes)),
+            "deleteFiles": "true" if delete_files is True else "false",
         }, raw=True)
 
 
