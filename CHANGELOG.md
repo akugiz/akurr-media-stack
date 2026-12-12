@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.32
+
+- Add provider icons and links to Discover rating tiles, and enlarge cast portraits.
+
 ## 0.1.31
 
 - Use Radarr movie metadata to fill in additional Discover ratings, including IMDb, Rotten Tomatoes, Metacritic, and Trakt.

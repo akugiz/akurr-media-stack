@@ -10,7 +10,7 @@ import secrets
 from time import monotonic
 
 from .api import MediaError
-from .models import activity_row, download_percent, poster_url, radarr_ratings
+from .models import activity_row, download_percent, imdb_title_id, poster_url, radarr_ratings
 
 
 def _movie_queue_progress(records):
@@ -141,7 +141,10 @@ async def movie_ratings(client, tmdb_id):
         return {}
     if not isinstance(movie, dict) or type(movie.get("tmdbId")) is not int or movie["tmdbId"] != tmdb_id:
         return {}
-    return radarr_ratings(movie.get("ratings"))
+    ratings = radarr_ratings(movie.get("ratings"))
+    if imdb := imdb_title_id(movie.get("imdbId")):
+        ratings["imdbId"] = imdb
+    return ratings
 
 
 async def _verify_movie_file(client, movie_id, file_id, revision):

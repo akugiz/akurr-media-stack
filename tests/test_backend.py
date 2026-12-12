@@ -281,18 +281,22 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_seerr_movie_ratings_support_combined_scores_and_older_servers(self):
         session = Session(
-            Response({"rt": {"criticsScore": 82, "audienceScore": 0, "private": "secret"},
-                      "imdb": {"criticsScore": 7.6, "criticsScoreCount": 150}}),
+            Response({"rt": {"criticsScore": 82, "audienceScore": 0,
+                             "url": "https://www.rottentomatoes.com/m/example/reviews?type=user"},
+                      "imdb": {"criticsScore": 7.6, "url": "https://www.imdb.com/title/tt34375721/?ref_=x"}}),
             Response(status=404),
-            Response({"criticsScore": 67, "audienceScore": -1}),
-            Response({"audienceScore": 88}),
-            Response({"imdb": {"criticsScore": 8.1}}),
+            Response({"criticsScore": 67, "audienceScore": -1, "url": "https://rottentomatoes.com.example.test/m/wrong"}),
+            Response({"audienceScore": 88, "url": "https://www.rottentomatoes.com/tv/example/s02/"}),
+            Response({"imdb": {"criticsScore": 8.1, "url": "https://imdb.com@outside.test/title/tt34375721/"}}),
             Response(status=500),
         )
         client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})
-        self.assertEqual(await client.title_ratings("movie", 42), {"criticsScore": 82, "audienceScore": 0, "imdbScore": 7.6})
+        self.assertEqual(await client.title_ratings("movie", 42), {
+            "criticsScore": 82, "audienceScore": 0, "imdbScore": 7.6,
+            "imdbId": "tt34375721", "rottenTomatoesPath": "/m/example",
+        })
         self.assertEqual(await client.title_ratings("movie", 43), {"criticsScore": 67})
-        self.assertEqual(await client.title_ratings("tv", 44), {"audienceScore": 88})
+        self.assertEqual(await client.title_ratings("tv", 44), {"audienceScore": 88, "rottenTomatoesPath": "/tv/example/s02"})
         self.assertEqual(await client.title_ratings("movie", 45), {"imdbScore": 8.1})
         self.assertEqual([url.split("/api/v1/", 1)[1] for _, url, _ in session.calls],
                          ["movie/42/ratingscombined", "movie/43/ratingscombined", "movie/43/ratings", "tv/44/ratings",
@@ -1036,7 +1040,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
     async def test_discover_details_are_available_to_viewers_and_only_return_title_metadata(self):
         session = Session(
             Response({
-                "runtime": 108, "overview": "Full synopsis", "voteAverage": 7.4,
+                "runtime": 108, "overview": "Full synopsis", "voteAverage": 7.4, "imdbId": "tt34375721",
                 "genres": [{"name": "Drama"}, {"name": "Thriller"}, {"name": "Drama"}],
                 "credits": {
                     "cast": [None, {"name": "Actor", "character": "Role", "profilePath": "/portrait.jpg"},
@@ -1052,7 +1056,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             }),
             Response({
                 "episodeRunTime": [48, 42, 48, 0, None], "numberOfSeasons": 2, "numberOfEpisodes": 16,
-                "createdBy": [{"name": "Creator"}], "genres": [{"name": "Comedy"}],
+                "createdBy": [{"name": "Creator"}], "genres": [{"name": "Comedy"}], "externalIds": {"imdbId": "tt0903747"},
                 "contentRatings": {"results": [{"iso_3166_1": "US", "rating": "TV-14"}]},
             }),
         )
@@ -1075,20 +1079,22 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             {"name": "Another actor", "character": "", "portrait": None},
         ])
         self.assertEqual(movie["certification"], "15A (IE)")
+        self.assertEqual(movie["imdb_id"], "tt34375721")
         self.assertNotIn("private-token", json.dumps(movie))
         self.assertEqual((show["episode_minutes"], show["seasons"], show["episodes"]), ([42, 48], 2, 16))
         self.assertEqual(show["creators"], ["Creator"])
         self.assertEqual(show["certification"], "TV-14 (US)")
+        self.assertEqual(show["imdb_id"], "tt0903747")
         self.assertEqual([url.split("/api/v1/", 1)[1] for _, url, _ in session.calls], ["movie/42", "tv/43"])
 
     async def test_discover_radarr_ratings_use_the_exact_movie_and_return_only_valid_scores(self):
         session = Session(
-            Response({"tmdbId": 42, "ratings": {
+            Response({"tmdbId": 42, "imdbId": "tt34375721", "ratings": {
                 "imdb": {"value": 7.8, "votes": 200}, "tmdb": {"value": 6.9},
                 "rottenTomatoes": {"value": 0, "type": "critic"}, "metacritic": {"value": 79},
                 "trakt": {"value": 8.3}, "secret": "private-token",
             }}),
-            Response({"tmdbId": 99, "ratings": {"imdb": {"value": 8.9}}}),
+            Response({"tmdbId": 99, "imdbId": "tt15239678", "ratings": {"imdb": {"value": 8.9}}}),
             Response({"tmdbId": 43, "ratings": {
                 "imdb": {"value": True}, "tmdb": {"value": 0}, "trakt": {"value": 14},
                 "rottenTomatoes": {"value": 64, "type": "user"}, "metacritic": {"value": -1},
@@ -1109,7 +1115,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             await COMMANDS.ws_data(hass, connection, {**message, "id": index, "media_id": media_id})
         self.assertEqual(errors, [])
         self.assertEqual([result for _, result in results], [
-            {"imdbScore": 7.8, "tmdbScore": 6.9, "criticsScore": 0, "metacriticScore": 79, "traktScore": 8.3},
+            {"imdbScore": 7.8, "tmdbScore": 6.9, "criticsScore": 0, "metacriticScore": 79, "traktScore": 8.3, "imdbId": "tt34375721"},
             {}, {"audienceScore": 64}, {"rottenTomatoesScore": 75}, {},
         ])
         self.assertEqual([url for _, url, _ in session.calls], ["http://radarr.test/api/v3/movie/lookup/tmdb"] * 5)

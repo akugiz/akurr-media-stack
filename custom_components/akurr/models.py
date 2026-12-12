@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import parse_qsl, urlsplit
 
 
@@ -95,6 +96,21 @@ def _media_score(value, maximum):
     return value if type(value) in (float, int) and 0 <= value <= maximum else None
 
 
+def imdb_title_id(value):
+    return value if isinstance(value, str) and re.fullmatch(r"tt[0-9]{7,12}", value) else None
+
+
+def _rating_link_value(url, domain, pattern):
+    checked = public_url(url)
+    if not checked:
+        return None
+    parts = urlsplit(checked)
+    if parts.hostname not in (domain, f"www.{domain}"):
+        return None
+    match = re.fullmatch(pattern, parts.path)
+    return match.group(1) if match else None
+
+
 def _seerr_certification(item, media_type, country):
     ratings = item.get("contentRatings" if media_type == "tv" else "releases")
     if not isinstance(ratings, dict):
@@ -140,6 +156,12 @@ def seerr_details(item, media_type, country=None):
         "certification": _seerr_certification(item, media_type, country),
         "tmdb_score": _media_score(item.get("voteAverage"), 10),
     }
+    external_ids = item.get("externalIds")
+    imdb = imdb_title_id(item.get("imdbId"))
+    if not imdb and isinstance(external_ids, dict):
+        imdb = imdb_title_id(external_ids.get("imdbId"))
+    if imdb:
+        details["imdb_id"] = imdb
     if media_type == "tv":
         runtimes = item.get("episodeRunTime")
         runtime_values = runtimes if isinstance(runtimes, list) else []
@@ -161,8 +183,15 @@ def seerr_ratings(rt, imdb=None):
     rt = rt if isinstance(rt, dict) else {}
     ratings = {key: value for key in ("criticsScore", "audienceScore")
                if (value := _media_score(rt.get(key), 100)) is not None}
+    path = _rating_link_value(rt.get("url"), "rottentomatoes.com",
+                              r"(/(?:m|tv)/[A-Za-z0-9_-]+(?:/s[0-9]+)?)(?:/reviews)?/?")
+    if path:
+        ratings["rottenTomatoesPath"] = path
     if isinstance(imdb, dict) and (value := _media_score(imdb.get("criticsScore"), 10)):
         ratings["imdbScore"] = value
+        imdb_id = _rating_link_value(imdb.get("url"), "imdb.com", r"/title/(tt[0-9]{7,12})(?:/ratings)?/?")
+        if imdb_id:
+            ratings["imdbId"] = imdb_id
     return ratings
 
 

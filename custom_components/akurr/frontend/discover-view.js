@@ -1,4 +1,5 @@
-import {empty, esc, eta, poster, safeUrl} from "./helpers.js?v=0.1.31";
+import {empty, esc, eta, poster, safeUrl} from "./helpers.js?v=0.1.32";
+import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.32";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {
@@ -108,19 +109,24 @@ function renderDiscoverRatings(dialog) {
   const hasTomatoesSplit = Number.isFinite(ratings.criticsScore) || Number.isFinite(ratings.audienceScore);
   const hasTomatoes = hasTomatoesSplit || Number.isFinite(ratings.rottenTomatoesScore);
   const scores = [
-    ["TMDB", 0 < tmdb && tmdb <= 10 && `${tmdb.toFixed(1)}/10`],
-    ["IMDb", Number.isFinite(ratings.imdbScore) && `${ratings.imdbScore.toFixed(1)}/10`],
-    ["Rotten Tomatoes critics", Number.isFinite(ratings.criticsScore) && `${Math.round(ratings.criticsScore)}%`],
-    ["Rotten Tomatoes audience", Number.isFinite(ratings.audienceScore) && `${Math.round(ratings.audienceScore)}%`],
-    ["Rotten Tomatoes", !hasTomatoesSplit && hasTomatoes && `${Math.round(ratings.rottenTomatoesScore)}%`],
-    ["Metacritic", Number.isFinite(ratings.metacriticScore) && `${Math.round(ratings.metacriticScore)}/100`],
-    ["Trakt", Number.isFinite(ratings.traktScore) && `${ratings.traktScore.toFixed(1)}/10`],
-  ].filter(([, value]) => value);
+    ["tmdb", "TMDB", 0 < tmdb && tmdb <= 10 && `${tmdb.toFixed(1)}/10`],
+    ["imdb", "IMDb", Number.isFinite(ratings.imdbScore) && `${ratings.imdbScore.toFixed(1)}/10`],
+    ["rotten-tomatoes", "Rotten Tomatoes critics", Number.isFinite(ratings.criticsScore) && `${Math.round(ratings.criticsScore)}%`],
+    ["rotten-tomatoes", "Rotten Tomatoes audience", Number.isFinite(ratings.audienceScore) && `${Math.round(ratings.audienceScore)}%`],
+    ["rotten-tomatoes", "Rotten Tomatoes", !hasTomatoesSplit && hasTomatoes && `${Math.round(ratings.rottenTomatoesScore)}%`],
+    ["metacritic", "Metacritic", Number.isFinite(ratings.metacriticScore) && `${Math.round(ratings.metacriticScore)}/100`],
+    ["trakt", "Trakt", Number.isFinite(ratings.traktScore) && `${ratings.traktScore.toFixed(1)}/10`],
+  ].filter(([, , value]) => value);
+  const links = ratingProviderLinks(row, details, ratings);
   const status = dialog.ratingsLoading ? "Checking ratings…" :
     !hasTomatoes && !Number.isFinite(ratings.imdbScore) ? "IMDb and Rotten Tomatoes scores unavailable for this title." : "";
   return `<div data-live-key="discover-rating-panel">
-    ${scores.length ? `<dl class="discover-ratings" aria-label="Ratings">${scores.map(([name, value]) =>
-      `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
+    ${scores.length ? `<ul class="discover-ratings" aria-label="Ratings">${scores.map(([provider, name, value]) =>
+      `<li><a class="discover-rating-link" href="${esc(links[provider])}" target="_blank" rel="noopener noreferrer"
+        aria-label="${esc(`${name} ${value}, opens in a new tab`)}">
+        <span class="discover-rating-provider">${ratingProviderIcon(provider)}<span>${name}</span></span>
+        <span class="discover-rating-score"><strong>${esc(value)}</strong><span aria-hidden="true">↗</span></span>
+      </a></li>`).join("")}</ul>` : ""}
     ${status ? `<p class="discover-rating-status" role="status">${status}</p>` : ""}
   </div>`;
 }
@@ -157,7 +163,7 @@ export function renderDiscoverDetails(dialog, {label, tone}) {
     ${cast.length ? `<section class="discover-cast" aria-label="Cast"><h4>Cast</h4>
       <ul>${cast.map(({name, character, portrait}) => {
         const image = safeUrl(portrait);
-        return `<li>${image ? `<img src="${esc(image)}" alt="" width="34" height="46" loading="lazy" referrerpolicy="no-referrer">` : ""}
+        return `<li>${image ? `<img src="${esc(image)}" alt="" width="44" height="60" loading="lazy" referrerpolicy="no-referrer">` : ""}
           <div><strong>${esc(name)}</strong>${character ? `<span>${esc(character)}</span>` : ""}</div></li>`;
       }).join("")}</ul></section>` : ""}
   </section>`;

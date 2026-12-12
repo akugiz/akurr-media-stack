@@ -47,7 +47,7 @@ const demoJellyfinShows = shows.map((show, index) => {
 });
 const demoDiscoverDetails = new Map([
   [693134, {
-    genres: ["Science fiction", "Adventure"], runtime_minutes: 166, directors: ["Denis Villeneuve"], certification: "PG-13 (US)",
+    genres: ["Science fiction", "Adventure"], runtime_minutes: 166, directors: ["Denis Villeneuve"], certification: "PG-13 (US)", imdb_id: "tt15239678",
     cast: [
       {name: "Timothée Chalamet", character: "Paul Atreides"}, {name: "Zendaya", character: "Chani"},
       {name: "Rebecca Ferguson", character: "Lady Jessica"}, {name: "Javier Bardem", character: "Stilgar"},
@@ -56,7 +56,7 @@ const demoDiscoverDetails = new Map([
   }],
   [1396, {
     genres: ["Drama", "Crime"], creators: ["Vince Gilligan"], episode_minutes: [45, 50], seasons: 5, episodes: 62,
-    certification: "TV-MA (US)", cast: [
+    certification: "TV-MA (US)", imdb_id: "tt0903747", cast: [
       {name: "Bryan Cranston", character: "Walter White"}, {name: "Aaron Paul", character: "Jesse Pinkman"},
       {name: "Anna Gunn", character: "Skyler White"},
     ],
@@ -265,7 +265,8 @@ export function createDemoHass(){
         }
         if (message.kind === "seerr_details") return structuredClone(demoDiscoverDetails.get(message.media_id) || {});
         if (message.kind === "ratings") return {
-          criticsScore: 91, audienceScore: 94, ...(message.media_id === 693134 ? {imdbScore: 8.5} : {}),
+          criticsScore: 91, audienceScore: 94,
+          ...(message.media_id === 693134 ? {imdbScore: 8.5, rottenTomatoesPath: "/m/dune_part_two"} : {}),
         };
         if (message.kind === "radarr_ratings") return message.media_id === 693134
           ? {imdbScore: 8.4, criticsScore: 92, metacriticScore: 79, traktScore: 8.3} : {};

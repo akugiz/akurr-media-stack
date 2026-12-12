@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {esc,safeUrl,bytes,eta,percent,isLithuanian,feedMediaTitle,copyText,mediaStatus,PAGES} from "../custom_components/akurr/frontend/helpers.js";
 import {releaseIndexers, renderReleases, visibleReleases} from "../custom_components/akurr/frontend/library-dialogs.js";
 import {filterLibraryRows} from "../custom_components/akurr/frontend/library-filters.js";
+import {ratingProviderLinks} from "../custom_components/akurr/frontend/rating-providers.js";
 import {createDemoHass} from "../demo/demo-data.js";
 
 test("titles are escaped before entering HTML",()=>{
@@ -12,6 +13,24 @@ test("image and tracker links exclude credentials and executable URLs",()=>{
   for(const url of ["javascript:alert(1)","https://name:secret@tracker.test/a","https://tracker.test/a?apikey=secret","https://tracker.test/a?passkey=secret","//tracker.test/a"])
     assert.equal(safeUrl(url),"");
   assert.equal(safeUrl("https://torrent.ai/torrent/123"),"https://torrent.ai/torrent/123");
+});
+test("rating links use exact provider IDs or a safely encoded title search", () => {
+  const movie = {id: 42, media_type: "movie", title: "Test & Film", year: 2025};
+  const links = ratingProviderLinks(movie, {imdb_id: "tt34375721"}, {rottenTomatoesPath: "/m/test_film"});
+  assert.deepEqual(links, {
+    tmdb: "https://www.themoviedb.org/movie/42",
+    imdb: "https://www.imdb.com/title/tt34375721/ratings/",
+    "rotten-tomatoes": "https://www.rottentomatoes.com/m/test_film",
+    metacritic: "https://www.metacritic.com/search/Test%20%26%20Film/",
+    trakt: "https://trakt.tv/search/tmdb/42?id_type=movie",
+  });
+  const show = ratingProviderLinks({...movie, media_type: "tv"}, {}, {
+    imdbId: "javascript:alert(1)", rottenTomatoesPath: "//outside.test/m/test_film",
+  });
+  assert.equal(show.tmdb, "https://www.themoviedb.org/tv/42");
+  assert.equal(show.trakt, "https://trakt.tv/search/tmdb/42?id_type=show");
+  assert.equal(show.imdb, "https://www.imdb.com/find/?q=Test%20%26%20Film%202025&s=tt");
+  assert.equal(show["rotten-tomatoes"], "https://www.rottentomatoes.com/search?search=Test%20%26%20Film");
 });
 test("transfer values handle unknown, stalled and extreme measurements",()=>{
   assert.equal(bytes(undefined),"—");assert.equal(bytes(1024,true),"1 KiB/s");
@@ -816,7 +835,8 @@ test("Discover loads movie and TV metadata independently of request options", as
     assert.match(html(), /Ultra HD/);
     details.resolve({
       genres: ["Adventure", "Science fiction"], runtime_minutes: 166, directors: ["Denis Villeneuve"],
-      certification: "15A (IE)", cast: [{name: "Actor & Actor", character: "Character <one>"}],
+      certification: "15A (IE)", imdb_id: "tt15239678",
+      cast: [{name: "Actor & Actor", character: "Character <one>", portrait: "https://image.tmdb.org/t/p/w185/actor.jpg"}],
     });
     await opening;
     assert.equal(card._dialog.is4k, true);
@@ -826,9 +846,13 @@ test("Discover loads movie and TV metadata independently of request options", as
     assert.match(html(), /15A \(IE\)/);
     assert.match(html(), /Actor &amp; Actor/);
     assert.match(html(), /Character &lt;one&gt;/);
-    assert.match(html(), /TMDB<\/dt><dd>8\.2\/10/);
-    assert.match(html(), /IMDb<\/dt><dd>8\.5\/10/);
-    assert.match(html(), /Rotten Tomatoes audience<\/dt><dd>94%/);
+    assert.match(html(), /width="44" height="60"/);
+    assert.match(html(), /aria-label="TMDB 8\.2\/10, opens in a new tab"/);
+    assert.match(html(), /aria-label="IMDb 8\.5\/10, opens in a new tab"/);
+    assert.match(html(), /aria-label="Rotten Tomatoes audience 94%, opens in a new tab"/);
+    assert.match(html(), /href="https:\/\/www\.imdb\.com\/title\/tt15239678\/ratings\/" target="_blank" rel="noopener noreferrer"/);
+    assert.match(html(), /href="https:\/\/www\.rottentomatoes\.com\/m\/dune_part_two"/);
+    assert.match(html(), /discover-rating-icon--imdb/);
     card._closeDialog();
 
     card._data.permissions.request = false;
@@ -862,20 +886,20 @@ test("Discover displays Radarr movie ratings independently and prefers Seerr for
     const opening = card._openMedia(movie);
     await new Promise(resolve => setImmediate(resolve));
     assert.match(html(), /Checking ratings/);
-    assert.match(html(), /IMDb<\/dt><dd>7\.6\/10/);
-    assert.match(html(), /Metacritic<\/dt><dd>79\/100/);
-    assert.match(html(), /Trakt<\/dt><dd>8\.3\/10/);
-    assert.match(html(), /TMDB<\/dt><dd>8\.2\/10/);
+    assert.match(html(), /aria-label="IMDb 7\.6\/10, opens in a new tab"/);
+    assert.match(html(), /aria-label="Metacritic 79\/100, opens in a new tab"/);
+    assert.match(html(), /aria-label="Trakt 8\.3\/10, opens in a new tab"/);
+    assert.match(html(), /aria-label="TMDB 8\.2\/10, opens in a new tab"/);
     seerr.resolve({imdbScore: 8.2, criticsScore: 90});
     await opening;
-    assert.match(html(), /IMDb<\/dt><dd>8\.2\/10/);
-    assert.match(html(), /Rotten Tomatoes audience<\/dt><dd>86%/);
-    assert.match(html(), /Rotten Tomatoes critics<\/dt><dd>90%/);
+    assert.match(html(), /aria-label="IMDb 8\.2\/10, opens in a new tab"/);
+    assert.match(html(), /aria-label="Rotten Tomatoes audience 86%, opens in a new tab"/);
+    assert.match(html(), /aria-label="Rotten Tomatoes critics 90%, opens in a new tab"/);
     assert.doesNotMatch(html(), /Checking ratings/);
     await card._openMedia(card._serviceData("seerr").movies[1]);
-    assert.match(html(), /TMDB<\/dt><dd>8\.5\/10/);
+    assert.match(html(), /aria-label="TMDB 8\.5\/10, opens in a new tab"/);
     assert.match(html(), /IMDb and Rotten Tomatoes scores unavailable for this title/);
-    assert.doesNotMatch(html(), /Metacritic<\/dt>/);
+    assert.doesNotMatch(html(), /aria-label="Metacritic /);
   } finally {
     card.disconnectedCallback();
   }

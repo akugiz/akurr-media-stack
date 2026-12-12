@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.31
+    - url: /akurr/akurr-card.js?v=0.1.32
       type: module
 ```
 
@@ -136,6 +136,8 @@ In **Discover**, movie posters and details show **Downloaded** when Radarr has i
 Open any title in **Discover** for genres, runtime, age rating, director or creators, and up to six cast members with their roles and portraits where available. TV shows can include episode length and the number of seasons and episodes. The details label TMDB, Rotten Tomatoes critics and audience, and IMDb movie scores separately when Seerr provides them.
 
 With Radarr connected, Discover also checks its metadata for the exact movie by TMDB ID. This can fill in IMDb and Rotten Tomatoes scores and add Metacritic and Trakt scores. The lookup works for movies you have yet to add to Radarr. Each score is displayed when a provider returns it for the title.
+
+Select a rating tile to open the provider in a new tab. Direct movie and TV links use matching IDs or provider pages when available. Other tiles open the provider's title search.
 
 Select **Explore** on either popular shelf to browse a grid of Seerr's popular titles. Choose **All** to mix movies and TV shows, or use the separate media tabs. **Filters** opens status, year and sort options. Select **Back to Discover** to return to both popular shelves.
 
