@@ -1,11 +1,11 @@
-import {styles} from "./styles.js?v=0.1.24";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty} from "./helpers.js?v=0.1.24";
-import {updateLiveView} from "./live-view.js?v=0.1.24";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.24";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.24";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.24";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.24";
-import "./editor.js?v=0.1.24";
+import {styles} from "./styles.js?v=0.1.25";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty} from "./helpers.js?v=0.1.25";
+import {updateLiveView} from "./live-view.js?v=0.1.25";
+import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.25";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.25";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.25";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.25";
+import "./editor.js?v=0.1.25";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -173,7 +173,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.24</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.25</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -807,7 +807,8 @@ export class AkurrCard extends HTMLElement {
     const d=this._dialog;
     const title = d.kind === "jellyfin-movie" ? "Jellyfin movie" : d.kind === "jellyfin-show" ? "Jellyfin series" :
       d.kind === "jellyfin-resume" ? "Continue Watching" : d.kind === "media" ? "A closer look" :
-      d.kind === "episodes" ? "Choose a season or episode" : d.kind === "releases" ? "Choose a release" : "In your library";
+      d.kind === "episodes" ? "Choose a season or episode" : d.kind === "releases" ? "Choose a release" :
+      d.kind === "replacement-import" ? "Import replacement" : "In your library";
     let body;
     switch (d.kind) {
       case "jellyfin-movie":
@@ -822,6 +823,7 @@ export class AkurrCard extends HTMLElement {
       }
       case "media": body = this._mediaDialog(d); break;
       case "library": body = this._libraryDialog(d); break;
+      case "replacement-import": body = renderReplacementImports(d); break;
       case "episodes": body = renderSonarrPicker(d); break;
       default: body = this._releasesDialog(d);
     }
@@ -857,7 +859,10 @@ export class AkurrCard extends HTMLElement {
     return `<div class="media-detail">${poster(r)}<div class="detail-copy"><h3>${esc(r.title)}</h3><div class="detail-meta">${esc(r.year||"")} <span class="tag ${r.has_file?"good":""}">${r.has_file?"Downloaded":r.monitored?"Monitored":"Unmonitored"}</span></div><p>${esc(r.overview||"No overview available.")}</p>${r.episodes!=null?`<p>${r.episodes} of ${r.total_episodes} episodes downloaded · ${r.missing_episodes} missing</p>`:""}</div></div>
     ${this._tvMovieId(d) ? this._jellyfinMoviePlayback(d) : ""}
     ${d.service === "radarr" ? renderMovieFiles(d, this._manage()) : ""}
-    <div class="form-footer"><small>Downloads are handled by ${d.service === "radarr" ? "Radarr" : "Sonarr"}.</small><button class="button primary" data-action="find-library-releases" ${d.deleting ? "disabled" : ""}>${icon("search")} Find releases</button></div>`;
+    <div class="form-footer"><small>Downloads are handled by ${d.service === "radarr" ? "Radarr" : "Sonarr"}.</small><div class="release-grab-actions">
+      ${d.service === "radarr" && this._manage() && (r.has_file || d.files?.length) ? `<button class="button" data-action="open-replacement-imports" ${d.deleting ? "disabled" : ""}>Import replacement</button>` : ""}
+      <button class="button primary" data-action="find-library-releases" ${d.deleting ? "disabled" : ""}>${icon("search")} Find releases</button>
+    </div></div>`;
   }
   _releasesDialog(d){
     const html = d.picker ? '<button class="back-button" data-action="back-sonarr-picker">← Seasons and episodes</button>'
@@ -1071,8 +1076,9 @@ export class AkurrCard extends HTMLElement {
     const dialog = this._dialog;
     const row = dialog?.rows?.[index];
     if (dialog?.kind !== "releases" || dialog.service !== "radarr" || dialog.replacing || !this._manage() || !row?.token ||
-        !row.replace_options?.length || this._pending.has(row.token) || this._sent.has(row.token)) return;
-    dialog.replacement = {index, queueId: row.replace_options[0].id};
+        (!row.replace_options?.length && !row.replace_file) || this._pending.has(row.token) || this._sent.has(row.token)) return;
+    const queueId = row.replace_options?.[0]?.id ?? null;
+    dialog.replacement = {index, queueId, fileId: queueId == null ? row.replace_file?.id : null};
     this._render({live: true});
     this.shadowRoot.querySelector('[data-action="cancel-release-replace"]')?.focus({preventScroll: true});
   }
@@ -1081,20 +1087,23 @@ export class AkurrCard extends HTMLElement {
     const review = dialog?.replacement;
     const row = dialog?.rows?.[review?.index];
     if (!review || dialog.kind !== "releases" || dialog.service !== "radarr" || dialog.replacing || !this._manage() || !row?.token ||
-        !row.replace_options?.some(item => item.id === review.queueId) || this._pending.has(row.token) || this._sent.has(row.token)) return;
-    const {queueId, index} = review;
+        this._pending.has(row.token) || this._sent.has(row.token)) return;
+    const {queueId, fileId, index} = review;
+    if (fileId != null ? row.replace_file?.id !== fileId : !row.replace_options?.some(item => item.id === queueId)) return;
+    const target = fileId != null ? {replace_file_id: fileId} : {replace_queue_id: queueId};
     this._pending.add(row.token);
     dialog.replacing = true;
     review.error = null;
     this._render({live: true});
     try {
-      const result = await this._ws("action", {action: "grab", service: "radarr", token: row.token, replace_queue_id: queueId});
+      const result = await this._ws("action", {action: "grab", service: "radarr", token: row.token, ...target});
       this._sent.add(row.token);
       for (const release of dialog.rows) {
-        if (release.replace_options) release.replace_options = release.replace_options.filter(item => item.id !== queueId);
+        if (queueId != null && release.replace_options) release.replace_options = release.replace_options.filter(item => item.id !== queueId);
+        if (fileId != null && release.replace_file?.id === fileId) delete release.replace_file;
       }
       if (dialog.replacement === review) dialog.replacement = null;
-      const message = result?.warning || "Replacement sent to Radarr.";
+      const message = result?.warning || (fileId != null ? "Replacement queued in Radarr." : "Replacement sent to Radarr.");
       dialog.replacementNotice = {index, message, warning: Boolean(result?.warning)};
       if (this._dialog !== dialog) this._notify(message, Boolean(result?.warning));
     } catch (error) {
@@ -1103,6 +1112,48 @@ export class AkurrCard extends HTMLElement {
     } finally {
       dialog.replacing = false;
       this._pending.delete(row.token);
+      if (this._dialog === dialog) this._render({live: true});
+    }
+  }
+  _openReplacementImports() {
+    const movie = this._dialog;
+    if (movie?.kind !== "library" || movie.service !== "radarr" || !this._manage()) return;
+    ++this._dialogSeq;
+    this._dialog = {kind: "replacement-import", row: movie.row, service: "radarr"};
+    return this._loadReplacementImports();
+  }
+  async _loadReplacementImports() {
+    const dialog = this._dialog;
+    if (dialog?.kind !== "replacement-import" || dialog.loading || dialog.importing || !this._manage()) return;
+    dialog.loading = true;
+    dialog.selection = null;
+    dialog.choices = [];
+    dialog.error = null;
+    this._render({live: true});
+    try { dialog.choices = await this._ws("data", {kind: "radarr_replacement_imports", media_id: dialog.row.id}); }
+    catch (error) { dialog.error = error.message || "Could not check the completed download."; }
+    finally {
+      dialog.loading = false;
+      if (this._dialog === dialog) this._render({live: true});
+    }
+  }
+  async _importReplacement() {
+    const dialog = this._dialog;
+    const choice = dialog?.choices?.[dialog.selection];
+    if (dialog?.kind !== "replacement-import" || !choice || dialog.importing || !this._manage()) return;
+    dialog.importing = true;
+    dialog.error = null;
+    this._render({live: true});
+    try {
+      await this._ws("action", {action: "import_replacement", token: choice.token});
+      dialog.submitted = "Import sent to Radarr. You can follow it in Activity.";
+      if (this._dialog !== dialog) this._notify(dialog.submitted);
+    } catch (error) {
+      dialog.error = error.message || "Could not send this import to Radarr.";
+      if (this._dialog !== dialog) this._notify(dialog.error, true);
+    } finally {
+      dialog.selection = null;
+      dialog.importing = false;
       if (this._dialog === dialog) this._render({live: true});
     }
   }
@@ -1215,6 +1266,15 @@ export class AkurrCard extends HTMLElement {
     else if(a==="review-release-replace")this._reviewReleaseReplacement(Number(el.dataset.index));
     else if(a==="cancel-release-replace" && this._dialog?.replacement && !this._dialog.replacing){this._dialog.replacement=null;this._render({live:true});}
     else if(a==="confirm-release-replace")return this._replaceRelease();
+    else if(a==="open-replacement-imports")return this._openReplacementImports();
+    else if(a==="reload-replacement-imports")return this._loadReplacementImports();
+    else if(a==="review-import-replacement" && this._dialog?.kind==="replacement-import" && this._dialog.choices?.[Number(el.dataset.index)]){
+      this._dialog.selection=Number(el.dataset.index);this._render({live:true});
+    }
+    else if(a==="cancel-import-replacement" && this._dialog?.kind==="replacement-import"){
+      this._dialog.selection=null;this._render({live:true});
+    }
+    else if(a==="confirm-import-replacement")return this._importReplacement();
     else if(a==="grab-release"){const d=this._dialog,r=d?.rows?.[Number(el.dataset.index)];if(r?.token)this._action(r.token,{action:"grab",service:d.service,token:r.token},`Release sent to ${d.service}.`);}
   }
   _input(event){
@@ -1267,8 +1327,16 @@ export class AkurrCard extends HTMLElement {
       }
     } else if (this._dialog?.replacement && !this._dialog.replacing && type === "replace-queue-item") {
       const review = this._dialog.replacement;
-      const id = Number(el.value);
-      if (this._dialog.rows[review.index].replace_options?.some(item => item.id === id)) review.queueId = id;
+      const row = this._dialog.rows[review.index];
+      const queueId = Number(el.value);
+      if (row.replace_file && el.value === `file-${row.replace_file.id}`) {
+        review.fileId = row.replace_file.id;
+        review.queueId = null;
+      } else if (row.replace_options?.some(item => item.id === queueId)) {
+        review.fileId = null;
+        review.queueId = queueId;
+      }
+      this._render({live: true});
     } else if (this._dialog?.kind === "releases" && type === "release-type") {
       this._dialog.releaseType = el.value;
       this._render({live: true});

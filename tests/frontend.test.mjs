@@ -1062,6 +1062,42 @@ test("Radarr reviews the selected queue item and reports an incomplete replaceme
   } finally { card.disconnectedCallback(); }
 });
 
+test("Radarr offers replacement for a library file even when nothing is queued", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const actions = [];
+  const callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.type === "akurr/action") actions.push(message);
+    return callWS(message);
+  };
+  try {
+    await card._loadLibrary("radarr");
+    const movie = card._libraries.radarr.find(row => row.id === 2);
+    await card._openLibrary(movie, "radarr");
+    const originalName = card._dialog.files[0].name;
+    await click("find-library-releases");
+    assert.match(card.shadowRoot.innerHTML, /data-action="review-release-replace"/);
+    assert.equal(card._dialog.rows[0].replace_options, undefined);
+    await click("review-release-replace", {index: "0"});
+    assert.match(card.shadowRoot.innerHTML, /Replace library file/);
+    await click("confirm-release-replace");
+    assert.equal(actions[0].replace_file_id, 102);
+    assert.equal(actions[0].replace_queue_id, undefined);
+    assert.match(card.shadowRoot.innerHTML, /Replacement queued in Radarr/);
+
+    await card._openLibrary(movie, "radarr");
+    assert.equal(card._dialog.files[0].name, originalName);
+    await click("open-replacement-imports");
+    assert.match(card.shadowRoot.innerHTML, /Review replacement/);
+    await click("review-import-replacement", {index: "0"});
+    assert.match(card.shadowRoot.innerHTML, /Import and replace/);
+    await click("confirm-import-replacement");
+    assert.equal(actions[1].action, "import_replacement");
+    assert.match(card.shadowRoot.innerHTML, /Import sent to Radarr/);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Sonarr opens either a season-pack search or a single-episode search from the selected season", async () => {
   const card = await connectedCard();
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});

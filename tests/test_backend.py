@@ -382,7 +382,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         for case in ("success", "api failure", "stale queue", "same download", "import started", "queue removal failed"):
             with self.subTest(case=case):
                 session = Session(Response([candidate, {**candidate, "infoHash": "OLD-HASH"}]),
-                                  Response([old, other, imported]))
+                                  Response([old, other, imported]), Response([]))
                 client = JsonClient(session, {"url": "http://radarr.test", "api_key": "secret"}, "radarr")
                 selections = ReleaseSelections()
                 row, duplicate = await selections.search(client, 42, "admin")
@@ -393,7 +393,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     await selections.grab(client, row["token"], "different-user", replace_queue_id=80)
                 with self.assertRaises(MediaError):
                     await selections.grab(client, row["token"], "admin", replace_queue_id=81)
-                self.assertEqual(len(session.calls), 2)
+                self.assertEqual(len(session.calls), 3)
 
                 session.responses.append(Response([{**old, "downloadId": "other-hash"} if case == "stale queue" else old]))
                 if case != "stale queue":
@@ -421,6 +421,51 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     expected.append(("DELETE", "queue/80"))
                     self.assertEqual(writes[-1][2]["params"], {"removeFromClient": "true", "blocklist": "false", "skipRedownload": "true"})
                 self.assertEqual([(method, path) for method, path, _ in writes], expected)
+                self.assertFalse(session.responses)
+
+    async def test_radarr_existing_file_replacement_keeps_the_file_until_a_reviewed_import(self):
+        candidate = {"guid": "selected-guid", "indexerId": 7, "title": "New release", "mappedMovieId": 42}
+        old = {"id": 80, "movieId": 42, "path": "/library/Movie/Old.mkv", "relativePath": "Old.mkv", "size": 500}
+        queued = {"id": 81, "movieId": 42, "title": "New release", "downloadId": "replacement-hash",
+                  "trackedDownloadState": "importPending", "status": "completed"}
+        source = {"path": "/downloads/Movie/New.mkv", "folderName": "Movie", "size": 1000, "movie": {"id": 42},
+                  "downloadId": "replacement-hash", "quality": {"quality": {"id": 7, "name": "BluRay-1080p"}},
+                  "languages": [{"id": 1, "name": "English"}], "releaseGroup": "Test", "indexerFlags": 0,
+                  "rejections": [{"reason": "Not an upgrade for existing movie file. Existing quality: Other."}]}
+        sample = {**source, "path": "/downloads/Movie/sample.mkv", "rejections": [{"reason": "Sample"}]}
+        for stale in (False, True):
+            with self.subTest(stale=stale):
+                session = Session(Response([candidate]), Response([]), Response([old]), Response(old), Response(candidate),
+                                  Response([old]), Response([queued]), Response([sample, source]),
+                                  Response([queued]), Response([source]), Response({**old, "size": 501} if stale else old))
+                if not stale:
+                    session.responses.append(Response({"id": 73, "status": "queued"}))
+                client = JsonClient(session, {"url": "http://radarr.test", "api_key": "secret"}, "radarr")
+                selections = ReleaseSelections()
+                [row] = await selections.search(client, 42, "admin")
+                self.assertEqual(row["replace_file"], {"id": 80, "name": "Old.mkv"})
+                self.assertNotIn("replace_options", row)
+                await selections.grab(client, row["token"], "admin", replace_file_id=80)
+                self.assertEqual(session.calls[-1][:2], ("POST", "http://radarr.test/api/v3/release"))
+                [choice] = await selections.replacement_imports(client, 42, "admin")
+                self.assertEqual((choice["name"], choice["current"]), ("New.mkv", "Old.mkv"))
+                self.assertNotIn("/downloads/", json.dumps(choice))
+                with self.assertRaises(MediaError):
+                    await selections.import_replacement(client, choice["token"], "other-admin")
+                if stale:
+                    with self.assertRaisesRegex(MediaError, "movie file has changed"):
+                        await selections.import_replacement(client, choice["token"], "admin")
+                    self.assertEqual([call[0] for call in session.calls].count("POST"), 1)
+                else:
+                    await selections.import_replacement(client, choice["token"], "admin")
+                    method, url, kwargs = session.calls[-1]
+                    self.assertEqual((method, url), ("POST", "http://radarr.test/api/v3/command"))
+                    payload = kwargs["json"]
+                    self.assertEqual((payload["name"], payload["importMode"]), ("ManualImport", "copy"))
+                    self.assertEqual(payload["files"][0]["path"], source["path"])
+                    self.assertEqual(payload["files"][0]["movieId"], 42)
+                    self.assertEqual(payload["files"][0]["downloadId"], queued["downloadId"])
+                self.assertTrue(all(call[0] != "DELETE" for call in session.calls))
                 self.assertFalse(session.responses)
 
     async def test_sonarr_season_search_uses_sonarr_mapping_and_grabs_the_selected_pack(self):

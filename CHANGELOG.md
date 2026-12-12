@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.25
+
+- Show Grab & replace for movies that already have a Radarr library file. Add manual replacement import for completed downloads that Radarr holds for review.
+
 ## 0.1.24
 
 - Add Grab & replace to Radarr's release picker for movies with a queued download.

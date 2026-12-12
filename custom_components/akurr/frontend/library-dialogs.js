@@ -1,4 +1,4 @@
-import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.24";
+import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.25";
 
 export function renderPlayOnTv(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
@@ -122,20 +122,43 @@ export function visibleReleases(rows, indexers, sort, releaseType = "all") {
 }
 
 function renderReleaseReplacement(row, review, pending) {
-  const options = row.replace_options;
-  const selected = options.find(item => item.id === review.queueId);
+  const file = row.replace_file;
+  const options = (row.replace_options || []).map(item => ({id: String(item.id), name: item.title}));
+  if (file) options.push({id: `file-${file.id}`, name: file.name});
+  const key = review.fileId != null ? `file-${review.fileId}` : String(review.queueId);
+  const selected = options.find(item => item.id === key);
   return `<div class="file-confirm release-replace" role="group" aria-label="Confirm replacement">
-    <strong>Replace queued download</strong>
-    ${options.length > 1 ? `<label class="field">Download to replace<select data-change="replace-queue-item" ${pending ? "disabled" : ""}>
-      ${options.map(item => `<option value="${esc(item.id)}" ${item.id === review.queueId ? "selected" : ""}>${esc(item.title)}</option>`).join("")}
-    </select></label>` : `<p>${esc(selected?.title)}</p>`}
-    <p>Radarr will remove the selected download and its data after confirming the new grab.</p>
+    <strong>${review.fileId != null ? "Replace library file" : "Replace queued download"}</strong>
+    ${options.length > 1 ? `<label class="field">${file ? "Item to replace" : "Download to replace"}<select data-change="replace-queue-item" ${pending ? "disabled" : ""}>
+      ${options.map(item => `<option value="${esc(item.id)}" ${item.id === key ? "selected" : ""}>${esc(item.name)}</option>`).join("")}
+    </select></label>` : `<p>${esc(selected?.name)}</p>`}
+    <p>${review.fileId != null ? "Your current file stays available during the download. If Radarr holds the finished download for review, use Import replacement in the movie details." : "Radarr will remove the selected download and its data after confirming the new grab."}</p>
     ${review.error ? `<p class="inline-error" role="alert">${esc(review.error)}</p>` : ""}
     <div class="file-actions">
       <button type="button" class="button" data-action="cancel-release-replace" ${pending ? "disabled" : ""}>Cancel</button>
       <button type="button" class="button danger" data-action="confirm-release-replace" ${pending || !selected ? "disabled" : ""}>${pending ? "Replacing…" : "Grab &amp; replace"}</button>
     </div>
   </div>`;
+}
+
+export function renderReplacementImports(dialog) {
+  const back = `<button type="button" class="back-button" data-action="back-library">← ${esc(dialog.row.title)}</button>`;
+  if (dialog.loading) return back + empty("Checking completed downloads…", "", "refresh");
+  if (dialog.submitted) return `${back}<p class="discover-label" role="status">${esc(dialog.submitted)}</p>`;
+  const error = dialog.error ? `<p class="inline-error" role="alert">${esc(dialog.error)}</p>` : "";
+  const rows = dialog.choices || [];
+  const content = rows.map((row, index) => `<article class="movie-file release-replace">
+    <strong class="movie-file-name">${esc(row.name)}</strong>
+    <div class="release-details">${[row.quality, bytes(row.size), row.release].filter(Boolean).map(value => `<span>${esc(value)}</span>`).join("")}</div>
+    ${dialog.selection === index ? `<div class="file-confirm" role="group" aria-label="Confirm replacement import">
+      <strong>Replace ${esc(row.current)}?</strong>
+      <p>Radarr will import the selected file as the replacement.</p>
+      <div class="file-actions"><button class="button" data-action="cancel-import-replacement" ${dialog.importing ? "disabled" : ""}>Cancel</button>
+      <button class="button danger" data-action="confirm-import-replacement" ${dialog.importing ? "disabled" : ""}>${dialog.importing ? "Sending…" : "Import and replace"}</button></div>
+    </div>` : `<div class="file-actions"><button class="button" data-action="review-import-replacement" data-index="${index}" ${dialog.importing ? "disabled" : ""}>Review replacement</button></div>`}
+  </article>`).join("");
+  return `${back}${error}${content || (error ? "" : empty("No completed downloads ready", "Check again after Radarr finishes the download.", "download"))}
+    <div class="file-actions"><button type="button" class="button" data-action="reload-replacement-imports" ${dialog.importing ? "disabled" : ""}>Check again</button></div>`;
 }
 
 export function renderReleases(dialog, canDownload, pending, sent) {
@@ -175,7 +198,7 @@ export function renderReleases(dialog, canDownload, pending, sent) {
   ${results.map(({row, index}) => {
     const grabbing = pending.has(row.token);
     const grabbed = sent.has(row.token);
-    const canReplace = canDownload && dialog.service === "radarr" && row.token && !grabbed && row.replace_options?.length;
+    const canReplace = canDownload && dialog.service === "radarr" && row.token && !grabbed && (row.replace_options?.length || row.replace_file);
     const review = canReplace && dialog.replacement?.index === index ? dialog.replacement : null;
     const notice = dialog.replacementNotice?.index === index ? dialog.replacementNotice : null;
     return `<div class="release-search-row" data-live-key="release-${index}">

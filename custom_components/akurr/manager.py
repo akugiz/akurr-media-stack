@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 import secrets
@@ -131,8 +132,7 @@ async def movie_files(client, movie_id):
             and record.get("movieId") == movie_id and type(record.get("id")) is int and record["id"] > 0]
 
 
-async def delete_movie_file(client, movie_id, file_id, revision):
-    """Delete only the file the admin reviewed, through Radarr's file endpoint."""
+async def _verify_movie_file(client, movie_id, file_id, revision):
     try:
         record = await client.request("GET", f"moviefile/{file_id}")
     except MediaError as err:
@@ -142,6 +142,11 @@ async def delete_movie_file(client, movie_id, file_id, revision):
     if (not isinstance(record, dict) or record.get("id") != file_id
             or record.get("movieId") != movie_id or _file_revision(record) != revision):
         raise MediaError("This movie file has changed. Reload the file list and review it again.")
+
+
+async def delete_movie_file(client, movie_id, file_id, revision):
+    """Delete only the file the admin reviewed, through Radarr's file endpoint."""
+    await _verify_movie_file(client, movie_id, file_id, revision)
     await client.request("DELETE", f"moviefile/{file_id}", timeout=60)
 
 
@@ -206,19 +211,68 @@ async def _radarr_grab_history(client, payload):
     return grabs
 
 
+def _ready_for_replacement(entry):
+    return entry.get("status") == "completed" and _replaceable(entry)
+
+
+_UPGRADE_REJECTIONS = (
+    "not an upgrade for existing movie file",
+    "not a quality revision upgrade for existing movie file",
+    "not a custom format upgrade for existing movie file",
+)
+
+
+async def _radarr_import_candidates(client, movie_id, download_id):
+    rows = await client.request("GET", "manualimport", params={
+        "movieId": movie_id, "downloadId": download_id, "filterExistingFiles": "true",
+    }, timeout=30)
+    if not isinstance(rows, list):
+        raise MediaError("Radarr returned an invalid list of import candidates.")
+    candidates = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("movie"), dict) or row["movie"].get("id") != movie_id:
+            continue
+        if (row.get("downloadId") != download_id or row.get("movieFileId") or not isinstance(row.get("path"), str)
+                or not row["path"].strip() or type(row.get("size")) is not int or row["size"] < 1
+                or not isinstance(row.get("quality"), dict) or not isinstance(row["quality"].get("quality"), dict)
+                or not isinstance(row.get("languages"), list)):
+            continue
+        if any(not isinstance(rejection, dict) or not str(rejection.get("reason", "")).lower().startswith(_UPGRADE_REJECTIONS)
+               for rejection in row.get("rejections") or []):
+            continue
+        candidate = {key: row.get(key) for key in ("path", "folderName", "quality", "languages", "releaseGroup", "indexerFlags")}
+        candidates.append({"file": {**candidate, "downloadId": download_id, "movieId": movie_id}, "size": row["size"]})
+    return candidates
+
+
+@dataclass(frozen=True)
+class _ImportSelection:
+    expires: float
+    user_id: str
+    movie_id: int
+    current: dict
+    queue_id: int
+    queue_identity: tuple
+    candidate: dict
+
+
 class ReleaseSelections:
     """Bind short-lived opaque download selections to a user and manager."""
 
     def __init__(self):
         self.tokens = {}
+        self._imports = {}
         self._replacing_movies = set()
 
     def prune(self):
         now = monotonic()
         self.tokens = {key: value for key, value in self.tokens.items() if value[0] > now}
+        self._imports = {key: value for key, value in self._imports.items() if value.expires > now}
         # Bound memory even when a dashboard repeatedly searches many releases.
         if len(self.tokens) > 2000:
             self.tokens = dict(list(self.tokens.items())[-1000:])
+        if len(self._imports) > 1000:
+            self._imports = dict(list(self._imports.items())[-500:])
 
     async def search(self, client, media_id, user_id, series_id=None, *, season_number=None):
         if season_number is not None:
@@ -235,12 +289,18 @@ class ReleaseSelections:
         rows = await client.request("GET", "release", params=params, timeout=90)
         if not isinstance(rows, list):
             raise MediaError("The manager returned an invalid release list.")
-        queue = {}
+        queue, current = {}, None
         if client.service == "radarr" and user_id and rows:
             try:
                 queue = await _radarr_movie_queue(client, media_id)
             except MediaError:
                 pass  # Ordinary grabs still work if we cannot read the queue.
+            try:
+                files = await movie_files(client, media_id)
+                if len(files) == 1:
+                    current = {key: files[0][key] for key in ("id", "name", "revision")}
+            except MediaError:
+                pass  # Existing file replacement needs Radarr's current file details.
         self.prune()
         result = []
         for raw in rows:
@@ -265,24 +325,38 @@ class ReleaseSelections:
                 replace_targets = {key: _queue_identity(entry) for key, entry in queue.items()
                                    if _replaceable(entry) and entry["title"].strip().casefold() != title
                                    and entry["downloadId"].strip().casefold() != info_hash}
-                self.tokens[token] = (monotonic() + 600, user_id, client.service, payload, replace_targets)
+                self.tokens[token] = (monotonic() + 600, user_id, client.service, payload, replace_targets, current)
                 row["token"] = token
                 if replace_targets:
                     row["replace_options"] = [{"id": key, "title": queue[key]["title"]} for key in replace_targets]
+                if current:
+                    row["replace_file"] = {key: current[key] for key in ("id", "name")}
             result.append(row)
         return result
 
-    async def grab(self, client, token, user_id, *, replace_queue_id=None):
+    async def grab(self, client, token, user_id, *, replace_queue_id=None, replace_file_id=None):
         value = self.tokens.get(token)
         if not value or value[0] <= monotonic() or value[1:3] != (user_id, client.service):
             raise MediaError("That release selection expired. Search again.")
-        _, _, _, payload, replace_targets = value
+        _, _, _, payload, replace_targets, current = value
         movie_id = payload.get("movieId")
         if movie_id in self._replacing_movies:
             raise MediaError("A replacement for this movie is already in progress.")
-        if replace_queue_id is None:
+        if replace_queue_id is None and replace_file_id is None:
             self.tokens.pop(token)
             await client.request("POST", "release", payload=payload, timeout=60)
+            return None
+        if replace_file_id is not None:
+            if (client.service != "radarr" or replace_queue_id is not None or not current
+                    or type(replace_file_id) is not int or current["id"] != replace_file_id):
+                raise MediaError("Choose the Radarr library file shown in this release search.")
+            self._replacing_movies.add(movie_id)
+            try:
+                await _verify_movie_file(client, movie_id, current["id"], current["revision"])
+                self.tokens.pop(token, None)
+                await client.request("POST", "release", payload=payload, timeout=60)
+            finally:
+                self._replacing_movies.discard(movie_id)
             return None
 
         target = replace_targets.get(replace_queue_id)
@@ -323,3 +397,50 @@ class ReleaseSelections:
         except MediaError:
             return warning
         return None
+
+    async def replacement_imports(self, client, movie_id, user_id):
+        files = await movie_files(client, movie_id)
+        if len(files) != 1:
+            return []
+        current = {key: files[0][key] for key in ("id", "name", "revision")}
+        queue = await _radarr_movie_queue(client, movie_id)
+        ready = [entry for entry in queue.values() if _ready_for_replacement(entry)]
+        self.prune()
+        choices = []
+        for entry in ready:
+            for candidate in await _radarr_import_candidates(client, movie_id, entry["downloadId"]):
+                token = secrets.token_urlsafe(24)
+                self._imports[token] = _ImportSelection(
+                    monotonic() + 600, user_id, movie_id, current, entry["id"], _queue_identity(entry), candidate,
+                )
+                source = candidate["file"]
+                choices.append({
+                    "token": token, "current": current["name"], "release": entry["title"],
+                    "name": source["path"].replace("\\", "/").rsplit("/", 1)[-1], "size": candidate["size"],
+                    "quality": source["quality"]["quality"].get("name"),
+                })
+        return choices
+
+    async def import_replacement(self, client, token, user_id):
+        selection = self._imports.get(token)
+        if not selection or selection.expires <= monotonic() or selection.user_id != user_id:
+            raise MediaError("Review the completed download again before importing it.")
+        movie_id = selection.movie_id
+        if movie_id in self._replacing_movies:
+            raise MediaError("A replacement for this movie is already in progress.")
+        self._replacing_movies.add(movie_id)
+        try:
+            queued = (await _radarr_movie_queue(client, movie_id)).get(selection.queue_id)
+            if not queued or _queue_identity(queued) != selection.queue_identity or not _ready_for_replacement(queued):
+                raise MediaError("The completed download changed. Review replacements again.")
+            candidates = await _radarr_import_candidates(client, movie_id, queued["downloadId"])
+            if selection.candidate not in candidates:
+                raise MediaError("The replacement file changed. Review replacements again.")
+            current = selection.current
+            await _verify_movie_file(client, movie_id, current["id"], current["revision"])
+            self._imports.pop(token, None)
+            await client.request("POST", "command", timeout=60, payload={
+                "name": "ManualImport", "importMode": "copy", "files": [selection.candidate["file"]],
+            })
+        finally:
+            self._replacing_movies.discard(movie_id)

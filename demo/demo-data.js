@@ -124,6 +124,7 @@ export function createDemoHass(){
       subtitles: "English",
     }]];
   }));
+  const demoReplacementImports = new Map();
   const state={entry_id:"akurr-demo",title:"Akurr",services:{
     qbittorrent:{connected:true,error:null,data:{version:"v5.1.0",stats:{dl_info_speed:8.4*MiB,up_info_speed:512*1024,alltime_dl:4.2*1024**4,alltime_ul:1.6*1024**4,free_space_on_disk:1.24*1024**4},torrents}},
     radarr:{connected:true,error:null,data:{queue:{total:2,movie_progress:{[movies[0].id]:68,[movies[2].id]:14},rows:[{...movies[0],percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},{...movies[2],percent:14,state:"downloading",quality:"Bluray-1080p"}]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
@@ -244,12 +245,19 @@ export function createDemoHass(){
         }
         if(message.kind==="ratings")return {criticsScore:91,audienceScore:94};
         if(message.kind==="episodes")return structuredClone(demoEpisodes);
+        if (message.kind === "radarr_replacement_imports") {
+          const item = demoReplacementImports.get(message.media_id);
+          return item && role === "admin" ? structuredClone([item]) : [];
+        }
         if (message.kind === "releases") {
           if (message.service === "sonarr") return structuredClone(demoSonarrReleases(message));
           const movie = libraries.radarr.find(item => item.id === message.media_id);
           const queued = state.services.radarr.data.queue.rows.find(row => row.id === movie?.tmdb_id);
-          return structuredClone(queued && role === "admin" ? demoReleases.map(release => ({
-            ...release, replace_options: [{id: queued.id, title: `${queued.title} · ${queued.quality}`}],
+          const current = demoMovieFiles.get(message.media_id)?.[0];
+          return structuredClone(role === "admin" ? demoReleases.map(release => ({
+            ...release,
+            ...(queued ? {replace_options: [{id: queued.id, title: `${queued.title} · ${queued.quality}`}]} : {}),
+            ...(current ? {replace_file: {id: current.id, name: current.name}} : {}),
           })) : demoReleases);
         }
       }
@@ -314,6 +322,24 @@ export function createDemoHass(){
           if (message.service !== "radarr" || !queued || !release) throw new Error("This queued download changed. Search again.");
           Object.assign(queued, {quality: release.quality, percent: 0, state: "downloading"});
           queue.movie_progress[queued.id] = 0;
+          update();
+        }
+        if (message.action === "grab" && message.replace_file_id) {
+          const movie = libraries.radarr.find(row => demoMovieFiles.get(row.id)?.[0]?.id === message.replace_file_id);
+          const release = demoReleases.find(row => row.token === message.token);
+          if (!movie || !release) throw new Error("This library file changed. Search again.");
+          demoReplacementImports.set(movie.id, {
+            token: `demo-replace-file-${movie.id}`, current: demoMovieFiles.get(movie.id)[0].name,
+            release: release.title, name: `${movie.title} - ${release.quality}.mkv`, quality: release.quality, size: release.size,
+          });
+        }
+        if (message.action === "import_replacement") {
+          const entry = [...demoReplacementImports].find(([, item]) => item.token === message.token);
+          if (!entry) throw new Error("Review the completed download again before importing it.");
+          const [movieId, importFile] = entry;
+          const [current] = demoMovieFiles.get(movieId);
+          Object.assign(current, {name: importFile.name, quality: importFile.quality, size: importFile.size});
+          demoReplacementImports.delete(movieId);
           update();
         }
         return {ok:true,id:100,status:1};

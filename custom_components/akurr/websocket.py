@@ -92,7 +92,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
     vol.Required("kind"): vol.In((
-        "library", "movie_files", "search", "episodes", "releases", "request_options", "ratings",
+        "library", "movie_files", "radarr_replacement_imports", "search", "episodes", "releases", "request_options", "ratings",
         "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
     )),
@@ -125,6 +125,11 @@ async def ws_data(hass, connection, msg):
             result = await coordinator.library(msg["service"])
         elif kind == "movie_files":
             result = await manager.movie_files(coordinator.client("radarr"), msg["media_id"])
+        elif kind == "radarr_replacement_imports":
+            if not permissions(coordinator, connection.user)["manage"]:
+                connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can replace Radarr files.")
+                return
+            result = await coordinator.selections.replacement_imports(coordinator.client("radarr"), msg["media_id"], connection.user.id)
         elif kind == "tv_player_options":
             if not permissions(coordinator, connection.user)["manage"]:
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can set up Play on TV.")
@@ -219,7 +224,7 @@ async def ws_data(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "akurr/action",
     vol.Optional("entry_id"): str,
-    vol.Required("action"): vol.In(("torrent", "request", "grab", "feed_grab", "delete_movie_file", "play_on_tv", "tv_playback_control", "refresh")),
+    vol.Required("action"): vol.In(("torrent", "request", "grab", "feed_grab", "delete_movie_file", "import_replacement", "play_on_tv", "tv_playback_control", "refresh")),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("torrent_action"): vol.In(("pause", "resume")),
     vol.Optional("torrent_hash"): vol.Match(r"^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$"),
@@ -234,6 +239,7 @@ async def ws_data(hass, connection, msg):
     vol.Optional("root_folder"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("token"): vol.All(str, vol.Length(min=20, max=100)),
     vol.Optional("replace_queue_id"): vol.All(int, vol.Range(min=1)),
+    vol.Optional("replace_file_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("category"): vol.In(tuple(feed.CATEGORIES)),
     vol.Optional("release_id"): vol.Match(r"^[a-f0-9]{64}$"),
     vol.Optional("tmdb_id"): vol.All(int, vol.Range(min=1)),
@@ -285,13 +291,16 @@ async def ws_action(hass, connection, msg):
         elif action == "grab":
             warning = await coordinator.selections.grab(
                 coordinator.client(msg["service"]), msg["token"], connection.user.id,
-                replace_queue_id=msg.get("replace_queue_id"),
+                replace_queue_id=msg.get("replace_queue_id"), replace_file_id=msg.get("replace_file_id"),
             )
             if warning:
                 result["warning"] = warning
             coordinator.invalidate(msg["service"])
         elif action == "delete_movie_file":
             await manager.delete_movie_file(coordinator.client("radarr"), msg["media_id"], msg["file_id"], msg["file_revision"])
+            coordinator.invalidate("radarr")
+        elif action == "import_replacement":
+            await coordinator.selections.import_replacement(coordinator.client("radarr"), msg["token"], connection.user.id)
             coordinator.invalidate("radarr")
         elif action == "feed_grab":
             category, service = msg["category"], msg["service"]
