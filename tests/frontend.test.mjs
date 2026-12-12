@@ -135,6 +135,12 @@ test("the playback editor saves wake settings and keeps the automation when wake
   assert.equal(saved.jellyfin_resume_profile, "c".repeat(32));
   editor._change({target: {dataset: {key: "jellyfin_resume_profile"}, value: ""}});
   assert.equal(saved.jellyfin_resume_profile, undefined);
+
+  assert.match(editor.shadowRoot.innerHTML, /data-key="tv_volume_entity"[\s\S]*Use selected LG TV/);
+  editor._change({target: {dataset: {key: "tv_volume_entity"}, value: "media_player.demo_tv"}});
+  assert.equal(saved.tv_volume_entity, "media_player.demo_tv");
+  editor._change({target: {dataset: {key: "tv_volume_entity"}, value: ""}});
+  assert.equal(saved.tv_volume_entity, undefined);
 });
 
 test("the production card renders every service page and the full libraries",async()=>{
@@ -184,20 +190,24 @@ test("Jellyfin category filters open movie details and play the library item", a
   }
 });
 
-test("the movie dialog shows live TV diagnostics, sends playback commands, and stops polling when closed", async () => {
+test("the library and movie dialog show the live TV remote with seeking and volume", async () => {
   const card = await connectedCard();
   const callWS = card._hass.callWS;
+  const callService = card._hass.callService;
   const itemId = "1".padStart(32, "0");
-  const requests = [];
+  const entity = "media_player.demo_tv";
+  const requests = [], reads = [], services = [];
   let playing = null;
-  card.setConfig({jellyfin_device_id: "demo-tv"});
+  card.setConfig({jellyfin_device_id: "demo-tv", webos_tv_entity: entity, jellyfin_resume_profile: "c".repeat(32)});
+  card._hass.callService = (...args) => { services.push(args); return callService(...args); };
   card._hass.callWS = async message => {
-    if (message.kind === "tv_playback_status") return playing;
+    if (message.kind === "tv_playback_status") { reads.push(message); return playing; }
     if (message.action === "play_on_tv") return {device: "Living room TV", item_id: itemId};
     if (message.action === "tv_playback_control") {
       requests.push(message);
       if (message.playback_control === "pause") playing = {...playing, paused: true};
       if (message.playback_control === "resume") playing = {...playing, paused: false};
+      if (message.playback_control === "seek") playing = {...playing, position: message.position_seconds};
       return {ok: true};
     }
     return callWS(message);
@@ -211,11 +221,12 @@ test("the movie dialog shows live TV diagnostics, sends playback commands, and s
   try {
     card.isConnected = true;
     card._nav("jellyfin");
+    await card._loadJellyfinResume(true);
     await card._openJellyfinMovie({id: itemId, title: "Dune: Part Two"});
     await card._playOnTv();
     assert.match(card.shadowRoot.innerHTML, /Starting on TV/);
     playing = {
-      id: "current-tv-session", title: "Dune: Part Two", client: "Jellyfin for webOS",
+      id: "current-tv-session", item_id: itemId, title: "Dune: Part Two", client: "Jellyfin for webOS",
       paused: false, can_seek: true, position: 72, duration: 5400, method: "Transcoding",
       video: {mode: "direct", source: {codec: "hevc", width: 1920, height: 1080}},
       audio: {mode: "transcoding", source: {codec: "dts"}, output: {codec: "aac", channels: 2}},
@@ -223,9 +234,12 @@ test("the movie dialog shows live TV diagnostics, sends playback commands, and s
     };
     await refresh();
     const markup = card.shadowRoot.innerHTML;
-    for (const label of [/Now playing on TV/, /Transcoding/, /DTS.*AAC/, /124 fps/, /1:12 \/ 1:30:00/,
-      /Skip back 10 seconds/, /Skip forward 30 seconds/, /data-control="pause"/]) assert.match(markup, label);
+    for (const label of [/Now playing on TV/, /Transcoding/, /DTS.*AAC/, /124 fps/, /1:12<\/span> \/ 1:30:00/,
+      /Skip back 10 seconds/, /Skip forward 30 seconds/, /data-control="pause"/, /data-change="tv-seek"/,
+      /data-change="tv-volume"/, /24%/]) assert.match(markup, label);
+    assert.match(markup, /data-live-key="tv-library-playback">[\s\S]*Now playing on TV[\s\S]*Continue Watching/);
     assert.doesNotMatch(markup, /data-action="play-on-tv"/);
+    assert.ok(reads.every(message => message.device_id === "demo-tv" && message.jellyfin_item === undefined));
 
     await click("pause");
     await refresh();
@@ -235,7 +249,18 @@ test("the movie dialog shows live TV diagnostics, sends playback commands, and s
     assert.match(card.shadowRoot.innerHTML, /data-control="pause"/);
     await click("skip_back");
     await click("skip_forward");
-    assert.deepEqual(requests.map(message => message.playback_control), ["pause", "resume", "skip_back", "skip_forward"]);
+    const readout = {textContent: ""};
+    const timeline = {dataset: {change: "tv-seek"}, valueAsNumber: 145, max: "5400", setAttribute() {},
+      closest: () => ({querySelector: () => readout})};
+    card._input({target: timeline});
+    assert.equal(readout.textContent, "2:25");
+    playing = {...playing, position: 74};
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /value="145"/);
+    assert.equal(requests.length, 4);
+    await card._change({target: timeline});
+    assert.deepEqual(requests.map(message => message.playback_control), ["pause", "resume", "skip_back", "skip_forward", "seek"]);
+    assert.equal(requests.at(-1).position_seconds, 145);
     for (const message of requests) {
       assert.equal(message.device_id, "demo-tv");
       assert.equal(message.jellyfin_item, itemId);
@@ -245,8 +270,27 @@ test("the movie dialog shows live TV diagnostics, sends playback commands, and s
     await refresh();
     assert.match(card.shadowRoot.innerHTML, /aria-label="Skip forward 30 seconds" disabled/);
     await click("skip_forward");
-    assert.equal(requests.length, 4);
+    assert.equal(requests.length, 5);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-change="tv-seek"/);
+
+    await card._change({target: {dataset: {change: "tv-volume"}, valueAsNumber: 32}});
+    const volumeClick = control => card._click({target: {closest: () => ({dataset: {action: "tv-volume", control}})}});
+    await volumeClick("volume_mute");
+    assert.match(card.shadowRoot.innerHTML, /Unmute/);
+    const tv = card._hass.states[entity];
+    card.hass = {...card._hass, states: {...card._hass.states, [entity]: {...tv, attributes: {...tv.attributes, supported_features: 1024}}}};
+    assert.match(card.shadowRoot.innerHTML, /aria-label="Volume up"/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-change="tv-volume"/);
+    await volumeClick("volume_up");
+    assert.deepEqual(services, [
+      ["media_player", "volume_set", {entity_id: entity, volume_level: 0.32}],
+      ["media_player", "volume_mute", {entity_id: entity, is_volume_muted: true}],
+      ["media_player", "volume_up", {entity_id: entity}],
+    ]);
     card._closeDialog();
+    assert.match(card.shadowRoot.innerHTML, /Now playing on TV/);
+    assert.ok(card._tvPlaybackRefresh);
+    card._nav("overview");
     assert.equal(card._tvPlaybackRefresh, null);
   } finally {
     card.disconnectedCallback();

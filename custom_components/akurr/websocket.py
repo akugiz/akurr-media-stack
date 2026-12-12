@@ -129,7 +129,7 @@ async def ws_data(hass, connection, msg):
             if not permissions(coordinator, connection.user)["manage"]:
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can view TV playback controls.")
                 return
-            result = await coordinator.client("jellyfin").now_playing(msg["device_id"], msg["jellyfin_item"])
+            result = await coordinator.client("jellyfin").now_playing(msg["device_id"], msg.get("jellyfin_item"))
         elif kind in ("jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode"):
             if not permissions(coordinator, connection.user)["manage"]:
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can access Jellyfin watch progress.")
@@ -231,7 +231,8 @@ async def ws_data(hass, connection, msg):
     vol.Optional("tmdb_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("playback_session"): vol.All(str, vol.Length(min=1, max=1024)),
-    vol.Optional("playback_control"): vol.In((*tv_playback.PLAYSTATE_COMMANDS, *tv_playback.SKIP_SECONDS)),
+    vol.Optional("playback_control"): vol.In((*tv_playback.PLAYSTATE_COMMANDS, *tv_playback.SKIP_SECONDS, "seek")),
+    vol.Optional("position_seconds"): vol.All(int, vol.Range(min=0)),
     vol.Optional("jellyfin_item"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("jellyfin_profile"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("tv_entity"): vol.Match(r"^media_player\.[a-z0-9_]+$"),
@@ -261,7 +262,7 @@ async def ws_action(hass, connection, msg):
         if action == "tv_playback_control":
             await tv_playback.control_playback(
                 coordinator.client("jellyfin"), msg["device_id"], msg["jellyfin_item"],
-                msg["playback_session"], msg["playback_control"],
+                msg["playback_session"], msg["playback_control"], position_seconds=msg.get("position_seconds"),
             )
             connection.send_result(msg["id"], result)
             return

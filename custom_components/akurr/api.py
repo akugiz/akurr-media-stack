@@ -485,14 +485,16 @@ class JellyfinClient(JsonClient):
             })
         return list(players.values())
 
-    async def now_playing(self, device_id, item_id, session_id=None):
+    async def now_playing(self, device_id, item_id=None, session_id=None):
         for row in await self._video_sessions(device_id):
             if session_id is not None and row["Id"] != session_id:
                 continue
             item = row.get("NowPlayingItem")
-            if not isinstance(item, dict) or jellyfin_library.item_id(item.get("Id")) != item_id:
+            playing_id = jellyfin_library.item_id(item.get("Id")) if isinstance(item, dict) else None
+            if not playing_id or (item_id is not None and playing_id != item_id):
                 continue
             playback = session_row(row)
+            playback["item_id"] = playing_id
             state = row.get("PlayState") or {}
             playback["can_seek"] = (
                 isinstance(state, dict) and state.get("CanSeek") is True

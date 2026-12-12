@@ -170,7 +170,7 @@ async def play_media(
     return {"device": player["name"], "item_id": item["id"]}
 
 
-async def control_playback(client, device_id, item_id, session_id, control):
+async def control_playback(client, device_id, item_id, session_id, control, *, position_seconds=None):
     playback = await client.now_playing(device_id, item_id, session_id)
     if playback is None:
         raise MediaError("This title is no longer playing in the selected TV session.")
@@ -180,7 +180,12 @@ async def control_playback(client, device_id, item_id, session_id, control):
         return
 
     if not playback["can_seek"]:
-        raise MediaError("The TV app does not currently allow skipping in this stream.")
-    position = playback["position"] + SKIP_SECONDS[control]
+        raise MediaError("The TV app does not currently allow seeking in this stream.")
+    if control == "seek":
+        if type(position_seconds) is not int or position_seconds < 0:
+            raise MediaError("Choose a valid playback position.")
+        position = position_seconds
+    else:
+        position = playback["position"] + SKIP_SECONDS[control]
     seek_ticks = round(min(max(position, 0), playback["duration"]) * TICKS_PER_SECOND)
     await client.playstate(session_id, "Seek", seek_ticks=seek_ticks)

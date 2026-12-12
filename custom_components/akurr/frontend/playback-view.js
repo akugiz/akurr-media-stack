@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, percent, safeUrl} from "./helpers.js?v=0.1.20";
+import {age, empty, esc, icon, percent, safeUrl} from "./helpers.js?v=0.1.21";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -50,7 +50,7 @@ function renderPlaybackDiagnostics(row) {
     ${reasons ? `<div class="playback-meta"><strong>Transcode reasons</strong> · ${esc(reasons)}</div>` : ""}`;
 }
 
-function playbackTime(seconds) {
+export function playbackTime(seconds) {
   if (!Number.isFinite(seconds)) return "";
   const whole = Math.floor(seconds);
   const hours = Math.floor(whole / 3600);
@@ -69,29 +69,64 @@ function playbackMethodTag(method) {
   return `<span class="tag ${tone}">${esc(method)}</span>`;
 }
 
-function renderSession(row, posters, {cover = true, controls = ""} = {}) {
+function renderPlaybackPosition(row, seek) {
   const duration = playbackTime(row.duration);
   const position = playbackTime(row.position);
   const progress = row.duration > 0 && Number.isFinite(row.position) ? Math.round(percent(100 * row.position / row.duration)) : null;
+  if (seek && row.can_seek && progress !== null) {
+    const end = Math.floor(row.duration);
+    const value = Math.min(end, Math.max(0, Math.floor(seek.position ?? row.position)));
+    const time = playbackTime(value);
+    return `<div class="tv-range">
+      <input type="range" data-change="tv-seek" aria-label="Playback position" aria-valuetext="${time} of ${duration}"
+        min="0" max="${end}" step="1" value="${value}" ${seek.disabled ? "disabled" : ""}>
+      <div class="playback-meta"><span data-tv-range-value>${time}</span> / ${duration}</div>
+    </div>`;
+  }
+  return `${progress == null ? "" : `<div class="track" role="progressbar" aria-label="Playback progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>`}
+    ${position ? `<div class="playback-meta">${position}${duration ? ` / ${duration}` : ""}</div>` : ""}`;
+}
+
+function renderSession(row, posters, {cover = true, controls = "", seek} = {}) {
   const video = [row.video_codec?.toUpperCase(), row.height ? `${row.height}p` : null].filter(Boolean).join(" ");
   const codecs = [video, row.audio_codec ? `${row.audio_codec.toUpperCase()} audio` : null].filter(Boolean).map(esc).join(" · ");
   const device = playbackDevice(row);
-  return `<article class="playback-session"${row.id ? ` data-live-key="${esc(`playback:${row.id}`)}"` : ""}>
+  const key = ["playback", row.id, row.item_id].filter(Boolean).join(":");
+  return `<article class="playback-session"${row.id ? ` data-live-key="${esc(key)}"` : ""}>
     ${cover ? renderPlaybackCover(row, posters) : ""}
     <div class="playback-body">
     <div class="playback-title"><strong>${esc(row.title)}</strong><span>${playbackMethodTag(row.method)}${row.paused ? '<span class="tag">Paused</span>' : ""}</span></div>
     ${row.episode ? `<div class="playback-meta">${esc(row.episode)}</div>` : ""}
     ${device ? `<div class="playback-meta">${device}</div>` : ""}
     ${codecs && !row.video && !row.audio ? `<div class="playback-meta">${codecs}</div>` : ""}
-    ${progress == null ? "" : `<div class="track" role="progressbar" aria-label="Playback progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>`}
-    ${position ? `<div class="playback-meta">${position}${duration ? ` / ${duration}` : ""}</div>` : ""}
+    ${renderPlaybackPosition(row, seek)}
     ${controls}
     ${renderPlaybackDiagnostics(row)}
     </div>
   </article>`;
 }
 
-export function renderTvPlayback(session, {waiting, readError, controlError, pending}) {
+function renderTvVolume(volume) {
+  if (!volume) return "";
+  const disabled = volume.pending ? "disabled" : "";
+  const level = volume.level == null ? "" : `${volume.level}%`;
+  return `<div class="tv-volume" role="group" aria-label="TV volume">
+    <div class="tv-range">
+      <div class="playback-meta tv-volume-label"><strong>TV volume</strong><span data-tv-range-value>${level}</span></div>
+      ${volume.set ? `<input type="range" data-change="tv-volume" aria-label="TV volume" aria-valuetext="${level}"
+        min="0" max="100" step="1" value="${volume.level}" ${disabled}>` : ""}
+      ${volume.step && !volume.set ? `<div class="tv-volume-steps">
+        <button type="button" class="button" data-action="tv-volume" data-control="volume_down" aria-label="Volume down" ${disabled}>−</button>
+        <button type="button" class="button" data-action="tv-volume" data-control="volume_up" aria-label="Volume up" ${disabled}>+</button>
+      </div>` : ""}
+    </div>
+    ${volume.muted == null ? "" : `<button type="button" class="button" data-action="tv-volume" data-control="volume_mute"
+      ${disabled}>${volume.muted ? "Unmute" : "Mute"}</button>`}
+    ${volume.error ? `<p class="playback-meta" role="alert">${esc(volume.error)}</p>` : ""}
+  </div>`;
+}
+
+export function renderTvPlayback(session, {waiting, readError, controlError, pending, seekPosition, volume}) {
   if (!session && !waiting) return "";
   const disabled = pending || Boolean(readError);
   const transport = session ? `<div class="tv-transport" role="group" aria-label="TV playback controls">
@@ -102,9 +137,10 @@ export function renderTvPlayback(session, {waiting, readError, controlError, pen
     <button type="button" class="button" data-action="tv-playback-control" data-control="skip_forward"
       aria-label="Skip forward 30 seconds" ${disabled || !session.can_seek ? "disabled" : ""}>+30 s</button>
   </div>` : "";
+  const seek = {position: seekPosition, disabled};
   return `<section class="panel" aria-label="TV playback">
     <div class="panel-head"><h2>${session ? "Now playing on TV" : "Starting on TV"}</h2></div>
-    ${session ? renderSession(session, null, {cover: false, controls: transport}) : `<p class="playback-note" role="status">${esc(waiting)}</p>`}
+    ${session ? renderSession(session, null, {cover: false, seek, controls: transport + renderTvVolume(volume)}) : `<p class="playback-note" role="status">${esc(waiting)}</p>`}
     ${readError ? `<p class="playback-note" role="status">${esc(readError)}</p>` : ""}
     ${controlError ? `<p class="playback-note" role="alert">${esc(controlError)}</p>` : ""}
   </section>`;

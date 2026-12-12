@@ -27,7 +27,7 @@ def build_preview():
 __CODE__
 const demo=createDemoHass();
 const card=document.getElementById("card");
-card.setConfig({title:"Akurr",default_page:"overview",show_popular:true,show_service_status:true,jellyfin_device_id:"demo-tv",jellyfin_resume_profile:demoJellyfinProfile.id});
+card.setConfig({title:"Akurr",default_page:"overview",show_popular:true,show_service_status:true,jellyfin_device_id:"demo-tv",jellyfin_resume_profile:demoJellyfinProfile.id,tv_volume_entity:"media_player.demo_tv"});
 card.hass=demo;
 for(const name of ["desktop","phone"]){document.getElementById(name).onclick=()=>{
   document.getElementById("frame").classList.toggle("phone",name==="phone");
@@ -45,7 +45,7 @@ window.akurrPreview={card,demo};
 
 
 def build_zip():
-    target = OUTPUT / "akurr-v0.1.20.zip"
+    target = OUTPUT / "akurr-v0.1.21.zip"
     with ZipFile(target, "w", ZIP_DEFLATED) as archive:
         for path in sorted(ROOT.rglob("*")):
             if not path.is_file() or any(p in ("__pycache__", ".git", "node_modules", ".venv") for p in path.relative_to(ROOT).parts):

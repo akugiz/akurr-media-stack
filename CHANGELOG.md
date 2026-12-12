@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.21
+
+- Show Now Playing above Continue Watching on the Jellyfin tab and make the TV playback timeline draggable.
+- Control TV or soundbar volume through the selected Home Assistant media player.
+
 ## 0.1.20
 
 - Add pause, resume, and skipping to the TV playback dialog, with live Jellyfin stream and transcoding details.

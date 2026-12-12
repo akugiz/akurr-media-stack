@@ -1,11 +1,11 @@
-import {styles} from "./styles.js?v=0.1.20";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.20";
-import {updateLiveView} from "./live-view.js?v=0.1.20";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.20";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.20";
-import {playbackPosterIds, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.20";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.20";
-import "./editor.js?v=0.1.20";
+import {styles} from "./styles.js?v=0.1.21";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.21";
+import {updateLiveView} from "./live-view.js?v=0.1.21";
+import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.21";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.21";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.21";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.21";
+import "./editor.js?v=0.1.21";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -15,6 +15,9 @@ const PLAYBACK_RETRY_MS = 5000;
 const TV_PLAYBACK_REFRESH_MS = 2000;
 const TV_PLAYBACK_START_MS = 20000;
 const RESUME_REFRESH_MS = 60000;
+const TV_VOLUME_SET = 4;
+const TV_VOLUME_MUTE = 8;
+const TV_VOLUME_STEP = 1024;
 
 function clearInputButton(label = "Clear search") {
   return `<button type="button" class="clear-input" data-action="clear-input" aria-label="${esc(label)}" title="${esc(label)}">${icon("close")}</button>`;
@@ -40,13 +43,14 @@ export class AkurrCard extends HTMLElement {
     this._playbackRefresh = null;
     this._livePlayback = null;
     this._tvPlaybackRefresh = null;
-    this._onPlaybackVisibility = () => {
-      this._syncPlaybackRefresh();
-      this._syncTvPlaybackRefresh();
-    };
+    this._onPlaybackVisibility = () => this._render({live: true});
     this.shadowRoot.addEventListener("click",e=>this._click(e));
     this.shadowRoot.addEventListener("input",e=>this._input(e));
     this.shadowRoot.addEventListener("change",e=>this._change(e));
+    this.shadowRoot.addEventListener("pointerdown", event => this._previewTvRange(event.target));
+    for (const type of ["pointerup", "pointercancel", "focusout"]) {
+      this.shadowRoot.addEventListener(type, event => this._clearTvRange(event.target));
+    }
     this.shadowRoot.addEventListener("submit",e=>{e.preventDefault();this._runSearch();});
     this.shadowRoot.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)e.target.style.display="none";},true);
     this.shadowRoot.addEventListener("cancel",e=>{e.preventDefault();this._closeDialog();},true);
@@ -65,12 +69,15 @@ export class AkurrCard extends HTMLElement {
   set hass(value){
     const changed=this._hass?.connection!==value.connection;
     const previousUser = this._hass?.user;
+    const volumeEntity = this._tvVolumeEntity();
+    const volumeChanged = this._hass?.states?.[volumeEntity] !== value.states?.[volumeEntity];
     const userChanged = previousUser?.id !== value.user?.id || previousUser?.is_admin !== value.user?.is_admin;
     this._hass=value;
     if (userChanged) this._jellyfinResume = {};
     if (!previousUser && value.user && this._config) this._page = this._config.default_page;
     if(this.isConnected&&this._config&&(changed||(!this._unsubscribe&&!this._connecting&&!this._error)))this._connect();
     else if (userChanged) this._render({live: true});
+    else if (volumeChanged && this._currentTvPlayback()?.session) this._updateTvPlaybackPanels();
   }
   connectedCallback(){
     this.ownerDocument?.addEventListener("visibilitychange", this._onPlaybackVisibility);
@@ -165,7 +172,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.20</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.21</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -213,89 +220,175 @@ export class AkurrCard extends HTMLElement {
     return this._tvLaunch(dialog)?.itemId ||
       (["jellyfin-movie", "jellyfin-resume"].includes(dialog.kind) ? dialog.row.id : null);
   }
-  _tvPlaybackFor(dialog) {
+  _currentTvPlayback() {
     const playback = this._tvPlaybackRefresh;
-    return playback && this._canPlayOnTv() && playback.dialog === dialog &&
-      playback.deviceId === this._config.jellyfin_device_id && playback.entryId === this._entryId &&
-      playback.itemId === this._tvPlaybackItem(dialog) ? playback : null;
+    return playback && this._canPlayOnTv() &&
+      playback.deviceId === this._config.jellyfin_device_id && playback.entryId === this._entryId ? playback : null;
+  }
+  _tvSession(dialog) {
+    const session = this._currentTvPlayback()?.session;
+    return session && (!dialog || session.item_id === this._tvPlaybackItem(dialog)) ? session : null;
   }
   _tvRemoteVisible(dialog) {
     return this._canPlayOnTv() && this.isConnected &&
-      Boolean(this._tvPlaybackFor(dialog)?.session || this._tvLaunch(dialog)?.until);
+      Boolean(this._tvSession(dialog) || this._tvLaunch(dialog)?.until);
   }
   _tvPlaybackMarkup(dialog) {
     if (!this._tvRemoteVisible(dialog)) return "";
-    const playback = this._tvPlaybackFor(dialog);
+    const playback = this._currentTvPlayback();
     const launch = this._tvLaunch(dialog);
-    return renderTvPlayback(playback?.session, {
+    const preview = playback?.range;
+    const volume = this._tvVolume();
+    return renderTvPlayback(this._tvSession(dialog), {
       waiting: launch?.until ? `Waiting for ${launch.name || "the TV"} to start playing…` : "",
       readError: playback?.readError,
       controlError: playback?.controlError,
       pending: playback?.pending || this._pending.has("play-on-tv"),
+      seekPosition: preview?.kind === "tv-seek" ? preview.value : playback?.seekPosition,
+      volume: volume && {...volume,
+        level: preview?.kind === "tv-volume" ? preview.value : playback?.volumeLevel ?? volume.level,
+        pending: playback?.volumePending, error: playback?.volumeError,
+      },
     });
+  }
+  _updateTvPlaybackPanels() {
+    const library = this.shadowRoot.querySelector('[data-live-key="tv-library-playback"]');
+    const details = this.shadowRoot.querySelector('[data-live-key="tv-playback"]');
+    if (library) updateLiveView(library, this._tvPlaybackMarkup(null));
+    if (details) updateLiveView(details, this._tvPlaybackMarkup(this._dialog));
+    if (!library && !details) this._render({live: true});
   }
   _stopTvPlaybackRefresh() {
     clearTimeout(this._tvPlaybackRefresh?.timer);
     this._tvPlaybackRefresh = null;
   }
   _syncTvPlaybackRefresh() {
-    const dialog = this._dialog;
-    const itemId = this._tvPlaybackItem(dialog);
-    if (!itemId || !this.isConnected || !this._canPlayOnTv() || this.ownerDocument?.visibilityState === "hidden") {
+    const showingPlayback = this._page === "jellyfin" || this._tvPlaybackItem(this._dialog);
+    if (!showingPlayback || !this.isConnected || !this._canPlayOnTv() || this.ownerDocument?.visibilityState === "hidden") {
       this._stopTvPlaybackRefresh();
       return;
     }
-    if (this._tvPlaybackFor(dialog)) return;
+    if (this._currentTvPlayback()) return;
     this._stopTvPlaybackRefresh();
-    const playback = {dialog, itemId, deviceId: this._config.jellyfin_device_id, entryId: this._entryId};
+    const playback = {deviceId: this._config.jellyfin_device_id, entryId: this._entryId};
     this._tvPlaybackRefresh = playback;
     this._refreshTvPlayback(playback);
   }
   async _refreshTvPlayback(playback) {
-    const {dialog, itemId, deviceId} = playback;
-    const wasVisible = this._tvRemoteVisible(dialog);
     let session, readError;
     try {
-      session = await this._ws("data", {kind: "tv_playback_status", device_id: deviceId, jellyfin_item: itemId});
+      session = await this._ws("data", {kind: "tv_playback_status", device_id: playback.deviceId});
     } catch (error) {
       session = playback.session;
       readError = error.message || "Could not read TV playback.";
     }
-    if (this._tvPlaybackFor(this._dialog) !== playback) return;
+    if (this._currentTvPlayback() !== playback) return;
+    const dialog = this._dialog;
+    const wasVisible = Boolean(dialog && this._tvRemoteVisible(dialog));
     const launch = this._tvLaunch(dialog);
-    if (session && !readError) {
+    if (session && !readError && session.item_id === this._tvPlaybackItem(dialog)) {
       if (launch) launch.until = 0;
       dialog.tvMessage = null;
     } else if (launch?.until && Date.now() >= launch.until) {
       launch.until = 0;
       dialog.tvMessage = "Playback is taking longer than expected. Try Play on TV again.";
     }
+    if (playback.session?.id !== session?.id || playback.session?.item_id !== session?.item_id) {
+      playback.range = null;
+      playback.seekPosition = null;
+      playback.controlError = null;
+    }
+    if (!playback.pending && !readError) playback.seekPosition = null;
     Object.assign(playback, {session, readError});
-    const visible = this._tvRemoteVisible(dialog);
-    const delay = visible && !readError ? TV_PLAYBACK_REFRESH_MS : PLAYBACK_RETRY_MS;
+    const visible = Boolean(dialog && this._tvRemoteVisible(dialog));
+    const delay = (session || launch?.until) && !readError ? TV_PLAYBACK_REFRESH_MS : PLAYBACK_RETRY_MS;
     playback.timer = setTimeout(() => this._refreshTvPlayback(playback), delay);
-    const panel = this.shadowRoot.querySelector('[data-live-key="tv-playback"]');
-    if (!panel || wasVisible !== visible) this._render({live: true});
-    else updateLiveView(panel, this._tvPlaybackMarkup(dialog));
+    if (wasVisible !== visible) this._render({live: true});
+    else this._updateTvPlaybackPanels();
   }
-  async _controlTvPlayback(control) {
-    const playback = this._tvPlaybackFor(this._dialog);
-    if (!playback?.session || playback.pending || playback.readError || this._pending.has("play-on-tv")) return;
-    if (control.startsWith("skip") && !playback.session.can_seek) return;
+  async _controlTvPlayback(control, position) {
+    const playback = this._currentTvPlayback();
+    const session = this._tvSession(this._dialog);
+    if (!session || playback.pending || playback.readError || this._pending.has("play-on-tv")) return;
+    if (control !== "pause" && control !== "resume" && !session.can_seek) return;
+    if (control === "seek") {
+      if (!Number.isInteger(position) || position < 0 || position > session.duration) return;
+      playback.seekPosition = position;
+    }
     playback.pending = true;
     playback.controlError = null;
-    this._render({live: true});
+    this._updateTvPlaybackPanels();
     try {
       await this._ws("action", {
-        action: "tv_playback_control", device_id: playback.deviceId, jellyfin_item: playback.itemId,
-        playback_session: playback.session.id, playback_control: control,
+        action: "tv_playback_control", device_id: playback.deviceId, jellyfin_item: session.item_id,
+        playback_session: session.id, playback_control: control,
+        ...(control === "seek" ? {position_seconds: position} : {}),
       });
     } catch (error) {
+      playback.seekPosition = null;
       playback.controlError = error.message || "Could not control playback on the TV.";
     } finally {
       playback.pending = false;
-      if (this._tvPlaybackFor(this._dialog) === playback) this._render({live: true});
+      if (this._currentTvPlayback() === playback) this._updateTvPlaybackPanels();
     }
+  }
+  _tvVolumeEntity() {
+    const entity = this._config?.tv_volume_entity || this._config?.webos_tv_entity;
+    return /^media_player\.[a-z0-9_]+$/.test(entity || "") ? entity : null;
+  }
+  _tvVolume() {
+    const entity = this._tvVolumeEntity();
+    const state = this._hass?.states?.[entity];
+    if (!state || ["unavailable", "unknown", "off", "standby"].includes(state.state)) return null;
+    const attributes = state.attributes || {};
+    const features = attributes.supported_features;
+    const level = Number.isFinite(attributes.volume_level) ? Math.round(percent(attributes.volume_level * 100)) : null;
+    const set = level !== null && Boolean(features & TV_VOLUME_SET);
+    const step = Boolean(features & TV_VOLUME_STEP);
+    const muted = (features & TV_VOLUME_MUTE) && typeof attributes.is_volume_muted === "boolean" ? attributes.is_volume_muted : null;
+    return set || step || muted !== null ? {entity, level, set, step, muted} : null;
+  }
+  async _controlTvVolume(action, value) {
+    const playback = this._currentTvPlayback();
+    const volume = this._tvVolume();
+    if (!this._tvSession(this._dialog) || !volume || playback.volumePending) return;
+    const data = {entity_id: volume.entity};
+    if (action === "volume_set" && volume.set && Number.isInteger(value) && 0 <= value && value <= 100) {
+      data.volume_level = value / 100;
+      playback.volumeLevel = value;
+    } else if (action === "volume_mute" && volume.muted !== null) {
+      data.is_volume_muted = !volume.muted;
+    } else if (!volume.step || (action !== "volume_up" && action !== "volume_down")) {
+      return;
+    }
+    playback.volumePending = true;
+    playback.volumeError = null;
+    this._updateTvPlaybackPanels();
+    try { await this._hass.callService("media_player", action, data); }
+    catch (error) { playback.volumeError = error.message || "Could not change the TV volume."; }
+    finally {
+      playback.volumeLevel = null;
+      playback.volumePending = false;
+      if (this._currentTvPlayback() === playback) this._updateTvPlaybackPanels();
+    }
+  }
+  _previewTvRange(input) {
+    const kind = input.dataset?.change;
+    if (kind !== "tv-seek" && kind !== "tv-volume") return false;
+    const playback = this._currentTvPlayback();
+    const value = input.valueAsNumber;
+    if (playback?.session && !input.disabled && Number.isFinite(value)) {
+      playback.range = {input, kind, value};
+      const label = kind === "tv-seek" ? playbackTime(value) : `${value}%`;
+      input.setAttribute("aria-valuetext", kind === "tv-seek" ? `${label} of ${playbackTime(Number(input.max))}` : label);
+      const readout = input.closest(".tv-range")?.querySelector("[data-tv-range-value]");
+      if (readout) readout.textContent = label;
+    }
+    return true;
+  }
+  _clearTvRange(input) {
+    const playback = this._tvPlaybackRefresh;
+    if (playback?.range?.input === input) playback.range = null;
   }
   _stopPlaybackRefresh() {
     clearTimeout(this._playbackRefresh?.timer);
@@ -360,7 +453,9 @@ export class AkurrCard extends HTMLElement {
     else if(this._page==="qbittorrent")html+=this._downloads(managers);
     else if(["radarr","sonarr"].includes(this._page))html+=this._manager(this._page);
     else if(this._page==="seerr")html+=this._discover();
-    else if(this._page==="jellyfin")html+=renderJellyfinLibrary(this._jellyfinLibrary, this._config.jellyfin_categories, clearInputButton(), this._continueWatching());
+    else if(this._page==="jellyfin")html+=renderJellyfinLibrary(this._jellyfinLibrary, this._config.jellyfin_categories, clearInputButton(), {
+      nowPlaying: this._tvPlaybackMarkup(null), continueWatching: this._continueWatching(),
+    });
     else if(this._page==="jellystat")html+=renderPlayback(this._playbackData(),this._service("jellystat").connected,this._playbackPosters);
     else html+=this._feed();
     return html;
@@ -1029,6 +1124,7 @@ export class AkurrCard extends HTMLElement {
     else if(a==="send-request")this._sendRequest();
     else if(a==="play-on-tv")return this._playOnTv();
     else if(a==="tv-playback-control")return this._controlTvPlayback(el.dataset.control);
+    else if(a==="tv-volume")return this._controlTvVolume(el.dataset.control);
     else if(a==="find-library-releases")return this._findLibraryReleases();
     else if(a==="episode-releases" && this._dialog?.kind==="episodes") {
       const episode = this._dialog.rows?.find(item => item.id === Number(el.dataset.episodeId));
@@ -1053,6 +1149,7 @@ export class AkurrCard extends HTMLElement {
   }
   _input(event){
     const el=event.target,type=el.dataset.input;
+    if (this._previewTvRange(el)) return;
     if(type==="query"){
       this._setQuery(el.value);clearTimeout(this._searchTimer);
       if(this._page==="seerr")this._searchTimer=setTimeout(()=>this._runSearch(1,true),450);
@@ -1070,6 +1167,11 @@ export class AkurrCard extends HTMLElement {
   }
   _change(event){
     const el=event.target,type=el.dataset.change;
+    if (type === "tv-seek" || type === "tv-volume") {
+      this._clearTvRange(el);
+      if (el.disabled) return;
+      return type === "tv-seek" ? this._controlTvPlayback("seek", el.valueAsNumber) : this._controlTvVolume("volume_set", el.valueAsNumber);
+    }
     if(type==="entry"){this._chosenEntry=el.value;this._connect();}
     else if(type==="lt"){this._ltOnly=el.checked;this._render();}
     else if(type==="tracker"){el.checked?this._trackerIds.add(el.value):this._trackerIds.delete(el.value);this._render();}

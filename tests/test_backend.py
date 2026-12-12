@@ -728,6 +728,10 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["encoding_fps"], 120)
         self.assertEqual(row["transcode_reasons"], ["VideoCodecNotSupported"])
 
+        session.responses.append(Response([other_device, active]))
+        await COMMANDS.ws_data(hass, connection, {key: value for key, value in status.items() if key != "jellyfin_item"})
+        self.assertEqual(results[-1][1]["item_id"], movie_id)
+
         for stale_row in (other_title, other_device, {**active, "Id": "new-session"}):
             session.responses.append(Response([stale_row]))
             await COMMANDS.ws_action(hass, connection, action)
@@ -746,10 +750,22 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((method, url), ("POST", f"https://media.test/Sessions/tv-session/Playing/{command}"))
                 self.assertEqual(kwargs["params"], None if seek_ticks is None else {"seekPositionTicks": seek_ticks})
 
+        for requested, expected in ((25, 250_000_000), (120, 900_000_000)):
+            session.responses.extend((Response([active]), Response(status=204, raw="")))
+            await COMMANDS.ws_action(hass, connection, {**action, "playback_control": "seek", "position_seconds": requested})
+            method, url, kwargs = session.calls[-1]
+            self.assertEqual((method, url), ("POST", "https://media.test/Sessions/tv-session/Playing/Seek"))
+            self.assertEqual(kwargs["params"], {"seekPositionTicks": expected})
+
+        session.responses.append(Response([active]))
+        await COMMANDS.ws_action(hass, connection, {**action, "playback_control": "seek"})
+        self.assertIn("Choose a valid playback position", errors[-1][2])
+        self.assertEqual(session.calls[-1][0], "GET")
+
         no_seek = {**active, "PlayState": {**active["PlayState"], "CanSeek": False}}
         session.responses.append(Response([no_seek]))
         await COMMANDS.ws_action(hass, connection, {**action, "playback_control": "skip_forward"})
-        self.assertIn("does not currently allow skipping", errors[-1][2])
+        self.assertIn("does not currently allow seeking", errors[-1][2])
         self.assertEqual(session.calls[-1][0], "GET")
         self.assertTrue(all(call[2]["params"] == {"deviceId": "lg-device"} for call in session.calls if call[0] == "GET"))
 

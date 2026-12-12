@@ -1,4 +1,4 @@
-import {empty, esc, eta, icon, percent, poster} from "./helpers.js?v=0.1.20";
+import {empty, esc, eta, icon, percent, poster} from "./helpers.js?v=0.1.21";
 
 const JELLYFIN_SORT_OPTIONS = [
   ["title", "Title A–Z"], ["added", "Recently added"], ["year", "Newest release"], ["rating", "Highest rated"],
@@ -26,7 +26,7 @@ function jellyfinFilterOptions(options, selected) {
     (missing ? `<option value="${esc(selected)}" selected>Saved filter</option>` : "");
 }
 
-export function renderJellyfinLibrary(state, savedCategories, clearButton, continueWatching = "") {
+export function renderJellyfinLibrary(state, savedCategories, clearButton, {nowPlaying, continueWatching}) {
   const tv = state.mediaType === "tv";
   const labels = tv ? {items: "TV shows", item: "show", search: "TV shows"} : {items: "movies", item: "movie", search: "movies"};
   const switcher = `<div class="toolbar jellyfin-switcher"><div class="tabs" role="group" aria-label="Jellyfin library view">
@@ -39,7 +39,7 @@ export function renderJellyfinLibrary(state, savedCategories, clearButton, conti
   const selected = (libraryId, genreId) => state.libraryId === libraryId && state.genreId === genreId;
   const categoryButton = (index, label, active) =>
     `<button class="tab ${active ? "active" : ""}" type="button" data-action="jellyfin-category" data-category="${index}" aria-pressed="${active}">${esc(label)}</button>`;
-  const controls = `${switcher}${continueWatching}
+  const controls = `${switcher}<div class="tv-playback" data-live-key="tv-library-playback">${nowPlaying}</div>${continueWatching}
     <div class="tabs jellyfin-categories" data-scroll="jellyfin-categories" role="group" aria-label="${tv ? "TV show" : "Movie"} categories">
       ${categoryButton("all", `All ${labels.items}`, selected("", "") && !state.query)}
       ${categories.map((category, index) => categoryButton(index, category.name, selected(category.library_id || "", category.genre_id || ""))).join("")}

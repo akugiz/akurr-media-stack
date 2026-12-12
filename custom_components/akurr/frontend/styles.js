@@ -80,4 +80,11 @@ input:placeholder-shown+.clear-input{display:none}
 .tv-playback .playback-session{grid-template-columns:minmax(0,1fr)}
 .tv-transport{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:6px 0}
 .tv-transport .button{min-height:44px;padding-inline:8px}
+.tv-range input[type="range"]{display:block;width:100%;height:34px;margin:0;accent-color:var(--om-accent);cursor:pointer;touch-action:pan-y}
+.tv-range input[type="range"]:disabled{opacity:.55;cursor:default}
+.tv-volume{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;margin:3px 0 5px}
+.tv-volume-label{display:flex;justify-content:space-between;gap:8px}
+.tv-volume-steps{display:flex;gap:6px;margin-top:4px}
+.tv-volume .button{min-height:44px}
+.tv-volume>p{grid-column:1/-1;margin:0}
 `;

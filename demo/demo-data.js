@@ -159,10 +159,22 @@ export function createDemoHass(){
   let tvUpdated = 0;
   const tvPosition = () => tvPlayback.paused ? tvPlayback.position :
     Math.min(tvPlayback.duration, tvPlayback.position + (Date.now() - tvUpdated) / 1000);
+  const tvEntity = "media_player.demo_tv";
+  const tvAttributes = {friendly_name: "Living room TV", supported_features: 4 | 8 | 1024, volume_level: 0.24, is_volume_muted: false};
   const update=()=>{for(const callback of subscribers)callback(snapshot());};
   return {
     get user() { return accounts.find(account => account.id === role); },
-    states:{},
+    states: {[tvEntity]: {entity_id: tvEntity, state: "on", attributes: tvAttributes}},
+    async callService(domain, service, data) {
+      if (role !== "admin" || domain !== "media_player" || data.entity_id !== tvEntity) throw new Error("This device is unavailable in the preview.");
+      switch (service) {
+        case "volume_set": tvAttributes.volume_level = data.volume_level; break;
+        case "volume_mute": tvAttributes.is_volume_muted = data.is_volume_muted; break;
+        case "volume_down": tvAttributes.volume_level = Math.max(0, tvAttributes.volume_level - 0.01); break;
+        case "volume_up": tvAttributes.volume_level = Math.min(1, tvAttributes.volume_level + 0.01); break;
+      }
+      update();
+    },
     connection:{subscribeMessage:async(callback)=>{subscribers.add(callback);callback(snapshot());return ()=>subscribers.delete(callback);}},
     callWS:async message=>{
       await new Promise(resolve=>setTimeout(resolve,130));
@@ -171,7 +183,8 @@ export function createDemoHass(){
       if(message.type==="akurr/data"){
         if (message.kind === "tv_playback_status") {
           if (role !== "admin") throw new Error("TV playback controls are available to administrators.");
-          if (message.device_id !== "demo-tv" || !tvPlayback || tvPlayback.item_id !== message.jellyfin_item) return null;
+          if (message.device_id !== "demo-tv" || !tvPlayback ||
+              (message.jellyfin_item && tvPlayback.item_id !== message.jellyfin_item)) return null;
           return {...tvPlayback, position: tvPosition()};
         }
         if (message.kind.startsWith("jellyfin_") || message.kind === "tv_player_options") {
@@ -258,6 +271,7 @@ export function createDemoHass(){
             case "resume": tvPlayback.paused = false; tvPlayback.position = start; break;
             case "skip_back": tvPlayback.position = Math.max(0, start - 10); break;
             case "skip_forward": tvPlayback.position = Math.min(tvPlayback.duration, start + 30); break;
+            case "seek": tvPlayback.position = Math.min(tvPlayback.duration, Math.max(0, message.position_seconds)); break;
           }
           tvUpdated = Date.now();
           return {ok: true};
