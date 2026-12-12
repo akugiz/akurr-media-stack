@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.29
+
+- Load more Seerr titles in Discover Explore and let each card choose the page size and maximum number of pages.
+
 ## 0.1.28
 
 - Give Discover a separate Explore grid with a back button, combined movie and TV browsing, and filters for status, year and sort order.

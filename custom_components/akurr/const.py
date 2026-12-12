@@ -2,7 +2,8 @@
 
 DOMAIN = "akurr"
 NAME = "Akurr"
-VERSION = "0.1.28"
+VERSION = "0.1.29"
+MAX_SEERR_EXPLORE_TITLES = 480
 SERVICES = ("qbittorrent", "radarr", "sonarr", "seerr", "prowlarr", "jellystat", "jellyfin")
 LABELS = {
     "qbittorrent": "qBittorrent",

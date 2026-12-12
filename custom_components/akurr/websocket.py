@@ -15,7 +15,7 @@ from homeassistant.core import callback
 
 from . import feed, jellyfin_library, manager, tv_playback
 from .api import MediaError
-from .const import DOMAIN, JELLYFIN_POSTER_URL
+from .const import DOMAIN, JELLYFIN_POSTER_URL, MAX_SEERR_EXPLORE_TITLES
 from .models import media_result
 
 
@@ -92,13 +92,14 @@ def ws_subscribe(hass, connection, msg):
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
     vol.Required("kind"): vol.In((
-        "library", "movie_files", "radarr_replacement_imports", "search", "episodes", "releases", "request_options", "ratings",
+        "library", "movie_files", "radarr_replacement_imports", "search", "seerr_explore", "episodes", "releases", "request_options", "ratings",
         "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
     )),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("query"): vol.All(str, vol.Length(min=2, max=200)),
     vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
+    vol.Optional("explore_limit"): vol.All(int, vol.Range(min=1, max=MAX_SEERR_EXPLORE_TITLES)),
     vol.Optional("media_type"): vol.In(("movie", "tv")),
     vol.Optional("media_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
     vol.Optional("series_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
@@ -197,6 +198,8 @@ async def ws_data(hass, connection, msg):
             data = await coordinator.client("seerr").search(msg["query"], msg["page"])
             result = {"page": data.get("page", 1), "total_pages": data.get("totalPages", 1),
                       "results": [item for raw in data.get("results", []) if (item := media_result(raw))]}
+        elif kind == "seerr_explore":
+            result = await coordinator.seerr_explore(msg["media_type"], msg["explore_limit"])
         elif kind == "releases":
             result = await coordinator.selections.search(
                 coordinator.client(msg["service"]), msg.get("media_id"),

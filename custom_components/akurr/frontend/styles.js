@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.28";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.29";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -65,7 +65,8 @@ input:placeholder-shown+.clear-input{display:none}
 .explore-back .icon{transform:rotate(180deg)}
 .explore-toolbar{margin-bottom:12px}
 .explore-filters{grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr))}
-.explore-count{margin:0 0 16px}
+.explore-count{margin:0 0 16px;scroll-margin-top:16px}
+.explore-pagination .button{min-height:44px}
 @container(max-width:760px){.explore-toolbar{flex-wrap:nowrap}.explore-toolbar>.tabs{width:auto;flex:1;min-width:0}.explore-toolbar .tab{padding-inline:7px}}
 .playback-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}
 .playback-session,.playback-watch{padding:13px 15px;border-top:1px solid var(--om-line);display:grid;grid-template-columns:48px minmax(0,1fr);align-items:start;gap:11px}

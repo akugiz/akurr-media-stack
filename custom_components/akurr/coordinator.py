@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import timedelta
+from math import ceil
 from time import monotonic
 
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -13,7 +14,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from . import feed, manager
 from .api import MediaError, make_client
 from .const import DOMAIN
-from .models import media_result, torrent_group
+from .models import torrent_group
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -75,15 +76,37 @@ class AkurrCoordinator(DataUpdateCoordinator):
             await self.cached("jellyfin/connection", 60, client.validate)
             return {}
 
-        async def seerr_snapshot():
-            movies, shows = await asyncio.gather(
-                client.popular("movie"), client.popular("tv"),
-            )
-            return {
-                "movies": [item for raw in movies[:12] if (item := media_result(raw, "movie"))],
-                "tv": [item for raw in shows[:12] if (item := media_result(raw, "tv"))],
-            }
-        return await self.cached("seerr/discover", 120, seerr_snapshot)
+        movies, shows = await asyncio.gather(
+            self.seerr_popular_page("movie", 1), self.seerr_popular_page("tv", 1),
+        )
+        return {"movies": movies["results"][:12], "tv": shows["results"][:12]}
+
+    async def seerr_popular_page(self, media_type, page):
+        return await self.cached(
+            f"seerr/discover/{media_type}/{page}", 120, lambda: self.client("seerr").popular_page(media_type, page),
+        )
+
+    async def seerr_explore(self, media_type, limit):
+        first = await self.seerr_popular_page(media_type, 1)
+        titles = {row["id"]: row for row in first["results"]}
+        page_size = max(1, len(first["results"]))
+        last_page = first["total_pages"]
+        next_page = 2
+        while next_page <= last_page and len(titles) < limit:
+            # Keep requests small enough for local Seerr instances and reuse the shelf's first page.
+            batch_size = min(4, ceil((limit - len(titles)) / page_size), last_page - next_page + 1)
+            pages = await asyncio.gather(*(
+                self.seerr_popular_page(media_type, page) for page in range(next_page, next_page + batch_size)
+            ))
+            previous_count = len(titles)
+            for result in pages:
+                for row in result["results"]:
+                    titles.setdefault(row["id"], row)
+                last_page = min(last_page, result["total_pages"])
+            if len(titles) == previous_count:
+                break
+            next_page += batch_size
+        return list(titles.values())[:limit]
 
     async def playback_sessions(self):
         return await self.cached("jellystat/sessions", 1, self.client("jellystat").sessions)

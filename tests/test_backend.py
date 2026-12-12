@@ -1014,6 +1014,36 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, ["sessions"])
         self.assertEqual(results, [(1, [{"title": "Live stream"}]), (2, [{"title": "Live stream"}])])
 
+    async def test_seerr_explore_reuses_cached_pages_and_reads_past_the_shelf(self):
+        def film(media_id):
+            return {"id": media_id, "title": f"Film {media_id}", "secret": "private"}
+
+        session = Session(
+            Response({"totalPages": 3, "results": [film(1), film(2)]}),
+            Response({"totalPages": 3, "results": [film(2), film(3)]}),
+            Response({"totalPages": 3, "results": [film(4), film(5)]}),
+        )
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.clients = {"seerr": SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})}
+        coordinator._cache, coordinator._locks = {}, {}
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        errors, results = [], []
+        connection = SimpleNamespace(
+            user=SimpleNamespace(id="viewer", is_admin=False, is_active=True),
+            send_error=lambda *args: errors.append(args), send_result=lambda *args: results.append(args),
+        )
+        await coordinator.seerr_popular_page("movie", 1)
+        message = {"id": 1, "kind": "seerr_explore", "entry_id": "entry-1", "media_type": "movie", "explore_limit": 4}
+        await COMMANDS.ws_data(hass, connection, message)
+        self.assertEqual(errors, [])
+        self.assertEqual([row["id"] for row in results[0][1]], [1, 2, 3, 4])
+        self.assertTrue(all(row["media_type"] == "movie" and "secret" not in row for row in results[0][1]))
+        self.assertEqual([url for _, url, _ in session.calls], ["http://seerr.test/api/v1/discover/movies"] * 3)
+        self.assertEqual([params["params"]["page"] for _, _, params in session.calls], [1, 2, 3])
+        await COMMANDS.ws_data(hass, connection, {**message, "id": 2, "explore_limit": 7})
+        self.assertEqual([row["id"] for row in results[1][1]], [1, 2, 3, 4, 5])
+        self.assertEqual(len(session.calls), 3)
+
     async def test_jellystat_session_error_preserves_history_and_last_known_streams(self):
         class Client:
             async def sessions(self):

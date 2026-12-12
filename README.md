@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.28
+    - url: /akurr/akurr-card.js?v=0.1.29
       type: module
 ```
 
@@ -135,6 +135,8 @@ In **Discover**, movie posters and details show **Downloaded** when Radarr has i
 
 Select **Explore** on either popular shelf to browse a grid of Seerr's popular titles. Choose **All** to mix movies and TV shows, or use the separate media tabs. **Filters** opens status, year and sort options. Select **Back to Discover** to return to both popular shelves.
 
+Use **Previous** and **Next** to browse the grid. In **Edit card → Seerr → Explore pages**, choose **Titles per page** (1–48) and **Maximum pages** (1–10). The defaults are 12 titles per page and up to 5 pages. Explore loads extra popular titles from Seerr and applies your filters and sort order before paginating. A filter may leave fewer pages.
+
 Use the **X** in a search field to clear the search or filter. Clearing Discover also clears the search in the top bar and returns to browsing.
 
 To add **Playback**, open **Akurr → Reconfigure** and select **Jellystat (Playback)**. Use the Jellystat base URL reachable by Home Assistant and a key from Jellystat's settings. Home Assistant administrators can see Playback by default. Choose other **Allowed playback viewers** on the Jellystat setup step, then use **Tab visibility** to customize individual cards.
@@ -151,7 +153,7 @@ Addresses and API keys stay in the integration configuration on the Home Assista
 
 - Downloads refresh every 10 seconds by default; configurable from 5 to 300 seconds.
 - Radarr/Sonarr activity is cached for 30 seconds and libraries for 2 minutes. With Seerr connected, Akurr refreshes the Radarr library for the movie badges and checks it sooner when a movie leaves the queue.
-- Seerr discovery is cached for 2 minutes. Torrent.ai feed pages refresh every 15 minutes, up to 50 entries per category.
+- Seerr discovery pages are cached for 2 minutes and fetched as Explore needs them. Torrent.ai feed pages refresh every 15 minutes, up to 50 entries per category.
 - **Now playing** checks Jellystat every second while the Playback tab is visible. Recent watch history is cached for 2 minutes.
 - All cards share the same integration cache. An unavailable service is marked offline, while other services keep working. Existing cached data remains visible with a stale warning.
 - Small HA sensors expose connected-service count, download/upload speeds, torrent count and manager queue totals. Full libraries are not copied into sensor state attributes.

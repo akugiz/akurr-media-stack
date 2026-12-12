@@ -233,6 +233,9 @@ export function createDemoHass(){
         if(message.kind==="library")return structuredClone(libraries[message.service]);
         if(message.kind==="movie_files")return structuredClone(demoMovieFiles.get(message.media_id) || []);
         if(message.kind==="search")return {page:1,total_pages:1,results:structuredClone([...movies,...shows].filter(m=>m.title.toLowerCase().includes(message.query.toLowerCase())))};
+        if (message.kind === "seerr_explore") return structuredClone(
+          (message.media_type === "movie" ? movies : shows).slice(0, message.explore_limit),
+        );
         if(message.kind === "request_options") {
           const tv = message.media_type === "tv";
           if (message.is_4k) return {server_id: 1, profiles: [{id: 5, name: "Ultra HD"}], folders: [tv ? "/data/media/tv-4k" : "/data/media/movies-4k"], seasons: tv ? [1, 2, 3] : []};

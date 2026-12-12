@@ -1,6 +1,7 @@
-import {PAGES, esc, icon} from "./helpers.js?v=0.1.28";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.28";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.28";
+import {PAGES, esc, icon} from "./helpers.js?v=0.1.29";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.29";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.29";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.29";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
@@ -368,10 +369,16 @@ class AkurrEditor extends HTMLElement {
     this._emitConfig();
   }
 
-  _renderDefaults() {
+  _renderSeerrSettings() {
     const message = this._choicesEntry ? !this._choices && "Loading profiles and folders from Seerr…"
       : this._entries ? "Select an Akurr connection with Seerr to load its profiles and folders." : "Loading Akurr connections…";
-    return `${message ? `<p role="status">${esc(message)}</p>` : ""}
+    return `<fieldset><legend>Explore pages</legend>
+      <p>Applies to Discover → Explore. The number of pages depends on how many titles match your filters.</p>
+      ${Object.entries(EXPLORE_PAGE_SETTINGS).map(([key, {label, max}]) =>
+        `<label class="field">${label}<input type="number" min="1" max="${max}" step="1" data-key="${key}"
+          value="${explorePageSetting(this._config, key)}"></label>`).join("")}
+    </fieldset>
+      ${message ? `<p role="status">${esc(message)}</p>` : ""}
       ${REQUEST_TYPES.map(([type, title]) => {
         const options = this._choices?.[type] || {};
         return `<fieldset><legend>${title}</legend>
@@ -478,7 +485,7 @@ class AkurrEditor extends HTMLElement {
         <label class="field">Akurr connection<select data-key="entry_id"><option value="">Automatic (when one connection exists)</option>${connections}</select></label>
         <label class="field">Starting page<select data-key="default_page">${pages}</select></label>`)}
       ${this._renderSection("appearance", "Appearance", "spark", this._renderAppearance(displayOptions))}
-      ${this._renderSection("seerr", "Seerr", "search", this._renderDefaults())}
+      ${this._renderSection("seerr", "Seerr", "search", this._renderSeerrSettings())}
       ${jellyfin}
       ${this._renderSection("tab-visibility", "Tab visibility", "queue", this._renderTabVisibility())}
       <p>Service addresses, keys and requester permissions are edited under <b>Settings → Devices &amp; services → Akurr → Reconfigure</b>.</p>`;
@@ -511,7 +518,9 @@ class AkurrEditor extends HTMLElement {
       if (!Object.keys(visibility).length) delete this._config.tab_visibility;
       if (el.type !== "checkbox") this._render();
     } else if (key) {
-      const value = el.type === "checkbox" ? el.checked : el.value;
+      const exploreSetting = Object.hasOwn(EXPLORE_PAGE_SETTINGS, key);
+      const value = exploreSetting ? explorePageSetting({[key]: el.value}, key) : el.type === "checkbox" ? el.checked : el.value;
+      if (exploreSetting) el.value = String(value);
       this._config = {...this._config, [key]: value};
       if (value === "" && (["entry_id", "jellyfin_device_id", "jellyfin_resume_profile", "webos_tv_entity", "webos_app_source", "tv_wake_automation", "tv_volume_entity"].includes(key) ||
           key.endsWith("_quality_profile") || key.endsWith("_root_folder"))) {

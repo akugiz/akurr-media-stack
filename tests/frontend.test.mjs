@@ -797,14 +797,15 @@ test("media details load choices and send selected seasons through the card API"
 
 test("Explore opens a filterable mixed grid and returns to both Discover shelves", async () => {
   const card = await connectedCard();
+  card.setConfig({explore_page_size: 24});
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
   const filter = (key, value) => card._change({target: {dataset: {change: "explore-filter", filter: key}, value}});
   const html = () => card.shadowRoot.innerHTML;
-  const titles = () => [...html().matchAll(/data-source="(popular-(?:movie|tv))" data-index="(\d+)"/g)].map(([, source, index]) =>
-    card._serviceData("seerr")[source === "popular-movie" ? "movies" : "tv"][Number(index)].title);
+  const titles = () => [...html().matchAll(/data-source="explore-(movie|tv)" data-index="(\d+)"/g)].map(([, type, index]) =>
+    card._explore.catalogues[type].rows[Number(index)].title);
 
   try {
-    click("discover-type", {kind: "movie"});
+    await click("discover-type", {kind: "movie"});
     assert.equal(card._page, "seerr");
     assert.match(html(), /Back to Discover/);
     assert.match(html(), /class="library-grid"/);
@@ -812,7 +813,7 @@ test("Explore opens a filterable mixed grid and returns to both Discover shelves
     assert.equal(titles().length, 8);
     assert.match(html(), /data-action="toggle-explore-filters" aria-expanded="false"/);
 
-    click("explore-type", {kind: "all"});
+    await click("explore-type", {kind: "all"});
     assert.deepEqual(titles().slice(0, 4), ["Dune: Part Two", "Breaking Bad", "Interstellar", "The Last of Us"]);
     assert.equal(titles().length, 14);
     assert.match(html(), /2024 · Movie/);
@@ -827,7 +828,7 @@ test("Explore opens a filterable mixed grid and returns to both Discover shelves
     click("reset-explore-filters");
     filter("sort", "rating");
     assert.equal(titles()[0], "Breaking Bad");
-    const [, source, index] = html().match(/data-source="(popular-tv)" data-index="(\d+)"/);
+    const [, source, index] = html().match(/data-source="(explore-tv)" data-index="(\d+)"/);
     click("media", {source, index});
     assert.equal(card._dialog.row.title, "Breaking Bad");
     card._closeDialog();
@@ -843,13 +844,77 @@ test("Explore opens a filterable mixed grid and returns to both Discover shelves
     assert.match(html(), /Popular movies/);
     assert.match(html(), /Popular TV shows/);
 
-    click("discover-type", {kind: "tv"});
+    await click("discover-type", {kind: "tv"});
     assert.equal(titles().length, 6);
     assert.equal(titles()[0], "Breaking Bad");
     assert.doesNotMatch(html(), /id="explore-filters"/);
     click("nav", {page: "seerr"});
     assert.match(html(), /Popular movies/);
     assert.match(html(), /Popular TV shows/);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
+test("Explore settings save numeric values and older cards get the default pagination", () => {
+  const editor = AkurrCard.getConfigElement();
+  let saved;
+  editor.dispatchEvent = event => saved = event.detail.config;
+  editor.setConfig({});
+  assert.match(editor.shadowRoot.innerHTML, /data-key="explore_page_size"\s+value="12"/);
+  assert.match(editor.shadowRoot.innerHTML, /data-key="explore_max_pages"\s+value="5"/);
+  editor._change({target: {dataset: {key: "explore_page_size"}, type: "number", value: "24"}});
+  editor._change({target: {dataset: {key: "explore_max_pages"}, type: "number", value: "8"}});
+  assert.equal(saved.explore_page_size, 24);
+  assert.equal(saved.explore_max_pages, 8);
+});
+
+test("Explore brings in additional titles and filters and sorts them before paginating", async () => {
+  const card = await connectedCard();
+  const callWS = card._hass.callWS;
+  const requests = [];
+  const movies = Array.from({length: 16}, (_, index) => ({
+    id: 10000 + index, title: `Popular movie ${index + 1}`, media_type: "movie",
+    year: index === 8 ? "1999" : "2025", rating: (index + 1) / 2,
+  }));
+  card._hass.callWS = async message => {
+    if (message.kind !== "seerr_explore") return callWS(message);
+    requests.push(message);
+    return movies.slice(0, message.explore_limit);
+  };
+  card.setConfig({explore_page_size: 3, explore_max_pages: 3});
+  const html = () => card.shadowRoot.innerHTML;
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const filter = (key, value) => card._change({target: {dataset: {change: "explore-filter", filter: key}, value}});
+  const titles = () => [...html().matchAll(/data-source="explore-movie" data-index="(\d+)"/g)].map(([, index]) => movies[Number(index)].title);
+  try {
+    await click("discover-type", {kind: "movie"});
+    assert.equal(requests[0].explore_limit, 9);
+    assert.deepEqual(titles(), movies.slice(0, 3).map(row => row.title));
+    assert.match(html(), /Page 1 of 3/);
+    click("explore-page", {page: "3"});
+    assert.deepEqual(titles(), movies.slice(6, 9).map(row => row.title));
+    assert.match(html(), /Page 3 of 3/);
+    assert.match(html(), /data-page="4" disabled>Next/);
+    assert.equal(requests.length, 1);
+    click("toggle-explore-filters");
+    filter("sort", "rating");
+    assert.deepEqual(titles(), ["Popular movie 9", "Popular movie 8", "Popular movie 7"]);
+    assert.match(html(), /Page 1 of 3/);
+    filter("year", "1999");
+    assert.deepEqual(titles(), ["Popular movie 9"]);
+    assert.match(html(), /1–1 of 1 popular title/);
+    assert.doesNotMatch(html(), /aria-label="Explore pages"/);
+
+    click("reset-explore-filters");
+    card.setConfig({explore_page_size: 4, explore_max_pages: 2});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests[1].explore_limit, 8);
+    assert.deepEqual(titles(), movies.slice(0, 4).map(row => row.title));
+    assert.match(html(), /Page 1 of 2/);
+    click("explore-page", {page: "2"});
+    click("media", {source: "explore-movie", index: "5"});
+    assert.equal(card._dialog.row.title, "Popular movie 6");
   } finally {
     card.disconnectedCallback();
   }

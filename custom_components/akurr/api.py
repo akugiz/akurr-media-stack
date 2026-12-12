@@ -13,6 +13,7 @@ from aiohttp import ClientError
 
 from . import jellyfin_library
 from .const import VERSION
+from .models import media_result
 from .playback import HISTORY_LIMIT, history_rows, session_row
 
 # Seerr's Admin, Manage Requests and Advanced Requests permission bits.
@@ -214,10 +215,17 @@ class SeerrClient(JsonClient):
     async def search(self, query: str, page=1):
         return await self.request("GET", f"search?query={quote(query, safe='')}&page={page}")
 
-    async def popular(self, media_type: str):
+    async def popular_page(self, media_type: str, page: int):
         section = "movies" if media_type == "movie" else "tv"
-        data = await self.request("GET", f"discover/{section}", params={"page": 1, "sortBy": "popularity.desc"})
-        return data.get("results", [])
+        data = await self.request("GET", f"discover/{section}", params={"page": page, "sortBy": "popularity.desc"})
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            raise MediaError("Seerr returned an invalid list of popular titles.")
+        total_pages = data.get("totalPages", page)
+        if type(total_pages) is not int or total_pages < 0:
+            total_pages = page
+        rows = [item for raw in data["results"]
+                if isinstance(raw, dict) and type(raw.get("id")) is int and (item := media_result(raw, media_type))]
+        return {"results": rows, "total_pages": min(total_pages, 500)}
 
     async def request_options(self, media_type: str, media_id: int | None = None, is_4k=False):
         seasons = []
