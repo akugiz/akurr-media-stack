@@ -1,11 +1,11 @@
-import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.26";
+import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.27";
 
 const JELLYFIN_SORT_OPTIONS = [
-  ["title", "Title A–Z"], ["added", "Recently added"], ["year", "Newest release"], ["rating", "Highest rated"],
+  ["title", "Title A–Z"], ["year", "Newest release"], ["rating", "Highest rated"],
 ];
 
 export function newJellyfinLibrary(mediaType = "movie") {
-  return {mediaType, query: "", libraryId: "", genreId: "", sort: "title", request: 0};
+  return {mediaType, query: "", libraryId: "", genreId: "", sort: "title", filtersOpen: false, recentlyAdded: false, request: 0};
 }
 
 export function jellyfinShortcuts(saved, libraries = []) {
@@ -35,36 +35,47 @@ export function renderJellyfinLibrary(state, savedCategories, clearButton, {nowP
     </div></div>`;
   const {libraries = [], genres = []} = state.options || {};
   const categories = jellyfinShortcuts(tv ? undefined : savedCategories, libraries);
+  const {offset, total, page_size: size} = state.page || {};
+  const count = total && !state.loading && !state.error
+    ? `${offset + 1}–${Math.min(offset + size, total)} of ${total} ${total === 1 ? labels.item : labels.items}`
+    : "";
+  const filterCount = [state.libraryId, state.genreId, state.sort !== "title"].filter(Boolean).length;
   const selected = (libraryId, genreId) => state.libraryId === libraryId && state.genreId === genreId;
   const categoryButton = (index, label, active) =>
     `<button class="tab ${active ? "active" : ""}" type="button" data-action="jellyfin-category" data-category="${index}" aria-pressed="${active}">${esc(label)}</button>`;
+  const filters = state.filtersOpen ? `<section id="jellyfin-filters" class="library-filters" aria-label="Jellyfin filters">
+    <label class="field">Library<select data-change="jellyfin-library"><option value="">All libraries</option>${jellyfinFilterOptions(libraries, state.libraryId)}</select></label>
+    <label class="field">Genre<select data-change="jellyfin-genre"><option value="">All genres</option>${jellyfinFilterOptions(genres, state.genreId)}</select></label>
+    <label class="field">Sort by<select data-change="jellyfin-sort"${state.recentlyAdded ? " disabled" : ""}>${JELLYFIN_SORT_OPTIONS.map(([value, name]) =>
+      `<option value="${value}" ${value === state.sort ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+    <button class="text-button" type="button" data-action="reset-jellyfin-filters" ${filterCount ? "" : "disabled"}>Reset filters</button>
+  </section>` : "";
   const controls = `${switcher}<div class="tv-playback" data-live-key="tv-library-playback">${nowPlaying}</div>${continueWatching}
     <div class="tabs jellyfin-categories" data-scroll="jellyfin-categories" role="group" aria-label="${tv ? "TV show" : "Movie"} categories">
       ${categoryButton("all", `All ${labels.items}`, selected("", "") && !state.query)}
       ${categories.map((category, index) => categoryButton(index, category.name, selected(category.library_id || "", category.genre_id || ""))).join("")}
     </div>
-    <div class="jellyfin-toolbar">
+    <div class="library-search jellyfin-toolbar">
       <div class="filter-input">${icon("search")}<input type="text" data-input="jellyfin-query" data-focus="jellyfin-query" aria-label="Search Jellyfin ${labels.search}" placeholder="Search ${labels.search}…" maxlength="200" value="${esc(state.query)}">${clearButton}</div>
-      <label class="field">Library<select data-change="jellyfin-library"><option value="">All libraries</option>${jellyfinFilterOptions(libraries, state.libraryId)}</select></label>
-      <label class="field">Genre<select data-change="jellyfin-genre"><option value="">All genres</option>${jellyfinFilterOptions(genres, state.genreId)}</select></label>
-      <label class="field">Sort by<select data-change="jellyfin-sort">${JELLYFIN_SORT_OPTIONS.map(([value, name]) =>
-        `<option value="${value}" ${value === state.sort ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+      <button type="button" class="button library-filter-button" data-action="toggle-jellyfin-filters" aria-expanded="${state.filtersOpen}"${state.filtersOpen ? ' aria-controls="jellyfin-filters"' : ""}>Filters${filterCount ? `<span class="count-badge">${filterCount}</span>` : ""}</button>
+    </div>${filters}
+    <div class="jellyfin-results-toolbar" data-live-key="jellyfin-results-toolbar">
+      <span class="discover-label" role="status">${count}</span>
+      <button type="button" class="button jellyfin-recent" data-action="jellyfin-recent" aria-pressed="${state.recentlyAdded}">${icon("clock")}Recently added</button>
     </div>`;
   const reload = `<button class="button" data-action="jellyfin-retry">Reload library</button>`;
   const optionWarning = state.optionsError ? `<div class="jellyfin-warning" role="status">${esc(state.optionsError)} ${reload}</div>` : "";
   if (state.error) return `${controls}<div class="inline-error" role="alert">${esc(state.error)}</div>${reload}`;
   if (state.loading || !state.page) return `${controls}${optionWarning}${empty(`Loading Jellyfin ${labels.items}…`, "", "refresh")}`;
 
-  const {offset, total, page_size: size} = state.page;
   const items = tv ? state.page.shows : state.page.movies;
-  if (!total) return `${controls}${optionWarning}${empty(`No ${labels.items} match`, "Choose another category or clear the search.", tv ? "tv" : "film")}`;
+  if (!total) return `${controls}${optionWarning}${empty(`No ${labels.items} match`, "Try clearing the search or changing your filters.", tv ? "tv" : "film")}`;
   const pager = total > size ? `<div class="pagination" aria-label="${tv ? "TV show" : "Movie"} library pages">
     <button class="button" data-action="jellyfin-page" data-offset="${Math.max(0, offset - size)}" ${offset <= 0 ? "disabled" : ""}>Previous</button>
     <span>Page ${Math.floor(offset / size) + 1} of ${Math.ceil(total / size)}</span>
     <button class="button" data-action="jellyfin-page" data-offset="${offset + size}" ${offset + size >= total ? "disabled" : ""}>Next</button>
   </div>` : "";
   return `${controls}${optionWarning}
-    <p class="discover-label" role="status">${offset + 1}–${Math.min(offset + size, total)} of ${total} ${total === 1 ? labels.item : labels.items}</p>
     <div class="library-grid">${items.map(item => `<button class="media-tile" data-action="jellyfin-${labels.item}" data-item-id="${esc(item.id)}" data-live-key="jellyfin-${esc(item.id)}" title="${esc(item.title)}">
       ${jellyfinPoster(item)}<strong>${esc(item.title)}</strong><small>${[item.year, item.rating ? `★ ${item.rating.toFixed(1)}` : ""].filter(Boolean).map(esc).join(" · ")}</small>
     </button>`).join("")}</div>${pager}`;

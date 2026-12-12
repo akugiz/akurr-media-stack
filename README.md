@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.26
+    - url: /akurr/akurr-card.js?v=0.1.27
       type: module
 ```
 
@@ -86,7 +86,7 @@ Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval, connec
 
 In **Edit card → Jellyfin → Play on TV**, use **Wake TV when playing** to control automatic power-on. With wake enabled, choose a **Wake automation** such as **Wake LG TV**. Akurr runs the enabled automation with its conditions checked. Choose **Use TV power action** to send Home Assistant's usual power-on request to a paired LG. For other TVs, choose an automation that turns on the TV and opens Jellyfin.
 
-Use **All movies** to browse the full catalogue. Search by title, filter by Jellyfin library or genre, or sort by title, date added, release year, or rating. Open a poster for the synopsis, genres, runtime and available video and audio details.
+Use **All movies** to browse the full catalogue. Search by title, or open **Filters** to choose a Jellyfin library, genre or sort order. Select **Recently added** above the results to see the newest additions first. It works with your current search and filters. Select it again to return to your chosen sort order. Open a poster for the synopsis, genres, runtime and available video and audio details.
 
 Under **Edit card → Jellyfin → Library categories**, customize the shortcuts above the library. You can add, rename, reorder, and remove shortcuts. Each shortcut can filter by library, genre, or both. These settings are saved with that card.
 

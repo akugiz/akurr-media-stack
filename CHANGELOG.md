@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.27
+
+- Add a collapsible Filters panel and a separate Recently added button to the Jellyfin movie and TV libraries.
+
 ## 0.1.26
 
 - Let the card follow the Home Assistant theme or use its own editable colour palette.

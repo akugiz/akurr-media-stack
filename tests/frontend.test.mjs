@@ -276,6 +276,64 @@ test("Jellyfin category filters open movie details and play the library item", a
   }
 });
 
+test("Jellyfin collapses filters and orders the filtered library with a separate Recently added toggle", async () => {
+  const card = await connectedCard();
+  const requests = [];
+  const callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (["jellyfin_movies", "jellyfin_shows"].includes(message.kind)) requests.push(message);
+    return callWS(message);
+  };
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const change = (key, value) => card._change({target: {dataset: {change: key}, value}});
+  const html = () => card.shadowRoot.innerHTML;
+  const genreId = "4".repeat(32);
+  try {
+    card._nav("jellyfin");
+    await card._loadJellyfinPage();
+    assert.match(html(), /data-action="toggle-jellyfin-filters" aria-expanded="false"/);
+    assert.doesNotMatch(html(), /id="jellyfin-filters"/);
+    const requestCount = requests.length;
+    click("toggle-jellyfin-filters");
+    assert.match(html(), /id="jellyfin-filters"/);
+    assert.doesNotMatch(html(), /<option value="added"/);
+    assert.equal(requests.length, requestCount);
+
+    await change("jellyfin-genre", genreId);
+    await change("jellyfin-sort", "rating");
+    assert.equal(card._jellyfinLibrary.page.movies[0].title, "Interstellar");
+    await click("jellyfin-recent");
+    assert.match(html(), /data-action="jellyfin-recent" aria-pressed="true"/);
+    assert.match(html(), /data-change="jellyfin-sort" disabled/);
+    assert.equal(requests.at(-1).movie_sort, "added");
+    assert.equal(requests.at(-1).genre_id, genreId);
+    assert.equal(requests.at(-1).offset, 0);
+    assert.equal(card._jellyfinLibrary.page.movies[0].title, "Dune: Part Two");
+
+    click("toggle-jellyfin-filters");
+    assert.match(html(), /aria-expanded="false">Filters<span class="count-badge">2/);
+    click("jellyfin-view", {mediaType: "tv"});
+    await card._loadJellyfinPage();
+    assert.equal(requests.at(-1).movie_sort, "title");
+    assert.equal(requests.at(-1).kind, "jellyfin_shows");
+    await click("jellyfin-recent");
+    assert.equal(requests.at(-1).movie_sort, "added");
+    click("jellyfin-view", {mediaType: "movie"});
+    await click("jellyfin-recent");
+    assert.match(html(), /data-action="jellyfin-recent" aria-pressed="false"/);
+    assert.equal(requests.at(-1).movie_sort, "rating");
+    assert.equal(card._jellyfinLibrary.page.movies[0].title, "Interstellar");
+
+    click("toggle-jellyfin-filters");
+    await click("reset-jellyfin-filters");
+    assert.equal(requests.at(-1).movie_sort, "title");
+    assert.equal(requests.at(-1).genre_id, undefined);
+    assert.equal(card._jellyfinLibrary.page.total, 8);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("the library and movie dialog show the live TV remote with seeking and volume", async () => {
   const card = await connectedCard();
   const callWS = card._hass.callWS;
