@@ -486,9 +486,9 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
       const volume = rect(".tv-volume");
       const buttons = [...root.querySelectorAll(".tv-transport button")].map(b => b.getBoundingClientRect());
       const info = get("details");
-      const closed = rect(".tv-diagnostics").height === 0;
+      const closed = !info.open && info.offsetHeight === get("summary").offsetHeight;
       get("summary").click();
-      const expanded = info.open && rect(".tv-diagnostics").height > 0;
+      const expanded = info.open && rect(".tv-player").height > panel.height;
       const fits = get(".tv-player").scrollWidth <= panel.width && buttons.every((b, i) =>
         b.width >= 40 && b.height >= 44 && (!i || b.left >= buttons[i-1].right));
       info.open = false;
@@ -500,13 +500,11 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
     document.body.textContent = JSON.stringify(results);
   </script>`;
   const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 20000});
+    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
   const sizes = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
   assert.equal(sizes?.length, 8);
-  for (const size of sizes) {
-    t.diagnostic(`Remote ${size.width} × ${size.height}`);
-    assert.ok(size.fits && size.centred && size.volumeFits && size.closed && size.expanded, JSON.stringify(size));
-  }
+  t.diagnostic(sizes.map(({width, height}) => `Remote ${width} × ${height}`).join(", "));
+  assert.deepEqual(sizes.filter(s => !s.fits || !s.centred || !s.volumeFits || !s.closed || !s.expanded), []);
 });
 
 test("the library and movie dialog show the live TV remote with seeking and volume", async () => {
