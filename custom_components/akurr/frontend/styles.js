@@ -76,4 +76,8 @@ input:placeholder-shown+.clear-input{display:none}
 .playback-metrics dt{font-size:10px;color:var(--om-muted)}
 .playback-metrics dd{margin:3px 0 0;font-size:12px;font-weight:600}
 @container(max-width:760px){.playback-grid{grid-template-columns:minmax(0,1fr)}.playback-session{grid-template-columns:48px minmax(0,1fr)}}
+.tv-playback:not(:empty){margin-bottom:18px}
+.tv-playback .playback-session{grid-template-columns:minmax(0,1fr)}
+.tv-transport{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:6px 0}
+.tv-transport .button{min-height:44px;padding-inline:8px}
 `;

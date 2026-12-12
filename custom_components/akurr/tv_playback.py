@@ -1,4 +1,4 @@
-"""Play Jellyfin movies and episodes in the selected TV app."""
+"""Play and control Jellyfin movies and episodes in the selected TV app."""
 
 from __future__ import annotations
 
@@ -8,10 +8,13 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry
 
 from .api import MediaError
+from .playback import TICKS_PER_SECOND
 
 TV_STANDBY_STATES = ("off", "standby", "unavailable", "unknown")
 TV_STARTUP_TIMEOUT = 30
 JELLYFIN_CONNECT_TIMEOUT = 20
+PLAYSTATE_COMMANDS = {"pause": "Pause", "resume": "Unpause"}
+SKIP_SECONDS = {"skip_back": -10, "skip_forward": 30}
 
 
 def _webos_tv(hass, entity_id):
@@ -164,4 +167,20 @@ async def play_media(
         if err.status in (400, 403, 404):
             raise MediaError("Jellyfin could not start playback. Check that the TV's Jellyfin account can play this title.") from err
         raise
-    return {"device": player["name"]}
+    return {"device": player["name"], "item_id": item["id"]}
+
+
+async def control_playback(client, device_id, item_id, session_id, control):
+    playback = await client.now_playing(device_id, item_id, session_id)
+    if playback is None:
+        raise MediaError("This title is no longer playing in the selected TV session.")
+
+    if control in PLAYSTATE_COMMANDS:
+        await client.playstate(session_id, PLAYSTATE_COMMANDS[control])
+        return
+
+    if not playback["can_seek"]:
+        raise MediaError("The TV app does not currently allow skipping in this stream.")
+    position = playback["position"] + SKIP_SECONDS[control]
+    seek_ticks = round(min(max(position, 0), playback["duration"]) * TICKS_PER_SECOND)
+    await client.playstate(session_id, "Seek", seek_ticks=seek_ticks)

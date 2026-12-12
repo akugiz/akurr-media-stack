@@ -184,6 +184,75 @@ test("Jellyfin category filters open movie details and play the library item", a
   }
 });
 
+test("the movie dialog shows live TV diagnostics, sends playback commands, and stops polling when closed", async () => {
+  const card = await connectedCard();
+  const callWS = card._hass.callWS;
+  const itemId = "1".padStart(32, "0");
+  const requests = [];
+  let playing = null;
+  card.setConfig({jellyfin_device_id: "demo-tv"});
+  card._hass.callWS = async message => {
+    if (message.kind === "tv_playback_status") return playing;
+    if (message.action === "play_on_tv") return {device: "Living room TV", item_id: itemId};
+    if (message.action === "tv_playback_control") {
+      requests.push(message);
+      if (message.playback_control === "pause") playing = {...playing, paused: true};
+      if (message.playback_control === "resume") playing = {...playing, paused: false};
+      return {ok: true};
+    }
+    return callWS(message);
+  };
+  const click = control => card._click({target: {closest: () => ({dataset: {action: "tv-playback-control", control}})}});
+  const refresh = async () => {
+    const state = card._tvPlaybackRefresh;
+    clearTimeout(state.timer);
+    await card._refreshTvPlayback(state);
+  };
+  try {
+    card.isConnected = true;
+    card._nav("jellyfin");
+    await card._openJellyfinMovie({id: itemId, title: "Dune: Part Two"});
+    await card._playOnTv();
+    assert.match(card.shadowRoot.innerHTML, /Starting on TV/);
+    playing = {
+      id: "current-tv-session", title: "Dune: Part Two", client: "Jellyfin for webOS",
+      paused: false, can_seek: true, position: 72, duration: 5400, method: "Transcoding",
+      video: {mode: "direct", source: {codec: "hevc", width: 1920, height: 1080}},
+      audio: {mode: "transcoding", source: {codec: "dts"}, output: {codec: "aac", channels: 2}},
+      stream_bitrate: 3600000, encoding_fps: 124, transcode_reasons: ["AudioCodecNotSupported"],
+    };
+    await refresh();
+    const markup = card.shadowRoot.innerHTML;
+    for (const label of [/Now playing on TV/, /Transcoding/, /DTS.*AAC/, /124 fps/, /1:12 \/ 1:30:00/,
+      /Skip back 10 seconds/, /Skip forward 30 seconds/, /data-control="pause"/]) assert.match(markup, label);
+    assert.doesNotMatch(markup, /data-action="play-on-tv"/);
+
+    await click("pause");
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /data-control="resume"/);
+    await click("resume");
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /data-control="pause"/);
+    await click("skip_back");
+    await click("skip_forward");
+    assert.deepEqual(requests.map(message => message.playback_control), ["pause", "resume", "skip_back", "skip_forward"]);
+    for (const message of requests) {
+      assert.equal(message.device_id, "demo-tv");
+      assert.equal(message.jellyfin_item, itemId);
+      assert.equal(message.playback_session, "current-tv-session");
+    }
+    playing = {...playing, can_seek: false};
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /aria-label="Skip forward 30 seconds" disabled/);
+    await click("skip_forward");
+    assert.equal(requests.length, 4);
+    card._closeDialog();
+    assert.equal(card._tvPlaybackRefresh, null);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("Jellyfin browses TV seasons, plays the next episode and resumes the chosen profile", async () => {
   const card = await connectedCard();
   const profile = "c".repeat(32);

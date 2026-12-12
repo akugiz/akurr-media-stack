@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.20
+
+- Add pause, resume, and skipping to the TV playback dialog, with live Jellyfin stream and transcoding details.
+
 ## 0.1.19
 
 - Include movie and series covers in phone notifications when artwork is available.

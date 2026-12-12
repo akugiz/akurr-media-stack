@@ -456,11 +456,11 @@ class JellyfinClient(JsonClient):
             params={"fillWidth": 300, "fillHeight": 450, "quality": 80, "format": "Jpg"}, image=True, timeout=10,
         )
 
-    async def players(self, device_id=None):
+    async def _video_sessions(self, device_id=None):
         data = await self.request("GET", "Sessions", params={"deviceId": device_id} if device_id else None, timeout=5)
         if not isinstance(data, list):
             raise MediaError("Jellyfin returned invalid playback devices.")
-        players = {}
+        sessions = []
         for row in data:
             if not isinstance(row, dict) or row.get("SupportsMediaControl") is not True or row.get("IsActive") is False:
                 continue
@@ -471,12 +471,35 @@ class JellyfinClient(JsonClient):
                 continue
             if row.get("PlayableMediaTypes") and "Video" not in row["PlayableMediaTypes"]:
                 continue
+            sessions.append(row)
+        return sessions
+
+    async def players(self, device_id=None):
+        players = {}
+        for row in await self._video_sessions(device_id):
+            device, session = row["DeviceId"], row["Id"]
             label = " · ".join(str(value) for value in (row.get("DeviceName"), row.get("Client")) if value)
             players.setdefault(device, {
                 "device_id": device, "session_id": session, "name": label or "Jellyfin device",
                 "user_id": jellyfin_library.item_id(row.get("UserId")),
             })
         return list(players.values())
+
+    async def now_playing(self, device_id, item_id, session_id=None):
+        for row in await self._video_sessions(device_id):
+            if session_id is not None and row["Id"] != session_id:
+                continue
+            item = row.get("NowPlayingItem")
+            if not isinstance(item, dict) or jellyfin_library.item_id(item.get("Id")) != item_id:
+                continue
+            playback = session_row(row)
+            state = row.get("PlayState") or {}
+            playback["can_seek"] = (
+                isinstance(state, dict) and state.get("CanSeek") is True
+                and playback["position"] is not None and playback["duration"] is not None
+            )
+            return playback
+        return None
 
     async def movies(self, tmdb_id, item_id=None):
         params = {
@@ -518,6 +541,13 @@ class JellyfinClient(JsonClient):
         await self.request(
             "POST", f"Sessions/{quote(session_id, safe='')}/Playing",
             params=params, timeout=10,
+        )
+
+    async def playstate(self, session_id, command, *, seek_ticks=None):
+        await self.request(
+            "POST", f"Sessions/{quote(session_id, safe='')}/Playing/{command}",
+            params={"seekPositionTicks": seek_ticks} if seek_ticks is not None else None,
+            timeout=5,
         )
 
 

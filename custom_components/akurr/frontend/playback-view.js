@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, percent, safeUrl} from "./helpers.js?v=0.1.19";
+import {age, empty, esc, icon, percent, safeUrl} from "./helpers.js?v=0.1.20";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -69,7 +69,7 @@ function playbackMethodTag(method) {
   return `<span class="tag ${tone}">${esc(method)}</span>`;
 }
 
-function renderSession(row, posters) {
+function renderSession(row, posters, {cover = true, controls = ""} = {}) {
   const duration = playbackTime(row.duration);
   const position = playbackTime(row.position);
   const progress = row.duration > 0 && Number.isFinite(row.position) ? Math.round(percent(100 * row.position / row.duration)) : null;
@@ -77,7 +77,7 @@ function renderSession(row, posters) {
   const codecs = [video, row.audio_codec ? `${row.audio_codec.toUpperCase()} audio` : null].filter(Boolean).map(esc).join(" · ");
   const device = playbackDevice(row);
   return `<article class="playback-session"${row.id ? ` data-live-key="${esc(`playback:${row.id}`)}"` : ""}>
-    ${renderPlaybackCover(row, posters)}
+    ${cover ? renderPlaybackCover(row, posters) : ""}
     <div class="playback-body">
     <div class="playback-title"><strong>${esc(row.title)}</strong><span>${playbackMethodTag(row.method)}${row.paused ? '<span class="tag">Paused</span>' : ""}</span></div>
     ${row.episode ? `<div class="playback-meta">${esc(row.episode)}</div>` : ""}
@@ -85,9 +85,29 @@ function renderSession(row, posters) {
     ${codecs && !row.video && !row.audio ? `<div class="playback-meta">${codecs}</div>` : ""}
     ${progress == null ? "" : `<div class="track" role="progressbar" aria-label="Playback progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>`}
     ${position ? `<div class="playback-meta">${position}${duration ? ` / ${duration}` : ""}</div>` : ""}
+    ${controls}
     ${renderPlaybackDiagnostics(row)}
     </div>
   </article>`;
+}
+
+export function renderTvPlayback(session, {waiting, readError, controlError, pending}) {
+  if (!session && !waiting) return "";
+  const disabled = pending || Boolean(readError);
+  const transport = session ? `<div class="tv-transport" role="group" aria-label="TV playback controls">
+    <button type="button" class="button" data-action="tv-playback-control" data-control="skip_back"
+      aria-label="Skip back 10 seconds" ${disabled || !session.can_seek ? "disabled" : ""}>−10 s</button>
+    <button type="button" class="button primary" data-action="tv-playback-control" data-control="${session.paused ? "resume" : "pause"}"
+      ${disabled ? "disabled" : ""}>${icon(session.paused ? "play" : "pause")} ${session.paused ? "Resume" : "Pause"}</button>
+    <button type="button" class="button" data-action="tv-playback-control" data-control="skip_forward"
+      aria-label="Skip forward 30 seconds" ${disabled || !session.can_seek ? "disabled" : ""}>+30 s</button>
+  </div>` : "";
+  return `<section class="panel" aria-label="TV playback">
+    <div class="panel-head"><h2>${session ? "Now playing on TV" : "Starting on TV"}</h2></div>
+    ${session ? renderSession(session, null, {cover: false, controls: transport}) : `<p class="playback-note" role="status">${esc(waiting)}</p>`}
+    ${readError ? `<p class="playback-note" role="status">${esc(readError)}</p>` : ""}
+    ${controlError ? `<p class="playback-note" role="alert">${esc(controlError)}</p>` : ""}
+  </section>`;
 }
 
 function renderWatch(row, posters) {

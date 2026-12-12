@@ -34,7 +34,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.19
+    - url: /akurr/akurr-card.js?v=0.1.20
       type: module
 ```
 
@@ -85,6 +85,8 @@ Under **Edit card → Jellyfin → Library categories**, customize the shortcuts
 Administrators can browse the library by default. Choose **Allowed library viewers** under Jellyfin's Akurr setup to share library access with other Home Assistant accounts. The **Tab visibility** setting controls whether the tab appears on an individual card. Play on TV requires administrator access and a Jellyfin app that supports remote playback. Open the TV app manually when automatic app launch is disabled.
 
 In **Edit card → Jellyfin → Continue Watching**, choose the Jellyfin profile you use on the TV. Home Assistant administrators can see its in-progress movies and episodes on **Overview** and **Jellyfin**. Open a title and select **Resume on TV** to start from its saved position. A series can also show **Play next episode** for the selected profile.
+
+After **Play on TV** or **Resume on TV**, the details dialog shows **Now playing on TV**. Pause, resume, skip back 10 seconds, or skip forward 30 seconds if the TV app supports seeking. The panel shows progress, play method, video and audio formats, bitrate, and transcoding details reported by Jellyfin.
 
 ## Phone notifications
 

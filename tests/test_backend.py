@@ -680,8 +680,78 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(errors[-1][1], "unauthorized")
         connection.user.is_admin = True
         await COMMANDS.ws_action(hass, connection, action)
-        self.assertEqual(results[-1], (3, {"device": "Living room TV"}))
+        self.assertEqual(results[-1], (3, {"device": "Living room TV", "item_id": movie_id}))
         self.assertEqual(session.calls[-1][2]["params"], {"playCommand": "PlayNow", "itemIds": movie_id})
+
+    async def test_tv_remote_reads_and_controls_only_the_selected_movie_session(self):
+        movie_id = "a" * 32
+        active = {
+            "Id": "tv-session", "DeviceId": "lg-device", "DeviceName": "Living room TV",
+            "SupportsMediaControl": True, "IsActive": True,
+            "NowPlayingItem": {
+                "Id": movie_id, "Name": "Local movie", "RunTimeTicks": 900_000_000,
+                "MediaStreams": [{"Type": "Video", "Codec": "hevc", "Width": 1920, "Height": 1080}],
+            },
+            "PlayState": {"PositionTicks": 30_000_000, "CanSeek": True, "PlayMethod": "Transcode"},
+            "TranscodingInfo": {
+                "IsVideoDirect": False, "IsAudioDirect": True, "VideoCodec": "h264", "Width": 1280,
+                "Height": 720, "Bitrate": 3_600_000, "Framerate": 120,
+                "TranscodeReasons": ["VideoCodecNotSupported"],
+            },
+        }
+        other_title = {**active, "NowPlayingItem": {"Id": "b" * 32}}
+        other_device = {**active, "DeviceId": "another-device"}
+        session = Session(Response([other_title, other_device, active]))
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        coordinator = SimpleNamespace(entry=SimpleNamespace(data={}), client=lambda name: client)
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        results, errors = [], []
+        connection = SimpleNamespace(
+            user=SimpleNamespace(id="viewer", is_admin=False, is_active=True),
+            send_result=lambda *args: results.append(args), send_error=lambda *args: errors.append(args),
+        )
+        target = {"id": 1, "entry_id": "entry-1", "device_id": "lg-device", "jellyfin_item": movie_id}
+        status = {**target, "kind": "tv_playback_status"}
+        action = {**target, "action": "tv_playback_control", "playback_session": "tv-session", "playback_control": "pause"}
+        await COMMANDS.ws_data(hass, connection, status)
+        await COMMANDS.ws_action(hass, connection, action)
+        self.assertEqual([error[1] for error in errors], ["unauthorized", "unauthorized"])
+        self.assertFalse(session.calls)
+
+        connection.user.is_admin = True
+        await COMMANDS.ws_data(hass, connection, status)
+        row = results[-1][1]
+        self.assertEqual((row["id"], row["title"], row["position"], row["duration"]), ("tv-session", "Local movie", 3, 90))
+        self.assertTrue(row["can_seek"])
+        self.assertEqual(row["method"], "Transcoding")
+        self.assertEqual(row["video"]["output"]["codec"], "h264")
+        self.assertEqual(row["encoding_fps"], 120)
+        self.assertEqual(row["transcode_reasons"], ["VideoCodecNotSupported"])
+
+        for stale_row in (other_title, other_device, {**active, "Id": "new-session"}):
+            session.responses.append(Response([stale_row]))
+            await COMMANDS.ws_action(hass, connection, action)
+            self.assertIn("no longer playing", errors[-1][2])
+        self.assertTrue(all(call[0] == "GET" for call in session.calls))
+
+        for control, command, position, seek_ticks in (
+            ("pause", "Pause", 3, None), ("resume", "Unpause", 3, None),
+            ("skip_back", "Seek", 3, 0), ("skip_forward", "Seek", 89, 900_000_000),
+        ):
+            with self.subTest(control=control):
+                playing = {**active, "PlayState": {**active["PlayState"], "PositionTicks": position * 10_000_000}}
+                session.responses.extend((Response([playing]), Response(status=204, raw="")))
+                await COMMANDS.ws_action(hass, connection, {**action, "playback_control": control})
+                method, url, kwargs = session.calls[-1]
+                self.assertEqual((method, url), ("POST", f"https://media.test/Sessions/tv-session/Playing/{command}"))
+                self.assertEqual(kwargs["params"], None if seek_ticks is None else {"seekPositionTicks": seek_ticks})
+
+        no_seek = {**active, "PlayState": {**active["PlayState"], "CanSeek": False}}
+        session.responses.append(Response([no_seek]))
+        await COMMANDS.ws_action(hass, connection, {**action, "playback_control": "skip_forward"})
+        self.assertIn("does not currently allow skipping", errors[-1][2])
+        self.assertEqual(session.calls[-1][0], "GET")
+        self.assertTrue(all(call[2]["params"] == {"deviceId": "lg-device"} for call in session.calls if call[0] == "GET"))
 
     async def test_jellyfin_tv_shows_and_playable_season_episodes(self):
         show_id, season_id, episode_id = "1" * 32, "2" * 32, "3" * 32
@@ -902,7 +972,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
                 result = await COMMANDS.tv_playback.play_media(
                     hass, client, context, **playback, wake_automation=wake_automation,
                 )
-                self.assertEqual(result, {"device": "Living room TV"})
+                self.assertEqual(result, {"device": "Living room TV", "item_id": movie_id})
                 domain, action, data = call.await_args_list[0].args
                 if wake_automation:
                     self.assertEqual((domain, action), ("automation", "trigger"))
@@ -940,7 +1010,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         )
         playback = {"item_id": movie_id, "device_id": "jellyfin-tv", "wake_automation": automation_id}
         result = await COMMANDS.tv_playback.play_media(hass, client, None, **playback)
-        self.assertEqual(result, {"device": "Living room TV"})
+        self.assertEqual(result, {"device": "Living room TV", "item_id": movie_id})
         call.assert_awaited_once_with(
             "automation", "trigger", {"entity_id": automation_id, "skip_condition": False},
             blocking=False, context=None,
@@ -1003,7 +1073,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             "media_player", "select_source",
             {"entity_id": "media_player.lg_tv", "source": "Jellyfin"}, blocking=True, context=context,
         )
-        self.assertEqual(results[1], (2, {"device": "Living room TV · Jellyfin for WebOS"}))
+        self.assertEqual(results[1], (2, {"device": "Living room TV · Jellyfin for WebOS", "item_id": version["Id"]}))
         for call in session.calls[2:4]:
             self.assertEqual(call[2]["params"], {"deviceId": "lg-device"})
         method, url, kwargs = session.calls[4]

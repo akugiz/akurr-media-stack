@@ -155,6 +155,10 @@ export function createDemoHass(){
     }
     return structuredClone({...state,services,permissions:{manage:role==="admin",request:role!=="viewer"}});
   };
+  let tvPlayback = null;
+  let tvUpdated = 0;
+  const tvPosition = () => tvPlayback.paused ? tvPlayback.position :
+    Math.min(tvPlayback.duration, tvPlayback.position + (Date.now() - tvUpdated) / 1000);
   const update=()=>{for(const callback of subscribers)callback(snapshot());};
   return {
     get user() { return accounts.find(account => account.id === role); },
@@ -165,6 +169,11 @@ export function createDemoHass(){
       if(message.type==="akurr/entries")return [{entry_id:"akurr-demo",title:"Akurr",services:Object.keys(state.services)}];
       if(message.type==="config/auth/list" && role==="admin")return structuredClone(accounts);
       if(message.type==="akurr/data"){
+        if (message.kind === "tv_playback_status") {
+          if (role !== "admin") throw new Error("TV playback controls are available to administrators.");
+          if (message.device_id !== "demo-tv" || !tvPlayback || tvPlayback.item_id !== message.jellyfin_item) return null;
+          return {...tvPlayback, position: tvPosition()};
+        }
         if (message.kind.startsWith("jellyfin_") || message.kind === "tv_player_options") {
           if (role !== "admin") throw new Error("The Jellyfin library is available to allowed viewers.");
           if (message.kind === "tv_player_options") return {players: [{id: "demo-tv", name: "Living room TV"}], tvs: []};
@@ -225,7 +234,34 @@ export function createDemoHass(){
       }
       if(message.type==="akurr/action"){
         if(role!=="admin"&&!(message.action==="request"&&role==="requester"))throw new Error("You do not have permission for this action.");
-        if (message.action === "play_on_tv") return {device: "Living room TV (preview)"};
+        if (message.action === "play_on_tv") {
+          const item = message.media_type === "tv"
+            ? demoJellyfinShows.flatMap(show => show.seasons.flatMap(season => demoJellyfinEpisodes(show, season)))
+              .find(episode => episode.id === message.jellyfin_item)
+            : demoJellyfinMovies.find((movie, index) => movie.id === message.jellyfin_item || movies[index].id === message.tmdb_id);
+          if (!item) throw new Error("This title is unavailable on the preview TV.");
+          const sample = state.services.jellystat.data.sessions[1];
+          tvPlayback = {
+            ...sample, id: "demo-tv-session", item_id: item.id, title: item.series || item.title,
+            episode: item.series ? item.title : null, device: "Living room TV", user: "Erin", client: "Jellyfin for webOS",
+            duration: (item.minutes || 47) * 60, position: message.jellyfin_profile ? 720 : 0, paused: false, can_seek: true,
+          };
+          tvUpdated = Date.now();
+          return {device: "Living room TV (preview)", item_id: item.id};
+        }
+        if (message.action === "tv_playback_control") {
+          if (message.device_id !== "demo-tv" || !tvPlayback || tvPlayback.id !== message.playback_session ||
+              tvPlayback.item_id !== message.jellyfin_item) throw new Error("The TV session has changed.");
+          const start = tvPosition();
+          switch (message.playback_control) {
+            case "pause": tvPlayback.paused = true; tvPlayback.position = start; break;
+            case "resume": tvPlayback.paused = false; tvPlayback.position = start; break;
+            case "skip_back": tvPlayback.position = Math.max(0, start - 10); break;
+            case "skip_forward": tvPlayback.position = Math.min(tvPlayback.duration, start + 30); break;
+          }
+          tvUpdated = Date.now();
+          return {ok: true};
+        }
         if(message.action==="torrent"){
           const row=torrents.find(t=>t.hash===message.torrent_hash);
           row.group=message.torrent_action==="pause"?"paused":"downloading";row.state=row.group==="paused"?"stoppedDL":"downloading";

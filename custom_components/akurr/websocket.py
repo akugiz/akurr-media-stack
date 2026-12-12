@@ -89,7 +89,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("entry_id"): str,
     vol.Required("kind"): vol.In((
         "library", "movie_files", "search", "episodes", "releases", "request_options", "ratings",
-        "playback_posters", "playback_sessions", "tv_player_options", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
+        "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
     )),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
@@ -102,6 +102,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("is_4k", default=False): bool,
     vol.Optional("poster_ids"): vol.All([vol.Match(r"^[0-9a-f]{32}$")], vol.Length(min=1, max=20)),
     vol.Optional("jellyfin_item"): vol.Match(r"^[a-f0-9]{32}$"),
+    vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("jellyfin_season"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("jellyfin_profile"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("library_id"): vol.Match(r"^[a-f0-9]{32}$"),
@@ -124,6 +125,11 @@ async def ws_data(hass, connection, msg):
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can set up Play on TV.")
                 return
             result = await tv_playback.player_options(hass, coordinator.client("jellyfin"))
+        elif kind == "tv_playback_status":
+            if not permissions(coordinator, connection.user)["manage"]:
+                connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can view TV playback controls.")
+                return
+            result = await coordinator.client("jellyfin").now_playing(msg["device_id"], msg["jellyfin_item"])
         elif kind in ("jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode"):
             if not permissions(coordinator, connection.user)["manage"]:
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can access Jellyfin watch progress.")
@@ -206,7 +212,7 @@ async def ws_data(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "akurr/action",
     vol.Optional("entry_id"): str,
-    vol.Required("action"): vol.In(("torrent", "request", "grab", "feed_grab", "delete_movie_file", "play_on_tv", "refresh")),
+    vol.Required("action"): vol.In(("torrent", "request", "grab", "feed_grab", "delete_movie_file", "play_on_tv", "tv_playback_control", "refresh")),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("torrent_action"): vol.In(("pause", "resume")),
     vol.Optional("torrent_hash"): vol.Match(r"^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$"),
@@ -224,6 +230,8 @@ async def ws_data(hass, connection, msg):
     vol.Optional("release_id"): vol.Match(r"^[a-f0-9]{64}$"),
     vol.Optional("tmdb_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
+    vol.Optional("playback_session"): vol.All(str, vol.Length(min=1, max=1024)),
+    vol.Optional("playback_control"): vol.In((*tv_playback.PLAYSTATE_COMMANDS, *tv_playback.SKIP_SECONDS)),
     vol.Optional("jellyfin_item"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("jellyfin_profile"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("tv_entity"): vol.Match(r"^media_player\.[a-z0-9_]+$"),
@@ -247,6 +255,13 @@ async def ws_action(hass, connection, msg):
                 tv_entity=msg.get("tv_entity"), app_source=msg.get("app_source"),
                 wake_tv=msg.get("wake_tv", True), wake_automation=msg.get("wake_automation"),
                 media_type=msg.get("media_type", "movie"), resume_profile=msg.get("jellyfin_profile"),
+            )
+            connection.send_result(msg["id"], result)
+            return
+        if action == "tv_playback_control":
+            await tv_playback.control_playback(
+                coordinator.client("jellyfin"), msg["device_id"], msg["jellyfin_item"],
+                msg["playback_session"], msg["playback_control"],
             )
             connection.send_result(msg["id"], result)
             return
