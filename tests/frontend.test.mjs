@@ -795,6 +795,66 @@ test("media details load choices and send selected seasons through the card API"
   }finally{card.disconnectedCallback();}
 });
 
+test("Explore opens a filterable mixed grid and returns to both Discover shelves", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const filter = (key, value) => card._change({target: {dataset: {change: "explore-filter", filter: key}, value}});
+  const html = () => card.shadowRoot.innerHTML;
+  const titles = () => [...html().matchAll(/data-source="(popular-(?:movie|tv))" data-index="(\d+)"/g)].map(([, source, index]) =>
+    card._serviceData("seerr")[source === "popular-movie" ? "movies" : "tv"][Number(index)].title);
+
+  try {
+    click("discover-type", {kind: "movie"});
+    assert.equal(card._page, "seerr");
+    assert.match(html(), /Back to Discover/);
+    assert.match(html(), /class="library-grid"/);
+    assert.doesNotMatch(html(), /data-scroll="popular-/);
+    assert.equal(titles().length, 8);
+    assert.match(html(), /data-action="toggle-explore-filters" aria-expanded="false"/);
+
+    click("explore-type", {kind: "all"});
+    assert.deepEqual(titles().slice(0, 4), ["Dune: Part Two", "Breaking Bad", "Interstellar", "The Last of Us"]);
+    assert.equal(titles().length, 14);
+    assert.match(html(), /2024 · Movie/);
+    click("toggle-explore-filters");
+    assert.match(html(), /id="explore-filters"/);
+    filter("status", "available");
+    assert.ok(titles().includes("Interstellar"));
+    assert.ok(titles().includes("Breaking Bad"));
+    assert.ok(!titles().includes("Dune: Part Two"));
+    filter("year", "2014");
+    assert.deepEqual(titles(), ["Interstellar"]);
+    click("reset-explore-filters");
+    filter("sort", "rating");
+    assert.equal(titles()[0], "Breaking Bad");
+    const [, source, index] = html().match(/data-source="(popular-tv)" data-index="(\d+)"/);
+    click("media", {source, index});
+    assert.equal(card._dialog.row.title, "Breaking Bad");
+    card._closeDialog();
+
+    card._query = "Dune";
+    await card._runSearch();
+    assert.match(html(), /data-source="search"/);
+    assert.match(html(), /Back to Discover/);
+    click("search-type", {kind: "tv"});
+    click("discover-back");
+    assert.equal(card._query, "");
+    assert.equal(card._searchData, null);
+    assert.match(html(), /Popular movies/);
+    assert.match(html(), /Popular TV shows/);
+
+    click("discover-type", {kind: "tv"});
+    assert.equal(titles().length, 6);
+    assert.equal(titles()[0], "Breaking Bad");
+    assert.doesNotMatch(html(), /id="explore-filters"/);
+    click("nav", {page: "seerr"});
+    assert.match(html(), /Popular movies/);
+    assert.match(html(), /Popular TV shows/);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("movie posters and details show Radarr download status without affecting 4K requests", async () => {
   const card = await connectedCard();
   try {

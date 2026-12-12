@@ -1,6 +1,6 @@
-import {PAGES, esc, icon} from "./helpers.js?v=0.1.27";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.27";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.27";
+import {PAGES, esc, icon} from "./helpers.js?v=0.1.28";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.28";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.28";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];

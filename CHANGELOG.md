@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.28
+
+- Give Discover a separate Explore grid with a back button, combined movie and TV browsing, and filters for status, year and sort order.
+
 ## 0.1.27
 
 - Add a collapsible Filters panel and a separate Recently added button to the Jellyfin movie and TV libraries.

@@ -1,12 +1,13 @@
-import {styles} from "./styles.js?v=0.1.27";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.27";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty} from "./helpers.js?v=0.1.27";
-import {updateLiveView} from "./live-view.js?v=0.1.27";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.27";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.27";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.27";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.27";
-import "./editor.js?v=0.1.27";
+import {styles} from "./styles.js?v=0.1.28";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.28";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty} from "./helpers.js?v=0.1.28";
+import {updateLiveView} from "./live-view.js?v=0.1.28";
+import {DISCOVER_TYPES, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.28";
+import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.28";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.28";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.28";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.28";
+import "./editor.js?v=0.1.28";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -38,6 +39,7 @@ export class AkurrCard extends HTMLElement {
     this._jellyfinResume = {};
     this._expandedLibraryFilters = new Set();
     this._query="";this._searchType="all";this._searchData=null;this._searching=false;this._searchSeq=0;
+    this._explore = null;
     this._feedCategory="movies";this._ltOnly=false;this._trackerIds=new Set();this._animationManager="radarr";
     this._pending=new Set();this._sent=new Set();this._generation=0;this._dialogSeq=0;
     this._playbackPosters = new Map();
@@ -105,6 +107,7 @@ export class AkurrCard extends HTMLElement {
     for (const state of Object.values(this._jellyfinLibraries)) clearTimeout(state.searchTimer);
     this._jellyfinLibraries = {movie: newJellyfinLibrary(), tv: newJellyfinLibrary("tv")};
     this._jellyfinResume = {};
+    this._explore = null;
     this._libraries={};this._libraryErrors={};this._entries=null;this._render();
     try{
       const entries=await this._hass.callWS({type:"akurr/entries"});
@@ -163,6 +166,7 @@ export class AkurrCard extends HTMLElement {
     }
     const canSearch = pages.some(item => item.id === "seerr");
     if (!canSearch && (this._query || this._searching || this._searchData || this._searchError)) this._resetSearch();
+    if (!canSearch) this._explore = null;
     if (this._dialog && (!this._canSeeTab(this._dialog.kind === "media" ? "seerr" : this._dialog.service) ||
         (this._dialog.resumeProfile && (!this._canContinueWatching() || this._dialog.resumeProfile !== this._config.jellyfin_resume_profile)))) {
       this._dialogSeq++;
@@ -174,7 +178,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.27</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.28</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -508,7 +512,7 @@ export class AkurrCard extends HTMLElement {
   }
   _posterSection(title,sub,rows,kind){
     if(!rows.length)return "";
-    return `<div class="section-head"><div><h2>${esc(title)}</h2><p>${esc(sub)}</p></div><button class="text-button" data-action="discover-type" data-kind="${kind}">Explore ${icon("arrow")}</button></div><div class="posters" data-scroll="popular-${kind}">${rows.map((r,i)=>this._mediaTile(r,`popular-${kind}`,i)).join("")}</div>`;
+    return `<div class="section-head"><div><h2>${esc(title)}</h2><p>${esc(sub)}</p></div><button type="button" class="text-button" data-action="discover-type" data-kind="${kind}" aria-label="Explore ${esc(title.toLowerCase())}">Explore ${icon("arrow")}</button></div><div class="posters" data-scroll="popular-${kind}">${rows.map((r,i)=>this._mediaTile(r,`popular-${kind}`,i)).join("")}</div>`;
   }
   _discoverStatus(row, is4k = false) {
     const seerrStatus = Number(is4k ? row.media_status_4k : row.media_status);
@@ -517,20 +521,22 @@ export class AkurrCard extends HTMLElement {
     const radarr = movie && !is4k ? this._service("radarr") : null;
     const data = radarr?.connected ? radarr.data : null;
     if (seerrStatus === 5 || data?.downloaded_movie_ids?.includes(Number(row.id))) {
-      return {label: movie ? "Downloaded" : "Available", tone: "good", blocked};
+      return {label: movie ? "Downloaded" : "Available", tone: "good", blocked, availability: "available"};
     }
     const queue = data?.queue?.movie_progress;
     if (queue && Object.hasOwn(queue, row.id)) {
       const progress = queue[row.id];
       const amount = Number.isFinite(progress) ? ` · ${Math.floor(progress)}%` : "";
-      return {label: `In progress${amount}`, tone: "warn", blocked};
+      return {label: `In progress${amount}`, tone: "warn", blocked, availability: "in-progress"};
     }
-    if (movie && seerrStatus === 3) return {label: "In progress", tone: "warn", blocked};
-    return {label: mediaStatus(seerrStatus), tone: "", blocked};
+    if (movie && seerrStatus === 3) return {label: "In progress", tone: "warn", blocked, availability: "in-progress"};
+    const availability = {2: "requested", 3: "in-progress", 4: "partial"}[seerrStatus] || "not-requested";
+    return {label: mediaStatus(seerrStatus), tone: "", blocked, availability};
   }
-  _mediaTile(row,source,index){
+  _mediaTile(row,source,index,showMovieLabel=false){
     const {label, tone} = this._discoverStatus(row);
-    return `<button class="media-tile" data-action="media" data-source="${source}" data-index="${index}" title="${esc(row.title)}"><div class="tile-art" style="position:relative">${poster(row)}${Number(row.rating)>0?`<span class="rating">★ ${Math.round(row.rating*10)}%</span>`:""}${label!=="Not requested"?`<span class="tag poster-status ${tone}">${esc(label)}</span>`:""}</div><strong>${esc(row.title)}</strong><small>${esc(row.year||"")} ${row.media_type==="tv"?"· TV series":""}</small></button>`;
+    const subtitle = [row.year, row.media_type === "tv" ? "TV series" : showMovieLabel ? "Movie" : ""].filter(Boolean).join(" · ");
+    return `<button class="media-tile" data-action="media" data-source="${source}" data-index="${index}" title="${esc(row.title)}"><div class="tile-art" style="position:relative">${poster(row)}${Number(row.rating)>0?`<span class="rating">★ ${Math.round(row.rating*10)}%</span>`:""}${label!=="Not requested"?`<span class="tag poster-status ${tone}">${esc(label)}</span>`:""}</div><strong>${esc(row.title)}</strong><small>${esc(subtitle)}</small></button>`;
   }
   _downloads(managers){
     const qb=this._serviceData("qbittorrent"),counts=qb.counts||{},all=qb.torrents||[];
@@ -730,19 +736,41 @@ export class AkurrCard extends HTMLElement {
     this._render({live: true});
   }
   _discover(){
-    let html=`<form class="search-hero" role="search">${icon("search")}<input data-focus="discover-query" data-input="query" aria-label="Find a movie or TV show" placeholder="What would you like to watch?" value="${esc(this._query)}">${clearInputButton()}<button class="button primary" type="submit">Search</button></form>`;
+    const explore = this._explore;
+    let html = explore ? `<button type="button" class="button explore-back" data-action="discover-back">${icon("arrow")} Back to Discover</button>` : "";
+    html += `<form class="search-hero" role="search">${icon("search")}<input data-focus="discover-query" data-input="query" aria-label="Find a movie or TV show" placeholder="What would you like to watch?" value="${esc(this._query)}">${clearInputButton()}<button class="button primary" type="submit">Search</button></form>`;
     if(this._searching)html+=empty("Searching Seerr…","", "search");
     else if(this._searchError)html+=`<div class="inline-error">${esc(this._searchError)}</div>`;
     else if(this._searchData){
       const rows=this._searchData.results.filter(r=>this._searchType==="all"||r.media_type===this._searchType);
-      html+=`<div class="toolbar"><div class="tabs" role="group" aria-label="Media type">${Object.entries({all:"All",movie:"Movies",tv:"TV shows"}).map(([id,label])=>`<button class="tab ${this._searchType===id?"active":""}" data-action="search-type" data-kind="${id}">${label}</button>`).join("")}</div><span class="discover-label">${rows.length} results on this page</span></div>${rows.length?`<div class="library-grid">${rows.map(r=>this._mediaTile(r,"search",this._searchData.results.indexOf(r))).join("")}</div>`:empty("No titles found","Try another name or a different media filter.","search")}<div class="pagination"><button class="button" data-action="search-page" data-page="${this._searchData.page-1}" ${this._searchData.page<=1?"disabled":""}>Previous</button><span>${this._searchData.page} / ${this._searchData.total_pages}</span><button class="button" data-action="search-page" data-page="${this._searchData.page+1}" ${this._searchData.page>=this._searchData.total_pages?"disabled":""}>Next</button></div>`;
+      html+=`<div class="toolbar">${renderDiscoverTypeTabs("search-type", this._searchType)}<span class="discover-label">${rows.length} results on this page</span></div>${rows.length?`<div class="library-grid">${rows.map(r=>this._mediaTile(r,"search",this._searchData.results.indexOf(r))).join("")}</div>`:empty("No titles found","Try another name or a different media filter.","search")}<div class="pagination"><button class="button" data-action="search-page" data-page="${this._searchData.page-1}" ${this._searchData.page<=1?"disabled":""}>Previous</button><span>${this._searchData.page} / ${this._searchData.total_pages}</span><button class="button" data-action="search-page" data-page="${this._searchData.page+1}" ${this._searchData.page>=this._searchData.total_pages?"disabled":""}>Next</button></div>`;
     }else{
       const data=this._serviceData("seerr");
-      if(this._searchType!=="tv")html+=this._posterSection("Popular movies","For your next movie night.",data.movies||[],"movie");
-      if(this._searchType!=="movie")html+=this._posterSection("Popular TV shows","Just one more episode.",data.tv||[],"tv");
+      if (explore) return html + renderExplore(data, explore, {
+        tile: (row, source, index, showMovieLabel) => this._mediaTile(row, source, index, showMovieLabel),
+        availability: row => this._discoverStatus(row).availability,
+      });
+      html+=this._posterSection("Popular movies","For your next movie night.",data.movies||[],"movie");
+      html+=this._posterSection("Popular TV shows","Just one more episode.",data.tv||[],"tv");
       if(!data.movies?.length&&!data.tv?.length)html+=empty("Find something to watch","Search for a title above.","search");
     }
     return html;
+  }
+  _openExplore(type) {
+    if (!this._canSeeTab("seerr") || !Object.hasOwn(DISCOVER_TYPES, type)) return;
+    this._resetSearch();
+    this._explore = {type, startType: type, filters: {}, filtersOpen: false};
+    this._nav("seerr");
+    const back = this.shadowRoot.querySelector('[data-action="discover-back"]');
+    back?.scrollIntoView({block: "start", behavior: "instant"});
+    back?.focus({preventScroll: true});
+  }
+  _closeExplore() {
+    const startType = this._explore?.startType;
+    this._explore = null;
+    this._resetSearch();
+    this._render();
+    this.shadowRoot.querySelector(`[data-action="discover-type"][data-kind="${startType}"]`)?.focus();
   }
   _setQuery(value) {
     this._query = value;
@@ -1184,7 +1212,10 @@ export class AkurrCard extends HTMLElement {
   _click(event){
     const el=event.target.closest?.("[data-action]");if(!el||el.disabled)return;
     const a=el.dataset.action;
-    if(a==="nav")this._nav(el.dataset.page);
+    if (a === "nav") {
+      if (el.dataset.page === "seerr" && this._page === "seerr" && this._explore) this._closeExplore();
+      else this._nav(el.dataset.page);
+    }
     else if(a==="clear-input")this._clearInput(el.previousElementSibling);
     else if(a==="retry")this._connect();
     else if(a==="refresh")this._action("refresh",{action:"refresh"},"Refreshing your services.");
@@ -1239,7 +1270,20 @@ export class AkurrCard extends HTMLElement {
         (nextEpisode?.id === el.dataset.itemId && nextEpisodeProfile === this._config.jellyfin_resume_profile ? nextEpisode : null);
       if (episode) return this._playOnTv(episode);
     }
-    else if(a==="discover-type" && this._canSeeTab("seerr")){this._searchType=el.dataset.kind;this._resetSearch();this._nav("seerr");}
+    else if (a === "discover-type") this._openExplore(el.dataset.kind);
+    else if (a === "discover-back" && this._explore) this._closeExplore();
+    else if (a === "explore-type" && this._explore && Object.hasOwn(DISCOVER_TYPES, el.dataset.kind)) {
+      this._explore.type = el.dataset.kind;
+      this._render({live: true});
+    }
+    else if (a === "toggle-explore-filters" && this._explore) {
+      this._explore.filtersOpen = !this._explore.filtersOpen;
+      this._render({live: true});
+    }
+    else if (a === "reset-explore-filters" && this._explore) {
+      this._explore.filters = {};
+      this._render({live: true});
+    }
     else if(a==="search-type"){this._searchType=el.dataset.kind;this._render();}
     else if(a==="search-page")this._runSearch(Number(el.dataset.page));
     else if(a==="media"){
@@ -1321,6 +1365,13 @@ export class AkurrCard extends HTMLElement {
     else if(type==="lt"){this._ltOnly=el.checked;this._render();}
     else if(type==="tracker"){el.checked?this._trackerIds.add(el.value):this._trackerIds.delete(el.value);this._render();}
     else if(type==="animation-manager"){this._animationManager=el.value;this._render();}
+    else if (type === "explore-filter" && this._explore) {
+      const {filters} = this._explore;
+      const key = el.dataset.filter;
+      if (el.value) filters[key] = el.value;
+      else delete filters[key];
+      this._render({live: true});
+    }
     else if (type === "jellyfin-library" || type === "jellyfin-genre" || type === "jellyfin-sort") {
       const field = {"jellyfin-library": "libraryId", "jellyfin-genre": "genreId", "jellyfin-sort": "sort"}[type];
       this._jellyfinLibrary[field] = el.value;

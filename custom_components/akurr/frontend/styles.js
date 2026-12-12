@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.27";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.28";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -61,6 +61,12 @@ input:placeholder-shown+.clear-input{display:none}
 .jellyfin-results-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:16px}
 .jellyfin-recent{margin-inline-start:auto;min-height:44px}
 .jellyfin-recent[aria-pressed="true"]{background:var(--om-selected);color:var(--om-selected-text);border-color:var(--om-selected-border)}
+.explore-back{min-height:44px;margin:0 0 12px;scroll-margin-top:16px}
+.explore-back .icon{transform:rotate(180deg)}
+.explore-toolbar{margin-bottom:12px}
+.explore-filters{grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr))}
+.explore-count{margin:0 0 16px}
+@container(max-width:760px){.explore-toolbar{flex-wrap:nowrap}.explore-toolbar>.tabs{width:auto;flex:1;min-width:0}.explore-toolbar .tab{padding-inline:7px}}
 .playback-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}
 .playback-session,.playback-watch{padding:13px 15px;border-top:1px solid var(--om-line);display:grid;grid-template-columns:48px minmax(0,1fr);align-items:start;gap:11px}
 .playback-session{grid-template-columns:60px minmax(0,1fr)}
