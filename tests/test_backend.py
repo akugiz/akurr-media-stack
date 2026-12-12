@@ -1049,6 +1049,98 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["id"] for item in episodes], [episode_id])
         self.assertEqual(session.calls[3][2]["params"]["seasonId"], season_id)
 
+    async def test_tv_episode_controls_use_jellyfin_order_and_recheck_the_active_episode(self):
+        series_id, profile = "a" * 32, "b" * 32
+        previous = {"Id": "c" * 32, "Type": "Episode", "Name": "Earlier episode", "SeriesId": series_id,
+                    "ParentIndexNumber": 1, "IndexNumber": 6}
+        current = {**previous, "Id": "d" * 32, "Name": "Season finale", "IndexNumber": 7}
+        following = {**previous, "Id": "e" * 32, "Name": "New season", "ParentIndexNumber": 2, "IndexNumber": 1}
+        other = {**previous, "Id": "f" * 32, "SeriesId": "1" * 32}
+        active = {
+            "Id": "tv-session", "DeviceId": "lg-device", "SupportsMediaControl": True, "UserId": profile,
+            "NowPlayingItem": current, "PlayState": {"CanSeek": False},
+        }
+        wrong_episode = {**active, "NowPlayingItem": other}
+        candidates = {"Items": [previous, current, other, following]}
+        session = Session()
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        coordinator = SimpleNamespace(entry=SimpleNamespace(entry_id="entry-1", data={}), client=lambda name: client)
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        errors, results = [], []
+        connection = SimpleNamespace(
+            user=SimpleNamespace(id="viewer", is_admin=False, is_active=True),
+            send_result=lambda *args: results.append(args), send_error=lambda *args: errors.append(args),
+        )
+        target = {"id": 1, "entry_id": "entry-1", "device_id": "lg-device", "jellyfin_item": current["Id"],
+                  "playback_session": "tv-session"}
+        read = {**target, "kind": "tv_episode_neighbors"}
+        action = {**target, "action": "tv_playback_control", "playback_control": "next_episode"}
+        await COMMANDS.ws_data(hass, connection, read)
+        await COMMANDS.ws_action(hass, connection, action)
+        self.assertEqual([error[1] for error in errors], ["unauthorized", "unauthorized"])
+        self.assertFalse(session.calls)
+
+        connection.user.is_admin = True
+        session.responses.extend((Response([active]), Response(candidates)))
+        await COMMANDS.ws_data(hass, connection, read)
+        neighbors = results[-1][1]
+        self.assertEqual(neighbors["previous"]["id"], previous["Id"])
+        self.assertEqual(neighbors["next"]["id"], following["Id"])
+        self.assertEqual(session.calls[-1][:2], ("GET", f"https://media.test/Shows/{series_id}/Episodes"))
+        self.assertEqual(session.calls[-1][2]["params"], {
+            "adjacentTo": current["Id"], "userId": profile, "isMissing": "false",
+            "enableImages": "false", "enableUserData": "false",
+        })
+
+        for control, episode in (("next_episode", following), ("previous_episode", previous)):
+            session.responses.extend((Response([active]), Response(candidates), Response([active]), Response(status=204, raw="")))
+            await COMMANDS.ws_action(hass, connection, {**action, "playback_control": control})
+            self.assertEqual(results[-1][1]["item_id"], episode["Id"])
+            self.assertEqual(session.calls[-1][:2], ("POST", "https://media.test/Sessions/tv-session/Playing"))
+            self.assertEqual(session.calls[-1][2]["params"], {"playCommand": "PlayNow", "itemIds": episode["Id"]})
+
+        session.responses.extend((Response([active]), Response(candidates), Response([wrong_episode])))
+        await COMMANDS.ws_action(hass, connection, action)
+        self.assertIn("no longer playing", errors[-1][2])
+        self.assertEqual(session.calls[-1][0], "GET")
+        session.responses.extend((Response([active]), Response({"Items": [current, other]})))
+        await COMMANDS.ws_action(hass, connection, action)
+        self.assertIn("no next playable episode", errors[-1][2])
+        self.assertEqual(session.calls[-1][0], "GET")
+        self.assertFalse(session.responses)
+
+    async def test_jellyfin_series_details_and_episode_files_use_local_metadata(self):
+        series_id, season_id, actor_id = "a" * 32, "b" * 32, "c" * 32
+        series = {
+            "Type": "Series", "Id": series_id, "Name": "Local series", "ProviderIds": {"Tmdb": "1396"},
+            "People": [{"Type": "Actor", "Id": actor_id, "Name": "An Actor", "Role": "The lead", "PrimaryImageTag": "image"}],
+        }
+        season = {"Type": "Season", "Id": season_id, "Name": "Season 1", "IndexNumber": 1}
+        episode = {
+            "Type": "Episode", "Id": "d" * 32, "Name": "First episode", "SeriesId": series_id,
+            "MediaSources": [{"Name": "1080p", "Size": 500_000_000, "Path": "/private/file.mkv"}],
+        }
+        session = Session(Response({"Items": [series]}), Response({"Items": [season]}), Response({"Items": [episode]}))
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        coordinator = SimpleNamespace(entry=SimpleNamespace(entry_id="entry-1", data={}), client=lambda name: client)
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        results, errors = [], []
+        connection = SimpleNamespace(
+            user=SimpleNamespace(id="admin", is_admin=True, is_active=True), refresh_token_id="token",
+            send_result=lambda *args: results.append(args), send_error=lambda *args: errors.append(args),
+        )
+        await COMMANDS.ws_data(hass, connection, {"id": 1, "kind": "jellyfin_show", "jellyfin_item": series_id})
+        detail = results[-1][1]
+        self.assertEqual(detail["tmdb_id"], 1396)
+        self.assertEqual(detail["seasons"], [{"id": season_id, "name": "Season 1", "number": 1}])
+        self.assertEqual(detail["cast"][0]["portrait"],
+                         f"/api/akurr/entry-1/jellyfin/posters/{actor_id}?authSig=preview-signature")
+        await COMMANDS.ws_data(hass, connection, {"id": 2, "kind": "jellyfin_episodes",
+                                                "jellyfin_item": series_id, "jellyfin_season": season_id})
+        self.assertEqual(results[-1][1][0]["files"][0]["size"], 500_000_000)
+        self.assertNotIn("/private/", json.dumps(results))
+        self.assertEqual(errors, [])
+
     async def test_jellyfin_resume_checks_profile_and_sends_the_saved_position(self):
         profile, episode_id, series_id = "c" * 32, "e" * 32, "a" * 32
         episode = {

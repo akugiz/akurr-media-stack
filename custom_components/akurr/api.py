@@ -457,7 +457,7 @@ class JellyfinClient(JsonClient):
 
     async def library_show(self, series_id):
         show, data = await asyncio.gather(
-            self.library_item(series_id, "Series"),
+            self.library_item(series_id, "Series", extra_fields=("People", "ProviderIds")),
             self.request("GET", f"Shows/{series_id}/Seasons", params={
                 "isMissing": "false", "enableImages": "false", "enableUserData": "false",
             }, timeout=10),
@@ -472,10 +472,27 @@ class JellyfinClient(JsonClient):
     async def library_episodes(self, series_id, season_id):
         data = await self.request("GET", f"Shows/{series_id}/Episodes", params={
             "seasonId": season_id, "isMissing": "false", "enableImages": "false",
-            "enableUserData": "false", "sortBy": "IndexNumber",
+            "enableUserData": "false", "sortBy": "IndexNumber", "fields": "MediaSources",
         }, timeout=10)
-        return [episode for row in self._items(data) if (episode := jellyfin_library.episode_summary(row))
-                and jellyfin_library.item_id(row.get("SeriesId")) == series_id]
+        return [episode for row in self._items(data) if (episode := jellyfin_library.episode_with_files(row))
+                and episode["series_id"] == series_id]
+
+    async def adjacent_episodes(self, series_id, episode_id, user_id=None):
+        params = {
+            "adjacentTo": episode_id, "isMissing": "false", "enableImages": "false", "enableUserData": "false",
+        }
+        if user_id:
+            params["userId"] = user_id
+        data = await self.request("GET", f"Shows/{series_id}/Episodes", params=params, timeout=5)
+        episodes = [episode for row in self._items(data) if (episode := jellyfin_library.episode_summary(row))
+                    and episode["series_id"] == series_id]
+        for index, episode in enumerate(episodes):
+            if episode["id"] == episode_id:
+                return {
+                    "previous": episodes[index - 1] if index > 0 else None,
+                    "next": episodes[index + 1] if index + 1 < len(episodes) else None,
+                }
+        return {"previous": None, "next": None}
 
     async def resume_users(self):
         data = await self.request("GET", "Users", params={"isDisabled": "false"}, timeout=10)
@@ -547,6 +564,9 @@ class JellyfinClient(JsonClient):
                 continue
             playback = session_row(row)
             playback["item_id"] = playing_id
+            if item.get("Type") == "Episode":
+                playback["series_id"] = jellyfin_library.item_id(item.get("SeriesId"))
+                playback["jellyfin_user_id"] = jellyfin_library.item_id(row.get("UserId"))
             state = row.get("PlayState") or {}
             playback["can_seek"] = (
                 isinstance(state, dict) and state.get("CanSeek") is True

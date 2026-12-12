@@ -557,6 +557,67 @@ test("the library and movie dialog show the live TV remote with seeking and volu
   }
 });
 
+test("the TV remote switches episodes across seasons and stays with the open Jellyfin series", async () => {
+  const card = await connectedCard();
+  const seriesId = (100).toString(16).padStart(32, "0");
+  const episode = (id, name, season, number) => ({
+    id: id.repeat(32), title: name, series_id: seriesId, season_number: season, episode_number: number,
+  });
+  const first = episode("a", "Finale", 1, 7);
+  const next = episode("b", "Season premiere", 2, 1);
+  const requests = [];
+  let playing = first;
+  const callWS = card._hass.callWS;
+  card._hass.callWS = async message => {
+    if (message.kind === "tv_playback_status") {
+      return {id: "tv-session", item_id: playing.id, series_id: seriesId, title: "Breaking Bad",
+        episode: playing.title, position: 0, duration: 3600, paused: false, can_seek: false};
+    }
+    if (message.kind === "tv_episode_neighbors") {
+      return playing.id === first.id ? {previous: null, next} : {previous: first, next: null};
+    }
+    if (message.action === "tv_playback_control") {
+      requests.push(message);
+      return {item_id: message.playback_control === "next_episode" ? next.id : first.id};
+    }
+    return callWS(message);
+  };
+  const click = control => card._click({target: {closest: () => ({dataset: {action: "tv-playback-control", control}})}});
+  const refresh = async () => {
+    const state = card._tvPlaybackRefresh;
+    clearTimeout(state.timer);
+    await card._refreshTvPlayback(state);
+  };
+  try {
+    card.setConfig({jellyfin_device_id: "demo-tv"});
+    card.isConnected = true;
+    card._nav("jellyfin");
+    await card._openJellyfinShow({id: seriesId, title: "Breaking Bad"});
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /data-control="previous_episode"\s+disabled/);
+    assert.match(card.shadowRoot.innerHTML, /data-control="next_episode"\s+title="S02E01 · Season premiere"\s*>/);
+    assert.match(card.shadowRoot.innerHTML, /data-live-key="tv-playback">\s*<section[^>]*aria-label="TV playback"/);
+    await click("previous_episode");
+    assert.equal(requests.length, 0);
+    await click("next_episode");
+    assert.deepEqual(requests[0], {
+      type: "akurr/action", entry_id: "akurr-demo", device_id: "demo-tv", action: "tv_playback_control",
+      jellyfin_item: first.id, playback_session: "tv-session", playback_control: "next_episode",
+    });
+    assert.match(card.shadowRoot.innerHTML, /Starting episode/);
+    await click("next_episode");
+    assert.equal(requests.length, 1);
+
+    playing = next;
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /data-control="previous_episode"\s+title="S01E07 · Finale"\s*>/);
+    assert.match(card.shadowRoot.innerHTML, /data-control="next_episode"\s+disabled/);
+    await click("previous_episode");
+    assert.equal(requests[1].jellyfin_item, next.id);
+    assert.equal(requests[1].playback_control, "previous_episode");
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Jellyfin browses TV seasons, plays the next episode and resumes the chosen profile", async () => {
   const card = await connectedCard();
   const profile = "c".repeat(32);
@@ -581,8 +642,18 @@ test("Jellyfin browses TV seasons, plays the next episode and resumes the chosen
     const show = card._jellyfinLibrary.page.shows.find(row => row.title === "Breaking Bad");
     await click({action: "jellyfin-show", itemId: show.id});
     const dialog = card._dialog;
+    assert.equal(dialog.showPanel, "episodes");
+    assert.match(card.shadowRoot.innerHTML, /jellyfin-series-detail" data-panel="episodes"/);
+    click({action: "jellyfin-show-panel", panel: "info"});
+    assert.match(card.shadowRoot.innerHTML, /jellyfin-series-detail" data-panel="info"/);
+    assert.match(card.shadowRoot.innerHTML, /45–50 min per episode/);
+    assert.match(card.shadowRoot.innerHTML, /Vince Gilligan/);
+    assert.match(card.shadowRoot.innerHTML, /Bryan Cranston/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-change="request-4k"/);
+    click({action: "jellyfin-show-panel", panel: "episodes"});
     await card._change({target: {dataset: {change: "jellyfin-season"}, value: dialog.details.seasons[1].id}});
     assert.equal(dialog.episodes[0].season_number, 2);
+    assert.match(card.shadowRoot.innerHTML, /S02E01 · 2 GiB/);
     assert.match(card.shadowRoot.innerHTML, /Play next episode/);
     await click({action: "jellyfin-play-episode", itemId: dialog.nextEpisode.id});
     assert.equal(playback[0].jellyfin_item, dialog.nextEpisode.id);

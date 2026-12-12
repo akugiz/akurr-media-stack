@@ -17,8 +17,8 @@ function patchNode(current, next) {
   const sameImage = current.localName === "img" && current.getAttribute("src") === next.getAttribute("src");
   const selected = current.localName === "select" ? next.value : null;
   for (const name of current.getAttributeNames()) {
-    // Keep an open modal and the fallback for an image that failed to load.
-    if (name === "open" && current.localName === "dialog") continue;
+    // Preserve user-controlled dialog and disclosure state during live updates.
+    if (name === "open" && (current.localName === "dialog" || current.hasAttribute("data-preserve-open"))) continue;
     if (name === "style" && sameImage) continue;
     if (!next.hasAttribute(name)) current.removeAttribute(name);
   }

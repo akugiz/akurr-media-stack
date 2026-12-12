@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.40";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.41";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -49,6 +49,19 @@ ${cardAppearanceStyles}
 .discover-cast h4,.jellyfin-files h4{margin:0 0 8px;font-size:13px;font-weight:650}
 .jellyfin-files{margin-top:16px}
 .jellyfin-files .movie-file:last-child{margin-bottom:0}
+.jellyfin-series-detail>.media-detail{grid-template-columns:108px minmax(0,1fr)}
+.jellyfin-series-detail>.jellyfin-series-tabs{display:none}
+.jellyfin-series-synopsis{margin:12px 0 0;color:var(--om-muted);font-size:12px;line-height:1.75;overflow-wrap:anywhere}
+.jellyfin-episode-files{margin-top:5px;color:var(--om-muted);font-size:11px}
+.jellyfin-episode-files summary{cursor:pointer;padding:4px 0}
+.jellyfin-episode-files[open]{margin-bottom:6px}
+@container(max-width:600px){
+  .jellyfin-series-detail>.media-detail{grid-template-columns:64px minmax(0,1fr);gap:12px}
+  .jellyfin-series-detail>.jellyfin-series-tabs{display:flex;width:fit-content;margin-top:12px}
+  .jellyfin-series-tabs .tab{min-height:44px;padding-inline:16px}
+  .jellyfin-series-detail[data-panel="episodes"]>.jellyfin-series-info,
+  .jellyfin-series-detail[data-panel="info"]>.jellyfin-series-episodes{display:none}
+}
 .discover-cast ul{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;list-style:none;padding:0;margin:0}
 .discover-cast li{display:flex;align-items:center;gap:8px;min-width:0;padding:7px;border:1px solid var(--om-line);border-radius:8px;background:var(--om-panel)}
 .discover-cast img{flex:none;width:44px;height:60px;object-fit:cover;border-radius:4px}
@@ -159,7 +172,8 @@ input:placeholder-shown+.clear-input{display:none}
 .tv-playback .playback-track-direct .tag.good{font-size:11px;font-weight:650}
 .tv-controls{display:grid;gap:5px;min-width:0}
 .tv-transport{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:6px 0}
-.tv-transport .button{min-height:44px;padding-inline:8px;white-space:normal;overflow-wrap:anywhere}
+.tv-transport .button,.tv-episode-controls .button{min-height:44px;padding-inline:8px;white-space:normal;overflow-wrap:anywhere}
+.tv-episode-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:2px 0 4px}
 .tv-range input[type="range"]{display:block;width:100%;height:34px;margin:0;accent-color:var(--om-accent);cursor:pointer;touch-action:pan-y}
 .tv-range input[type="range"]:disabled{opacity:.55;cursor:default}
 .tv-volume{display:grid;gap:6px;margin:3px 0 5px}
@@ -176,7 +190,7 @@ input:placeholder-shown+.clear-input{display:none}
   .tv-library-remote .tv-playback-summary{grid-template-columns:44px minmax(0,1fr)}
   .tv-library-remote .tv-controls-with-volume{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;align-items:end}
   .tv-library-remote .tv-transport,.tv-library-remote .tv-volume{margin:0}
-  .tv-library-remote .tv-transport .button,.tv-library-remote .tv-volume .button{min-height:36px}
+  .tv-library-remote .tv-transport .button,.tv-library-remote .tv-volume .button,.tv-library-remote .tv-episode-controls .button{min-height:36px}
   .tv-library-remote .tv-volume .button{min-width:36px}
   .tv-library-remote .playback-body>.tv-range input[type="range"]{height:26px}
 }

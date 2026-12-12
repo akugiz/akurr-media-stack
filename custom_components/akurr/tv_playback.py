@@ -14,6 +14,7 @@ TV_STANDBY_STATES = ("off", "standby", "unavailable", "unknown")
 TV_STARTUP_TIMEOUT = 30
 JELLYFIN_CONNECT_TIMEOUT = 20
 PLAYSTATE_COMMANDS = {"pause": "Pause", "resume": "Unpause"}
+EPISODE_CONTROLS = {"previous_episode": "previous", "next_episode": "next"}
 SKIP_SECONDS = {"skip_back": -10, "skip_forward": 30}
 MAX_SKIP_SECONDS = 2 ** 53 - 1
 
@@ -171,10 +172,37 @@ async def play_media(
     return {"device": player["name"], "item_id": item["id"]}
 
 
-async def control_playback(client, device_id, item_id, session_id, control, *, position_seconds=None, skip_seconds=None):
+async def _active_playback(client, device_id, item_id, session_id):
     playback = await client.now_playing(device_id, item_id, session_id)
     if playback is None:
         raise MediaError("This title is no longer playing in the selected TV session.")
+    return playback
+
+
+async def _adjacent_episodes(client, playback):
+    if not playback.get("series_id"):
+        return {"previous": None, "next": None}
+    return await client.adjacent_episodes(playback["series_id"], playback["item_id"], playback.get("jellyfin_user_id"))
+
+
+async def episode_neighbors(client, device_id, item_id, session_id):
+    playback = await _active_playback(client, device_id, item_id, session_id)
+    return await _adjacent_episodes(client, playback)
+
+
+async def control_playback(client, device_id, item_id, session_id, control, *, position_seconds=None, skip_seconds=None):
+    playback = await _active_playback(client, device_id, item_id, session_id)
+
+    if control in EPISODE_CONTROLS:
+        direction = EPISODE_CONTROLS[control]
+        episode = (await _adjacent_episodes(client, playback))[direction]
+        if not episode:
+            raise MediaError(f"There is no {direction} playable episode for this title.")
+        current = await _active_playback(client, device_id, item_id, session_id)
+        if current.get("jellyfin_user_id") != playback.get("jellyfin_user_id"):
+            raise MediaError("The Jellyfin profile on the TV changed. Try again.")
+        await client.play(session_id, episode["id"])
+        return episode["id"]
 
     if control in PLAYSTATE_COMMANDS:
         await client.playstate(session_id, PLAYSTATE_COMMANDS[control])

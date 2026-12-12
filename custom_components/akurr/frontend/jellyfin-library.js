@@ -1,6 +1,6 @@
-import {bytes, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.40";
-import {renderTitleCast, renderTitleFacts, renderTitleRatings} from "./discover-view.js?v=0.1.40";
-import {playbackBitrate} from "./playback-view.js?v=0.1.40";
+import {bytes, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.41";
+import {renderTitleCast, renderTitleFacts, renderTitleRatings} from "./discover-view.js?v=0.1.41";
+import {playbackBitrate} from "./playback-view.js?v=0.1.41";
 
 const JELLYFIN_SORT_OPTIONS = [
   ["title", "Title A–Z"], ["year", "Newest release"], ["rating", "Highest rated"],
@@ -126,13 +126,29 @@ function jellyfinFileSize(file) {
   return Number.isFinite(file.size) && file.size > 0 ? bytes(file.size) : "Unavailable";
 }
 
-function renderJellyfinFiles(files) {
-  return `<section class="jellyfin-files" aria-label="Movie files"><h4>Movie files</h4>
+function renderJellyfinFiles(files, label = "Movie files") {
+  return `<section class="jellyfin-files" aria-label="${label}"><h4>${label}</h4>
     ${files.map((file, index) => `<article class="movie-file">
       <strong class="movie-file-name">${esc(file.name || `Version ${index + 1}`)}</strong>
       ${renderTitleFacts([["File size", jellyfinFileSize(file)], ...jellyfinFileFacts(file)], "")}
     </article>`).join("")}
   </section>`;
+}
+
+function renderJellyfinTitle(item, facts, overview, extra = "") {
+  return `<div class="media-detail discover-title-summary">${jellyfinPoster(item)}<div class="detail-copy">
+    <h3>${esc(item.title)}</h3><div class="detail-meta">${facts.filter(Boolean).map(value => `<span>${esc(value)}</span>`).join("")}</div>
+    ${overview ? `<p>${esc(overview)}</p>` : ""}${extra}
+  </div></div>`;
+}
+
+function renderJellyfinRatings(item, dialog, mediaType) {
+  const credits = dialog.credits || {};
+  return renderTitleRatings({
+    row: {id: item.tmdb_id, title: item.title, year: item.year, media_type: mediaType},
+    details: {...credits, imdb_id: credits.imdb_id || item.imdb_id},
+    ratings: dialog.ratings, radarrRatings: dialog.radarrRatings, ratingsLoading: dialog.ratingsLoading,
+  }, false);
 }
 
 export function renderJellyfinMovie(dialog, playback) {
@@ -151,47 +167,82 @@ export function renderJellyfinMovie(dialog, playback) {
   const info = [["Genres", genres], ["Directed by", directors]];
   if (dialog.details && files.length < 2) info.push(["File size", jellyfinFileSize(file)], ...jellyfinFileFacts(file));
 
-  const ratingDialog = {
-    row: {id: movie.tmdb_id, title: movie.title, year: movie.year, media_type: "movie"},
-    details: {...credits, imdb_id: credits.imdb_id || movie.imdb_id},
-    ratings: dialog.ratings, radarrRatings: dialog.radarrRatings, ratingsLoading: dialog.ratingsLoading,
-  };
-  return `<div class="media-detail discover-title-summary">${jellyfinPoster(movie)}<div class="detail-copy">
-    <h3>${esc(movie.title)}</h3><div class="detail-meta">${facts.map(value => `<span>${esc(value)}</span>`).join("")}</div>
-    ${overview ? `<p>${esc(overview)}</p>` : ""}
-    ${isMovie ? "" : renderTitleFacts([["Genres", genres], ...jellyfinFileFacts(movie)], "")}
-  </div></div>
+  const extra = isMovie ? "" : renderTitleFacts([["Genres", genres], ...jellyfinFileFacts(movie)], "");
+  return `${renderJellyfinTitle(movie, facts, overview, extra)}
   ${dialog.loading ? `<p class="discover-label" role="status">Loading movie details…</p>` : ""}
   ${dialog.detailsError ? `<div class="inline-error" role="alert">${esc(dialog.detailsError)}</div><button class="button" data-action="jellyfin-movie-retry">Reload details</button>` : ""}
   ${isMovie ? `${renderTitleFacts(info)}${files.length > 1 ? renderJellyfinFiles(files) : ""}
-    ${renderTitleRatings(ratingDialog, false)}${renderTitleCast(cast)}` : ""}
+    ${renderJellyfinRatings(movie, dialog, "movie")}${renderTitleCast(cast)}` : ""}
   ${dialog.resumeProfile ? `<p class="discover-label">Saved position ${esc(eta(movie.played_seconds))}</p>` : ""}
   ${playback}`;
+}
+
+function renderJellyfinEpisode(episode, play, next = false) {
+  const files = episode.files || [];
+  const file = files[0];
+  const size = files.length === 1 && file.size ? jellyfinFileSize(file) : "";
+  const info = [episodeNumber(episode), size].filter(Boolean).join(" · ");
+  const label = files.length > 1 ? `${files.length} versions` : "File details";
+  return `<div class="episode-row" data-live-key="jellyfin-${next ? "next" : "episode"}-${esc(episode.id)}">
+    <div class="episode-copy"><strong>${esc(episode.title)}</strong><small>${esc(info)}</small>
+      ${files.length && !next ? `<details class="jellyfin-episode-files" data-preserve-open>
+        <summary>${label}</summary>
+        ${files.length > 1 ? renderJellyfinFiles(files, "Episode files") :
+          renderTitleFacts([["File size", jellyfinFileSize(file)], ...jellyfinFileFacts(file)], "")}
+      </details>` : ""}
+    </div>${play}
+  </div>`;
 }
 
 export function renderJellyfinShow(dialog, canPlay, pending) {
   const show = dialog.details || dialog.row;
   const seasons = show.seasons || [];
   const nextEpisode = dialog.nextEpisode;
+  const credits = dialog.credits || {};
+  const minutes = credits.episode_minutes || [];
+  const runtime = minutes.length > 1 ? `${minutes[0]}–${minutes.at(-1)}` : minutes[0] || show.minutes;
+  const directorLabel = credits.creators?.length ? "Created by" : "Directed by";
+  const people = credits.creators?.length ? credits.creators : show.directors;
+  const seriesLength = [
+    credits.seasons && `${credits.seasons} ${credits.seasons === 1 ? "season" : "seasons"}`,
+    credits.episodes && `${credits.episodes} ${credits.episodes === 1 ? "episode" : "episodes"}`,
+  ].filter(Boolean).join(" · ");
+  const genres = show.genres?.length ? show.genres : credits.genres;
+  const cast = credits.cast?.length ? credits.cast : show.cast;
+  const synopsis = show.overview || credits.overview;
+  const panel = dialog.showPanel || "episodes";
+  const titleFacts = [show.year, runtime && `${runtime} min per episode`, show.content_rating || credits.certification,
+    show.rating ? `★ ${show.rating.toFixed(1)}` : ""];
   const playEpisode = (episode, label, primary = false) => canPlay ? `<button class="button ${primary ? "primary" : ""}"
     type="button" data-action="jellyfin-play-episode" data-item-id="${esc(episode.id)}" ${pending ? "disabled" : ""}>
     ${icon("play")} ${dialog.startingEpisode === episode.id ? "Starting…" : label}</button>` : "";
-  const episodeRow = (episode, next = false) => `<div class="episode-row" data-live-key="jellyfin-${next ? "next" : "episode"}-${esc(episode.id)}">
-    <div class="episode-copy"><strong>${esc(episode.title)}</strong><small>${esc(episodeNumber(episode))}</small></div>
-    ${playEpisode(episode, next ? "Play next episode" : "Play on TV", next)}
-  </div>`;
-  return `${renderJellyfinMovie({row: show}, "")}
-    ${dialog.loading ? `<p role="status" class="discover-label">Loading seasons…</p>` : ""}
+  return `<div class="jellyfin-series-detail" data-panel="${panel}">
+    ${renderJellyfinTitle(show, titleFacts)}
+    <div class="tabs jellyfin-series-tabs" role="group" aria-label="Series view">
+      ${[["info", "Info"], ["episodes", "Episodes"]].map(([key, name]) =>
+        `<button type="button" class="tab ${panel === key ? "active" : ""}" data-action="jellyfin-show-panel"
+          data-panel="${key}" aria-pressed="${panel === key}">${name}</button>`).join("")}
+    </div>
     ${dialog.detailsError ? `<p role="alert" class="inline-error">${esc(dialog.detailsError)}</p>
       <button class="button" data-action="jellyfin-show-retry">Reload series</button>` : ""}
     ${dialog.tvError ? `<p role="alert" class="inline-error">${esc(dialog.tvError)}</p>` : ""}
     ${dialog.tvMessage ? `<p role="status" class="discover-label">${esc(dialog.tvMessage)}</p>` : ""}
-    ${nextEpisode && canPlay ? `<section class="request-form" aria-label="Next episode">${episodeRow(nextEpisode, true)}</section>` : ""}
-    ${seasons.length ? `<section class="request-form">
-      <label class="field">Season<select data-change="jellyfin-season">${seasons.map(season =>
-        `<option value="${esc(season.id)}" ${season.id === dialog.seasonId ? "selected" : ""}>${esc(season.name)}</option>`).join("")}</select></label>
-      ${dialog.episodesLoading ? `<p role="status" class="discover-label">Loading episodes…</p>` :
-        dialog.episodeError ? `<p class="inline-error" role="alert">${esc(dialog.episodeError)}</p><button class="button" data-action="jellyfin-episodes-retry">Reload episodes</button>` :
-        dialog.episodes?.length ? dialog.episodes.map(episode => episodeRow(episode)).join("") : `<p class="discover-label">No playable episodes in this season.</p>`}
-    </section>` : !dialog.loading && !dialog.detailsError ? `<p class="discover-label">No seasons in this Jellyfin library.</p>` : ""}`;
+    <section class="jellyfin-series-info" aria-label="Series info">
+      ${synopsis ? `<p class="jellyfin-series-synopsis">${esc(synopsis)}</p>` : ""}
+      ${renderTitleFacts([["Genres", genres?.join(", ")], [directorLabel, people?.join(", ")], ["Series length", seriesLength]])}
+      ${renderJellyfinRatings(show, dialog, "tv")}${renderTitleCast(cast)}
+    </section>
+    <section class="jellyfin-series-episodes" aria-label="Episodes">
+      ${dialog.loading ? '<p role="status" class="discover-label">Loading seasons…</p>' : ""}
+      ${nextEpisode && canPlay ? `<div class="request-form" aria-label="Next episode">${renderJellyfinEpisode(nextEpisode, playEpisode(nextEpisode, "Play next episode", true), true)}</div>` : ""}
+      ${seasons.length ? `<div class="request-form">
+        <label class="field">Season<select data-change="jellyfin-season">${seasons.map(season =>
+          `<option value="${esc(season.id)}" ${season.id === dialog.seasonId ? "selected" : ""}>${esc(season.name)}</option>`).join("")}</select></label>
+        ${dialog.episodesLoading ? `<p role="status" class="discover-label">Loading episodes…</p>` :
+          dialog.episodeError ? `<p class="inline-error" role="alert">${esc(dialog.episodeError)}</p><button class="button" data-action="jellyfin-episodes-retry">Reload episodes</button>` :
+          dialog.episodes?.length ? dialog.episodes.map(episode => renderJellyfinEpisode(episode, playEpisode(episode, "Play on TV"))).join("") :
+          `<p class="discover-label">No playable episodes in this season.</p>`}
+      </div>` : !dialog.loading && !dialog.detailsError ? '<p class="discover-label">No seasons in this Jellyfin library.</p>' : ""}
+    </section>
+  </div>`;
 }

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.41
+
+- Add previous and next episode controls to Jellyfin TV playback.
+- Show rich Jellyfin series details and episode file sizes, with Info and Episodes tabs on narrow screens.
+
 ## 0.1.40
 
 - Expand Jellyfin movie details with cast, directors, and available Seerr and Radarr ratings.

@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.40";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.41";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -134,6 +134,7 @@ function renderTvVolume(volume) {
 
 export function renderTvPlayback(session, {
   waiting, readError, controlError, pending, seekPosition, volume, showCover,
+  episodeChoices, episodeError, switchingEpisode,
   skipBack = TV_SKIP_SETTINGS.jellyfin_skip_back_seconds, skipForward = TV_SKIP_SETTINGS.jellyfin_skip_forward_seconds,
 }) {
   if (!session && !waiting) return "";
@@ -146,13 +147,26 @@ export function renderTvPlayback(session, {
     <button type="button" class="button" data-action="tv-playback-control" data-control="skip_forward"
       aria-label="Skip forward ${skipForward} second${skipForward === 1 ? "" : "s"}" ${disabled || !session.can_seek ? "disabled" : ""}>+${skipForward} s</button>
   </div>` : "";
+  const episodeButton = (control, label, choice) => {
+    const number = choice && Number.isInteger(choice.season_number) && Number.isInteger(choice.episode_number)
+      ? `S${String(choice.season_number).padStart(2, "0")}E${String(choice.episode_number).padStart(2, "0")}` : "";
+    const target = choice ? [number, choice.title].filter(Boolean).join(" · ") : "";
+    return `<button type="button" class="button" data-action="tv-playback-control" data-control="${control}"
+      ${target ? `title="${esc(target)}"` : ""} ${disabled || !choice ? "disabled" : ""}>${label}</button>`;
+  };
+  const episodes = session?.series_id ? `<div class="tv-episode-controls" role="group" aria-label="Episode navigation">
+    ${episodeButton("previous_episode", "Previous episode", episodeChoices?.previous)}
+    ${episodeButton("next_episode", "Next episode", episodeChoices?.next)}
+  </div>` : "";
   const seek = {position: seekPosition, disabled};
   const cover = showCover ? "title" : "none";
   const volumeControls = renderTvVolume(volume);
-  const controls = `<div class="tv-controls${volumeControls ? " tv-controls-with-volume" : ""}">${transport}${volumeControls}</div>`;
+  const controls = `<div class="tv-controls${volumeControls ? " tv-controls-with-volume" : ""}">${transport}${volumeControls}</div>${episodes}`;
   return `<section class="panel${showCover ? " tv-library-remote" : ""}" aria-label="TV playback">
     <div class="panel-head"><h2>${session ? "Now playing on TV" : "Starting on TV"}</h2></div>
     ${session ? renderSession(session, null, {cover, seek, controls}) : `<p class="playback-note" role="status">${esc(waiting)}</p>`}
+    ${switchingEpisode ? '<p class="playback-note" role="status">Starting episode…</p>' : ""}
+    ${episodeError ? `<p class="playback-note" role="status">${esc(episodeError)}</p>` : ""}
     ${readError ? `<p class="playback-note" role="status">${esc(readError)}</p>` : ""}
     ${controlError ? `<p class="playback-note" role="alert">${esc(controlError)}</p>` : ""}
   </section>`;

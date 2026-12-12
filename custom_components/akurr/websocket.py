@@ -94,7 +94,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Required("kind"): vol.In((
         "library", "library_details", "library_options", "movie_files", "radarr_replacement_imports", "radarr_queue_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
         "radarr_ratings",
-        "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
+        "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "tv_episode_neighbors", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
     )),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
@@ -112,6 +112,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("cached_poster_id"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("jellyfin_item"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
+    vol.Optional("playback_session"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("jellyfin_season"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("jellyfin_profile"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("library_id"): vol.Match(r"^[a-f0-9]{32}$"),
@@ -150,13 +151,19 @@ async def ws_data(hass, connection, msg):
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can set up Play on TV.")
                 return
             result = await tv_playback.player_options(hass, coordinator.client("jellyfin"))
-        elif kind == "tv_playback_status":
+        elif kind in ("tv_playback_status", "tv_episode_neighbors"):
             if not permissions(coordinator, connection.user)["manage"]:
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can view TV playback controls.")
                 return
-            result = await coordinator.client("jellyfin").now_playing(msg["device_id"], msg.get("jellyfin_item"))
-            if result and (poster_id := result.get("poster_id")) and poster_id != msg.get("cached_poster_id"):
-                result["poster"] = _signed_jellyfin_poster(hass, connection, coordinator, poster_id)
+            client = coordinator.client("jellyfin")
+            if kind == "tv_episode_neighbors":
+                result = await tv_playback.episode_neighbors(client, msg["device_id"], msg["jellyfin_item"], msg["playback_session"])
+            else:
+                result = await client.now_playing(msg["device_id"], msg.get("jellyfin_item"))
+                if result:
+                    result.pop("jellyfin_user_id", None)
+                    if (poster_id := result.get("poster_id")) and poster_id != msg.get("cached_poster_id"):
+                        result["poster"] = _signed_jellyfin_poster(hass, connection, coordinator, poster_id)
         elif kind in ("jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode"):
             if not permissions(coordinator, connection.user)["manage"]:
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can access Jellyfin watch progress.")
@@ -190,15 +197,13 @@ async def ws_data(hass, connection, msg):
                 )
                 for item in result[result_key]:
                     _library_poster(hass, connection, coordinator, item)
-            elif kind == "jellyfin_movie":
-                result = await client.library_movie(msg["jellyfin_item"])
+            elif kind in ("jellyfin_movie", "jellyfin_show"):
+                load_title = client.library_show if kind == "jellyfin_show" else client.library_movie
+                result = await load_title(msg["jellyfin_item"])
                 _library_poster(hass, connection, coordinator, result)
                 for person in result.get("cast", []):
                     if portrait_id := person.pop("portrait_id", None):
                         person["portrait"] = _signed_jellyfin_poster(hass, connection, coordinator, portrait_id)
-            elif kind == "jellyfin_show":
-                result = await client.library_show(msg["jellyfin_item"])
-                _library_poster(hass, connection, coordinator, result)
             else:
                 result = await client.library_episodes(msg["jellyfin_item"], msg["jellyfin_season"])
         elif kind in ("playback_sessions", "playback_posters"):
@@ -268,7 +273,7 @@ async def ws_data(hass, connection, msg):
     vol.Optional("tmdb_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("playback_session"): vol.All(str, vol.Length(min=1, max=1024)),
-    vol.Optional("playback_control"): vol.In((*tv_playback.PLAYSTATE_COMMANDS, *tv_playback.SKIP_SECONDS, "seek")),
+    vol.Optional("playback_control"): vol.In((*tv_playback.PLAYSTATE_COMMANDS, *tv_playback.SKIP_SECONDS, *tv_playback.EPISODE_CONTROLS, "seek")),
     vol.Optional("position_seconds"): vol.All(int, vol.Range(min=0)),
     vol.Optional("skip_seconds"): vol.All(int, vol.Range(min=1, max=tv_playback.MAX_SKIP_SECONDS)),
     vol.Optional("jellyfin_item"): vol.Match(r"^[a-f0-9]{32}$"),
@@ -298,11 +303,13 @@ async def ws_action(hass, connection, msg):
             connection.send_result(msg["id"], result)
             return
         if action == "tv_playback_control":
-            await tv_playback.control_playback(
+            episode_id = await tv_playback.control_playback(
                 coordinator.client("jellyfin"), msg["device_id"], msg["jellyfin_item"],
                 msg["playback_session"], msg["playback_control"],
                 position_seconds=msg.get("position_seconds"), skip_seconds=msg.get("skip_seconds"),
             )
+            if episode_id:
+                result["item_id"] = episode_id
             connection.send_result(msg["id"], result)
             return
         if action in ("torrent", "delete_torrent"):

@@ -54,7 +54,7 @@ const demoJellyfinTvLibrary = {id: "d".repeat(32), name: "TV shows"};
 const demoJellyfinId = number => number.toString(16).padStart(32, "0");
 const demoJellyfinShows = shows.map((show, index) => {
   return {
-    ...show, id: demoJellyfinId(100 + index), library_id: demoJellyfinTvLibrary.id,
+    ...show, id: demoJellyfinId(100 + index), tmdb_id: show.id, library_id: demoJellyfinTvLibrary.id,
     genre_ids: [demoJellyfinGenres[2].id], genres: ["Drama"],
     seasons: [1, 2].map(number => ({id: demoJellyfinId(1000 + index * 10 + number), name: `Season ${number}`, number})),
   };
@@ -82,7 +82,11 @@ function demoJellyfinEpisodes(show, season) {
     ["Episode 1", "Episode 2", "Episode 3"];
   return names.map((title, index) => ({
     id: demoJellyfinId(episodeIdBase + index),
-    title, media_type: "tv", series: show.title, season_number: season.number, episode_number: index + 1, poster: show.poster,
+    title, media_type: "tv", series: show.title, series_id: show.id, season_number: season.number, episode_number: index + 1,
+    poster: show.poster, files: [{
+      name: "WEB-1080p", size: (index + 2) * 1024 ** 3, container: "mkv", bitrate: 6_000_000,
+      video: {codec: "hevc", width: 1920, height: 1080}, audio: ["English"], subtitles: ["English"],
+    }],
   }));
 }
 const now=Date.now();
@@ -199,6 +203,22 @@ export function createDemoHass(){
   };
   let tvPlayback = null;
   let tvUpdated = 0;
+  const episodeList = demoJellyfinShows.flatMap(show => show.seasons.flatMap(season => demoJellyfinEpisodes(show, season)));
+  const tvNeighbors = () => {
+    const episodes = episodeList.filter(item => item.series_id === tvPlayback.series_id);
+    const index = episodes.findIndex(item => item.id === tvPlayback.item_id);
+    return {previous: index > 0 ? episodes[index - 1] : null, next: index >= 0 ? episodes[index + 1] || null : null};
+  };
+  const setTvPlayback = (item, position = 0) => {
+    const sample = state.services.jellystat.data.sessions[1];
+    tvPlayback = {
+      ...sample, id: "demo-tv-session", item_id: item.id, title: item.series || item.title, series_id: item.series_id,
+      poster: item.poster, poster_id: item.poster_id || item.series_id || item.id,
+      episode: item.series ? item.title : null, device: "Living room TV", user: "Erin", client: "Jellyfin for webOS",
+      duration: (item.minutes || 47) * 60, position, paused: false, can_seek: true,
+    };
+    tvUpdated = Date.now();
+  };
   const tvPosition = () => tvPlayback.paused ? tvPlayback.position :
     Math.min(tvPlayback.duration, tvPlayback.position + (Date.now() - tvUpdated) / 1000);
   const tvEntity = "media_player.demo_tv";
@@ -229,6 +249,13 @@ export function createDemoHass(){
               (message.jellyfin_item && tvPlayback.item_id !== message.jellyfin_item)) return null;
           const {poster, ...status} = tvPlayback;
           return {...status, ...(message.cached_poster_id === status.poster_id ? {} : {poster}), position: tvPosition()};
+        }
+        if (message.kind === "tv_episode_neighbors") {
+          if (role !== "admin" || message.device_id !== "demo-tv" || !tvPlayback ||
+              tvPlayback.id !== message.playback_session || tvPlayback.item_id !== message.jellyfin_item) {
+            throw new Error("The TV session has changed.");
+          }
+          return structuredClone(tvNeighbors());
         }
         if (message.kind.startsWith("jellyfin_") || message.kind === "tv_player_options") {
           if (role !== "admin") throw new Error("The Jellyfin library is available to allowed viewers.");
@@ -338,23 +365,22 @@ export function createDemoHass(){
         if(role!=="admin"&&!(message.action==="request"&&role==="requester"))throw new Error("You do not have permission for this action.");
         if (message.action === "play_on_tv") {
           const item = message.media_type === "tv"
-            ? demoJellyfinShows.flatMap(show => show.seasons.flatMap(season => demoJellyfinEpisodes(show, season)))
-              .find(episode => episode.id === message.jellyfin_item)
+            ? episodeList.find(episode => episode.id === message.jellyfin_item)
             : demoJellyfinMovies.find((movie, index) => movie.id === message.jellyfin_item || movies[index].id === message.tmdb_id);
           if (!item) throw new Error("This title is unavailable on the preview TV.");
-          const sample = state.services.jellystat.data.sessions[1];
-          tvPlayback = {
-            ...sample, id: "demo-tv-session", item_id: item.id, title: item.series || item.title,
-            poster: item.poster, poster_id: item.poster_id || item.id,
-            episode: item.series ? item.title : null, device: "Living room TV", user: "Erin", client: "Jellyfin for webOS",
-            duration: (item.minutes || 47) * 60, position: message.jellyfin_profile ? 720 : 0, paused: false, can_seek: true,
-          };
-          tvUpdated = Date.now();
+          setTvPlayback(item, message.jellyfin_profile ? 720 : 0);
           return {device: "Living room TV (preview)", item_id: item.id};
         }
         if (message.action === "tv_playback_control") {
           if (message.device_id !== "demo-tv" || !tvPlayback || tvPlayback.id !== message.playback_session ||
               tvPlayback.item_id !== message.jellyfin_item) throw new Error("The TV session has changed.");
+          const direction = {previous_episode: "previous", next_episode: "next"}[message.playback_control];
+          if (direction) {
+            const episode = tvNeighbors()[direction];
+            if (!episode) throw new Error("This episode has no playable neighbor.");
+            setTvPlayback(episode);
+            return {ok: true, item_id: episode.id};
+          }
           const start = tvPosition();
           switch (message.playback_control) {
             case "pause": tvPlayback.paused = true; tvPlayback.position = start; break;

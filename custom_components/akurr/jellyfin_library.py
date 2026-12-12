@@ -55,6 +55,7 @@ def episode_summary(row):
     series = row.get("SeriesName")
     episode.update({
         "series": series if isinstance(series, str) else "",
+        "series_id": item_id(row.get("SeriesId")),
         "season_number": nonnegative_int(row.get("ParentIndexNumber")),
         "episode_number": nonnegative_int(row.get("IndexNumber")),
         "media_type": "tv",
@@ -98,7 +99,7 @@ def _stream_info(streams):
     }
 
 
-def _movie_files(row, streams):
+def _media_files(row, streams):
     sources = _records(row.get("MediaSources"))
     files = []
     for source in sources:
@@ -116,7 +117,7 @@ def _movie_files(row, streams):
     return files
 
 
-def _movie_credits(row):
+def _title_credits(row):
     providers = row.get("ProviderIds")
     providers = {key.lower(): value for key, value in providers.items()} if isinstance(providers, dict) else {}
     tmdb = str(providers.get("tmdb") or "")
@@ -158,9 +159,19 @@ def media_details(row, item_type):
         "video": streams["video"],
         "audio": streams["audio"],
     })
+    if item_type in ("Movie", "Series"):
+        media.update(_title_credits(row))
     if item_type == "Movie":
-        media.update(media_type="movie", files=_movie_files(row, streams), subtitles=streams["subtitles"], **_movie_credits(row))
+        media.update(media_type="movie", files=_media_files(row, streams), subtitles=streams["subtitles"])
     return media
+
+
+def episode_with_files(row):
+    episode = episode_summary(row)
+    if episode:
+        streams = _stream_info(row.get("MediaStreams"))
+        episode["files"] = _media_files(row, streams)
+    return episode
 
 
 def resume_position(row):

@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.40
+    - url: /akurr/akurr-card.js?v=0.1.41
       type: module
 ```
 
@@ -88,13 +88,15 @@ In **Edit card → Jellyfin → Play on TV**, use **Wake TV when playing** to co
 
 Use **All movies** to browse the full catalogue. Search by title, or open **Filters** to choose a Jellyfin library, genre or sort order. Select **Recently added** above the results to see the newest additions first. It works with your current search and filters. Select it again to return to your chosen sort order. Open a movie poster for the synopsis, genres, runtime, age rating, director, and cast. The popup shows the actual file size reported by Jellyfin, along with available video, audio, and subtitle information. Movies with multiple stored versions show each file's size and format. Akurr also shows available ratings from connected Seerr and Radarr services when the Jellyfin movie has a TMDB ID.
 
+Open a Jellyfin series for its cast, creators, available ratings, and episode runtimes. Select a season to see the file sizes for its episodes when Jellyfin reports them. On phones, use **Info** and **Episodes** to switch between the series details and the episode list.
+
 Under **Edit card → Jellyfin → Library categories**, customize the shortcuts above the library. You can add, rename, reorder, and remove shortcuts. Each shortcut can filter by library, genre, or both. These settings are saved with that card.
 
 Administrators can browse the library by default. Choose **Allowed library viewers** under Jellyfin's Akurr setup to share library access with other Home Assistant accounts. The **Tab visibility** setting controls whether the tab appears on an individual card. Play on TV requires administrator access and a Jellyfin app that supports remote playback. Open the TV app manually when automatic app launch is disabled.
 
 In **Edit card → Jellyfin → Continue Watching**, choose the Jellyfin profile you use on the TV. Home Assistant administrators can see its in-progress movies and episodes on **Overview** and **Jellyfin**. Open a title and select **Resume on TV** to start from its saved position. A series can also show **Play next episode** for the selected profile.
 
-**Now playing on TV** appears above **Continue Watching** on the Jellyfin tab while the selected TV is playing. The panel shows the Jellyfin cover alongside the title when artwork is available. The same controls are available in the active title's details dialog. Pause or resume playback, or use the timeline to seek when the TV app supports it. Drag the thumb or click the timeline to choose a time, or use the skip buttons for shorter jumps. The panel shows play method, video and audio formats, bitrate, and transcoding details reported by Jellyfin.
+**Now playing on TV** appears above **Continue Watching** on the Jellyfin tab while the selected TV is playing. The panel shows the Jellyfin cover alongside the title when artwork is available. The same controls are available in the active title's details dialog. Pause or resume playback, or use the timeline to seek when the TV app supports it. While an episode is playing, use **Previous episode** and **Next episode** to start a neighboring available episode. The controls follow Jellyfin's episode order, including across seasons. Drag the thumb or click the timeline to choose a time, or use the skip buttons for shorter jumps. The panel shows play method, video and audio formats, bitrate, and transcoding details reported by Jellyfin.
 
 **TV volume** has **−** and **+** buttons for small adjustments alongside the slider and mute control when supported. It uses the LG TV selected in **Edit card → Jellyfin → Play on TV**. Choose **TV volume device** there to use a different Home Assistant media player, such as a soundbar.
 
