@@ -80,6 +80,35 @@ async def library_root_folders(client):
     return [row["path"] for row in records if isinstance(row, dict) and _library_path(row.get("path"))]
 
 
+def _library_row(media, is_tv):
+    stats = media.get("statistics") or {}
+    genres = media.get("genres")
+    has_file = stats.get("episodeFileCount", 0) > 0 if is_tv else bool(media.get("hasFile"))
+    monitored = bool(media.get("monitored"))
+    if is_tv:
+        missing = max(0, stats.get("episodeCount", 0) - stats.get("episodeFileCount", 0))
+        category = "missing" if missing and monitored else "downloaded" if has_file and monitored else "unmonitored" if has_file else "optional" if not monitored else "unreleased"
+    else:
+        missing = 0
+        category = ("downloaded" if monitored else "unmonitored") if has_file else "unreleased" if not media.get("isAvailable") else "missing" if monitored else "optional"
+    return {
+        "id": media.get("id"), "tmdb_id": media.get("tmdbId"),
+        "title": media.get("title") or "Unknown title", "year": media.get("year"),
+        "added": media.get("added"),
+        "genres": [genre.strip() for genre in genres if isinstance(genre, str) and genre.strip()] if isinstance(genres, list) else [],
+        "poster": poster_url(media), "overview": media.get("overview") or "", "category": category,
+        "monitored": monitored, "has_file": has_file, "missing_episodes": missing,
+        "episodes": stats.get("episodeFileCount") if is_tv else None,
+        "total_episodes": stats.get("episodeCount") if is_tv else None,
+        "size": stats.get("sizeOnDisk") if is_tv else media.get("sizeOnDisk"),
+    }
+
+
+def library_rows(records, service):
+    is_tv = service == "sonarr"
+    return sorted((_library_row(media, is_tv) for media in records), key=lambda row: row["title"].casefold())
+
+
 def library_details(records, service, folders):
     is_tv = service == "sonarr"
     roots = {_library_path(folder): folder for folder in folders}
@@ -95,27 +124,9 @@ def library_details(records, service, folders):
         if root is None:
             root = _library_path(media.get("rootFolderPath"))
         root_folder = roots.setdefault(root, str(root)) if root else ""
-        stats = media.get("statistics") or {}
-        genres = media.get("genres")
-        has_file = stats.get("episodeFileCount", 0) > 0 if is_tv else bool(media.get("hasFile"))
-        monitored = bool(media.get("monitored"))
-        if is_tv:
-            missing = max(0, stats.get("episodeCount", 0) - stats.get("episodeFileCount", 0))
-            category = "missing" if missing and monitored else "downloaded" if has_file and monitored else "unmonitored" if has_file else "optional" if not monitored else "unreleased"
-        else:
-            missing = 0
-            category = ("downloaded" if monitored else "unmonitored") if has_file else "unreleased" if not media.get("isAvailable") else "missing" if monitored else "optional"
-        rows.append({
-            "id": media.get("id"), "tmdb_id": media.get("tmdbId"),
-            "title": media.get("title") or "Unknown title", "year": media.get("year"),
-            "added": media.get("added"), "root_folder": root_folder,
-            "genres": [genre.strip() for genre in genres if isinstance(genre, str) and genre.strip()] if isinstance(genres, list) else [],
-            "poster": poster_url(media), "overview": media.get("overview") or "", "category": category,
-            "monitored": monitored, "has_file": has_file, "missing_episodes": missing,
-            "episodes": stats.get("episodeFileCount") if is_tv else None,
-            "total_episodes": stats.get("episodeCount") if is_tv else None,
-            "size": stats.get("sizeOnDisk") if is_tv else media.get("sizeOnDisk"),
-        })
+        row = _library_row(media, is_tv)
+        row["root_folder"] = root_folder
+        rows.append(row)
     return {
         "rows": sorted(rows, key=lambda row: row["title"].casefold()),
         "root_folders": sorted(roots.values(), key=str.casefold),
@@ -123,7 +134,7 @@ def library_details(records, service, folders):
 
 
 async def library(client):
-    return library_details(await library_records(client), client.service, [])["rows"]
+    return library_rows(await library_records(client), client.service)
 
 
 async def episodes(client, series_id):

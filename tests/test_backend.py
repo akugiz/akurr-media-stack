@@ -1080,7 +1080,9 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(results[2], {
             "root_folders": ["/media/movies", "/media/movies-lt", "/media/movies/animation/"], "genres": ["Animation"],
         })
-        self.assertEqual(results[3], results[1]["rows"])
+        self.assertEqual(results[3], [
+            {key: value for key, value in row.items() if key != "root_folder"} for row in results[1]["rows"]
+        ])
         self.assertEqual(results[4]["rows"][0]["root_folder"], r"D:\media\tv")
         self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in radarr.calls], ["movie", "rootfolder"])
         self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in sonarr.calls], ["series", "rootfolder"])
