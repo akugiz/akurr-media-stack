@@ -31,7 +31,7 @@ export class AkurrCard extends HTMLElement {
   static getStubConfig(){return {title:"Akurr",default_page:"overview",show_popular:true,show_service_status:true};}
   constructor(){
     super();this.attachShadow({mode:"open"});
-    this._page="overview";this._data=null;this._libraries={};this._loadingLibraries=new Set();this._libraryErrors={};
+    this._page="overview";this._data=null;this._libraries={};this._loadingLibraries=new Map();this._libraryErrors={};
     this._managerTabs={radarr:"activity",sonarr:"activity"};this._torrentFilter="all";this._torrentQuery="";this._libraryQuery="";
     this._torrentSelection = null;
     this._libraryFilters = {radarr: {}, sonarr: {}};
@@ -117,7 +117,7 @@ export class AkurrCard extends HTMLElement {
     this._explore = null;
     this._libraries = {};
     this._libraryRootFolders = {};
-    this._loadingLibraries = new Set();
+    this._loadingLibraries = new Map();
     this._libraryErrors={};this._entries=null;this._render();
     try{
       const entries=await this._hass.callWS({type:"akurr/entries"});
@@ -729,24 +729,31 @@ export class AkurrCard extends HTMLElement {
   }
   async _loadLibrary(service,force=false,renderOptions){
     const loading = this._loadingLibraries;
-    if (!this._service(service) || !this._canSeeTab(service) || loading.has(service) || (this._libraries[service] && !force)) return;
+    if (!this._service(service) || !this._canSeeTab(service)) return;
+    if (loading.has(service)) return loading.get(service);
+    if (this._libraries[service] && !force) return;
+
     const generation = this._generation;
     const current = () => generation === this._generation && loading === this._loadingLibraries;
-    loading.add(service);
+    const read = async () => {
+      try {
+        const library = await this._ws("data", {kind: "library_details", service});
+        if (current()) {
+          this._libraries[service] = library.rows;
+          this._libraryRootFolders[service] = library.root_folders;
+        }
+      } catch (error) {
+        if (current()) this._libraryErrors[service] = error.message || "Could not load the library.";
+      } finally {
+        loading.delete(service);
+        if (current()) this._render(renderOptions);
+      }
+    };
+    const request = Promise.resolve().then(read);
+    loading.set(service, request);
     delete this._libraryErrors[service];
     this._render(renderOptions);
-    try {
-      const library = await this._ws("data", {kind: "library_details", service});
-      if (current()) {
-        this._libraries[service] = library.rows;
-        this._libraryRootFolders[service] = library.root_folders;
-      }
-    } catch (error) {
-      if (current()) this._libraryErrors[service] = error.message || "Could not load the library.";
-    } finally {
-      loading.delete(service);
-      if (current()) this._render(renderOptions);
-    }
+    return request;
   }
   get _jellyfinLibrary() {
     return this._jellyfinLibraries[this._jellyfinView];
@@ -1509,7 +1516,7 @@ export class AkurrCard extends HTMLElement {
       if (payload.action === "refresh") {
         this._libraries = {};
         this._libraryRootFolders = {};
-        this._loadingLibraries = new Set();
+        this._loadingLibraries = new Map();
         if (Object.hasOwn(this._managerTabs, this._page)) this._loadLibrary(this._page, true);
         if (this._page === "jellyfin") {
           await Promise.all([this._loadJellyfinOptions(), this._loadJellyfinPage(this._jellyfinLibrary.page?.offset || 0)]);

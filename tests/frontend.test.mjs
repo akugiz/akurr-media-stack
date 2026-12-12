@@ -263,9 +263,13 @@ test("the production card renders every service page and the full libraries",asy
   const card=await connectedCard();
   try{
     for(const page of PAGES){card._nav(page.id);assert.ok(card.shadowRoot.innerHTML.includes(`data-page="${page.id}"`));assert.ok(card.shadowRoot.innerHTML.includes('aria-current="page"'));}
-    card._page="radarr";card._managerTabs.radarr="library";await card._loadLibrary("radarr");
+    card._managerTabs.radarr = "library";
+    card._nav("radarr");
+    await card._loadLibrary("radarr");
     assert.ok(card.shadowRoot.innerHTML.includes("Dune: Part Two"));
-    card._page="sonarr";card._managerTabs.sonarr="missing";await card._loadLibrary("sonarr");
+    card._managerTabs.sonarr = "missing";
+    card._nav("sonarr");
+    await card._loadLibrary("sonarr");
     assert.ok(card.shadowRoot.innerHTML.includes("series with missing monitored episodes"));
   }finally{card.disconnectedCallback();}
 });
