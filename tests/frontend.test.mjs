@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {esc,safeUrl,bytes,eta,percent,isLithuanian,mediaStatus,PAGES} from "../custom_components/akurr/frontend/helpers.js";
+import {esc,safeUrl,bytes,eta,percent,isLithuanian,feedMediaTitle,copyText,mediaStatus,PAGES} from "../custom_components/akurr/frontend/helpers.js";
 import {releaseIndexers, renderReleases, visibleReleases} from "../custom_components/akurr/frontend/library-dialogs.js";
 import {filterLibraryRows} from "../custom_components/akurr/frontend/library-filters.js";
 import {createDemoHass} from "../demo/demo-data.js";
@@ -21,6 +21,34 @@ test("transfer values handle unknown, stalled and extreme measurements",()=>{
 test("Lithuanian markers match languages without matching unrelated title fragments",()=>{
   for(const name of ["Movie LT/EN","Movie 2xLT","Movie.LTU.1080p","Movie.Lithuanian"])assert.ok(isLithuanian(name));
   for(const name of ["Salt.2010.EN","Walter.1080p","Movie.PL.EN"])assert.equal(isLithuanian(name),false);
+});
+test("Torrent.ai copy titles remove release details and preserve meaningful title numbers", () => {
+  for (const [release, title, episodic] of [
+    ["Back to the Future (1985) BDRip 1080p", "Back to the Future"],
+    ["Before We Go (2014) LT/EN", "Before We Go"],
+    ["The AI Doc: Or How I Became an Apocaloptimist (2026) WEB-DL 2160p LT/EN", "The AI Doc: Or How I Became an Apocaloptimist"],
+    ["2001: A Space Odyssey (1968) BluRay 2160p", "2001: A Space Odyssey"],
+    ["Blade Runner 2049 (2017) 1080p", "Blade Runner 2049"],
+    ["1917.2019.1080p.BluRay", "1917"],
+    ["Dune.Part.Two.2024.2160p.WEB-DL", "Dune Part Two"],
+    ["Dr. Strangelove (1964)", "Dr. Strangelove"],
+    ["The Simpsons.S38E10.1080p.WEB-DL.LT-EN", "The Simpsons", true],
+    ["Time [2021] Season 1 1080p", "Time", true],
+    ["Star Wars: Episode 1 (1999) 1080p", "Star Wars: Episode 1"],
+  ]) assert.equal(feedMediaTitle(release, episodic), title);
+});
+
+test("selection-based clipboard copy works on a local dashboard and restores focus", async () => {
+  const events = [];
+  const field = {style: {}, focus: () => events.push("focus"), select: () => events.push("select"), remove: () => events.push("remove")};
+  const root = {
+    ownerDocument: {createElement: () => field, execCommand: command => { events.push(command); return true; }},
+    activeElement: {focus: () => events.push("restore")},
+    append: () => events.push("append"),
+  };
+  assert.equal(await copyText(root, "Back to the Future"), true);
+  assert.equal(field.value, "Back to the Future");
+  assert.deepEqual(events, ["append", "focus", "select", "copy", "remove", "restore"]);
 });
 test("all requested service pages have unique identifiers",()=>{
   assert.equal(PAGES.length,8);assert.equal(new Set(PAGES.map(p=>p.id)).size,8);
@@ -577,7 +605,21 @@ test("the production card hides write controls for viewers",async()=>{
     card._hass.setRole("viewer");card._nav("qbittorrent");
     assert.equal(card.shadowRoot.innerHTML.includes('data-action="torrent"'),false);
     card._nav("prowlarr");assert.equal(card.shadowRoot.innerHTML.includes('data-action="feed-grab"'),false);
+    assert.match(card.shadowRoot.innerHTML, /data-action="feed-copy-title" data-title="Dune: Part Two"/);
   }finally{card.disconnectedCallback();}
+});
+
+test("Copy title writes the release's clean name and confirms success", async () => {
+  const card = await connectedCard();
+  const copied = [];
+  card.shadowRoot.ownerDocument = {defaultView: {navigator: {clipboard: {writeText: async text => copied.push(text)}}}};
+  try {
+    card._nav("prowlarr");
+    const text = card.shadowRoot.innerHTML.match(/data-action="feed-copy-title" data-title="([^"]+)"/)[1];
+    await card._click({target: {closest: () => ({dataset: {action: "feed-copy-title", title: text}})}});
+    assert.deepEqual(copied, ["Dune: Part Two"]);
+    assert.match(card.shadowRoot.innerHTML, /Title copied\./);
+  } finally { card.disconnectedCallback(); }
 });
 
 test("tab visibility applies to signed-in users, navigation and Overview shortcuts", async () => {

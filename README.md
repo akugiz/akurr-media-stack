@@ -34,7 +34,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.22
+    - url: /akurr/akurr-card.js?v=0.1.23
       type: module
 ```
 
@@ -108,7 +108,7 @@ Expand the phone notification to see the movie or series cover when it is availa
 | Sonarr | Activity, series library, missing/unmonitored/upcoming views and manual release search for whole seasons or individual episodes |
 | Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
 | Jellyfin | Movies, TV shows, season and episode browsing, filters, movie category shortcuts, Continue Watching and Play on TV |
-| Torrent.ai | Movie/TV/Animacija feeds, seeder counts, details links, LT and tracker category filters, send to Radarr/Sonarr |
+| Torrent.ai | Movie/TV/Animacija feeds, seeder counts, details links, copy title, LT and tracker category filters, send to Radarr/Sonarr |
 | Playback | Current title and device, playback position, cover art, individual audio and video modes, stream bitrate, encoder speed, and recent watch history |
 
 Downloads from the release browser go to **Radarr or Sonarr**, which choose their configured download client and handle imports. First add and monitor the movie or series, for example through Seerr. The manager can reject a release because of monitoring, quality, language or other rules. For animation, choose whether the release belongs to a movie or series.

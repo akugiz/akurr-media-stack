@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.23
+
+- Add Copy title to Torrent.ai releases to copy the movie or series name without release details.
+
 ## 0.1.22
 
 - Add cover artwork to the Jellyfin Now Playing panel.

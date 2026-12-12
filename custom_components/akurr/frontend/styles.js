@@ -92,4 +92,10 @@ input:placeholder-shown+.clear-input{display:none}
 .tv-volume .tv-volume-step{font-size:18px;line-height:1}
 .tv-volume-mute{margin-inline-start:auto}
 .tv-volume>p{margin:0}
+.feed-actions{display:flex;align-items:center;gap:6px}
+.feed-actions .button{min-height:36px}
+@container(max-width:760px){
+  .feed-actions{margin:0;flex-direction:column;align-items:stretch}
+  .feed-actions .button{min-height:44px;padding-inline:8px}
+}
 `;

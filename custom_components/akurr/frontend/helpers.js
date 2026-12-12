@@ -63,9 +63,56 @@ export function mediaStatus(status) {
 export function percent(value) { return Math.max(0,Math.min(100,Number(value)||0)); }
 export function isLithuanian(title) { return /(?:^|[^a-z0-9])(?:\d+x)?(?:lt|ltu|lithuanian|lietuvių)(?=$|[^a-z0-9])/i.test(title); }
 
+const FEED_FORMAT = /[-\s._[(]+(?:\d{3,4}[pi]|4k|uhd|blu[- .]?ray|b[dr]rip|bdr|dvd(?:rip)?|hdrip|hdtv|webrip|web[- .]?dl|remux|[hx][. ]?26[45]|hevc|av1)(?=$|[-\s._([\])])/i;
+const FEED_EPISODE = /[-\s._[(]+(?:s\d{1,2}(?:e\d{1,3})*|\d{1,2}x\d{2,3}|(?:season|episode|ep)[ ._-]*\d{1,3})(?=$|[-\s._([\])])/i;
+const FEED_LANGUAGE = /[-\s._[(]+(?:ltu?|ltsubs|eng?|rus?|pol|pl)(?:[/+_-](?:ltu?|ltsubs|eng?|rus?|pol|pl))*[\s\])]*$/i;
+const FEED_BRACKETED_YEAR = /[-\s._]*(?:\((?:18|19|20)\d{2}\)|\[(?:18|19|20)\d{2}\])$/;
+const FEED_PLAIN_YEAR = /[-\s._]+((?:18|19|20)\d{2})$/;
+
+export function feedMediaTitle(release, episodic = false) {
+  const title = release.trim();
+  const markers = [title.search(FEED_FORMAT), title.search(FEED_LANGUAGE)];
+  if (episodic) markers.push(title.search(FEED_EPISODE));
+  const end = Math.min(title.length, ...markers.filter(index => index > 0));
+  const prefix = title.slice(0, end).trimEnd();
+  let name = prefix.replace(FEED_BRACKETED_YEAR, "");
+  if (name === prefix && (end < title.length || !/\s/.test(name))) {
+    const year = name.match(FEED_PLAIN_YEAR);
+    if (year && year.index > 0 && Number(year[1]) <= new Date().getFullYear() + 1) name = name.slice(0, year.index);
+  }
+  if (!/\s/.test(name)) name = name.replaceAll(".", " ");
+  return name.replace(/_+/g, " ").replace(/\s+/g, " ").trim() || title;
+}
+
+export async function copyText(root, text) {
+  const doc = root.ownerDocument;
+  const clipboard = doc.defaultView?.navigator.clipboard;
+  if (clipboard?.writeText) {
+    try { await clipboard.writeText(text); return true; }
+    catch { /* Try the selection-based copy on local dashboards. */ }
+  }
+  if (!doc.execCommand) return false;
+  const active = root.activeElement || doc.activeElement;
+  const field = doc.createElement("textarea");
+  field.value = text;
+  field.readOnly = true;
+  field.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;pointer-events:none";
+  try {
+    root.append(field);
+    field.focus({preventScroll: true});
+    field.select();
+    return doc.execCommand("copy");
+  } catch { return false; }
+  finally {
+    field.remove();
+    active?.focus({preventScroll: true});
+  }
+}
+
 const paths={
   grid:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
   download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
+  copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
   upload:'<path d="M12 18V4m-5 5 5-5 5 5M4 17v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
   film:'<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 3v18M17 3v18M3 8h4m-4 8h4m10-8h4m-4 8h4"/>',
   tv:'<rect x="3" y="7" width="18" height="14" rx="3"/><path d="m7 2 5 5 5-5"/>',

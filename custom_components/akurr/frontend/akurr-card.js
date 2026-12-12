@@ -1,11 +1,11 @@
-import {styles} from "./styles.js?v=0.1.22";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,icon,poster,empty} from "./helpers.js?v=0.1.22";
-import {updateLiveView} from "./live-view.js?v=0.1.22";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.22";
-import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.22";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.22";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.22";
-import "./editor.js?v=0.1.22";
+import {styles} from "./styles.js?v=0.1.23";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty} from "./helpers.js?v=0.1.23";
+import {updateLiveView} from "./live-view.js?v=0.1.23";
+import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.23";
+import {filterLibraryRows, renderLibraryFilters} from "./library-filters.js?v=0.1.23";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.23";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.23";
+import "./editor.js?v=0.1.23";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -173,7 +173,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.22</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.23</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -787,8 +787,21 @@ export class AkurrCard extends HTMLElement {
     return `<div class="toolbar"><div class="tabs" role="group" aria-label="Release categories">${Object.entries(CATEGORIES).map(([id,label])=>`<button class="tab ${this._feedCategory===id?"active":""}" data-action="feed-category" data-category="${id}">${label}</button>`).join("")}</div><label class="toggle"><input type="checkbox" data-change="lt" ${this._ltOnly?"checked":""}>Lithuanian only</label></div><details class="category-filter" ${this._filterOpen?"open":""}><summary data-action="filter-toggle">Tracker categories · ${selected.length?selected.length+" selected":"All"}</summary><div class="category-options">${Object.entries(TRACKER_GROUPS[this._feedCategory]).map(([group,ids])=>`<div class="category-group"><strong>${group}</strong><div>${Object.entries(ids).map(([id,label])=>`<label class="toggle"><input type="checkbox" data-change="tracker" value="${id}" ${this._trackerIds.has(id)?"checked":""}>${label}</label>`).join("")}</div></div>`).join("")}</div></details>
     ${this._feedCategory==="animation"?`<label class="field" style="max-width:280px;margin-bottom:16px">Send animation releases to<select data-change="animation-manager"><option value="radarr" ${this._animationManager==="radarr"?"selected":""}>Radarr · movies</option><option value="sonarr" ${this._animationManager==="sonarr"?"selected":""}>Sonarr · series</option></select></label>`:""}<div class="discover-label" style="margin-bottom:13px">${rows.length} releases · Latest 50 per category · Updated every 15 minutes</div><div class="panel">${rows.length?rows.map((r,i)=>{
       const manager=this._feedCategory==="movies"?"radarr":this._feedCategory==="tv"?"sonarr":this._animationManager,key=`feed:${r.id}`;
-      return `<div class="release-row">${poster(r)}<div class="release-content">${safeUrl(r.details_url)?`<a class="release-title" href="${esc(safeUrl(r.details_url))}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a>`:`<strong class="release-title">${esc(r.title)}</strong>`}<div class="release-details"><span>${esc(age(r.published))}</span><span>${esc(bytes(r.size))}</span><span class="seeders">↑ ${r.seeders??"—"} seeders</span>${isLithuanian(r.title)?'<span class="tag good">LT</span>':""}</div></div>${this._manage()?`<div class="release-action"><button class="button" data-action="feed-grab" data-index="${i}" ${this._pending.has(key)||this._sent.has(key)||!r.id||!this._service(manager)?"disabled":""}>${this._pending.has(key)?"Sending…":this._sent.has(key)?"Sent to "+manager:icon("download")+" "+manager[0].toUpperCase()+manager.slice(1)}</button></div>`:""}</div>`;
+      const link = safeUrl(r.details_url);
+      const title = esc(feedMediaTitle(r.title, this._feedCategory !== "movies"));
+      const grab = this._manage() ? `<button class="button" data-action="feed-grab" data-index="${i}" ${this._pending.has(key)||this._sent.has(key)||!r.id||!this._service(manager)?"disabled":""}>${this._pending.has(key)?"Sending…":this._sent.has(key)?"Sent to "+manager:icon("download")+" "+manager[0].toUpperCase()+manager.slice(1)}</button>` : "";
+      return `<div class="release-row">${poster(r)}<div class="release-content">
+        ${link ? `<a class="release-title" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a>` : `<strong class="release-title">${esc(r.title)}</strong>`}
+        <div class="release-details"><span>${esc(age(r.published))}</span><span>${esc(bytes(r.size))}</span><span class="seeders">↑ ${r.seeders??"—"} seeders</span>${isLithuanian(r.title)?'<span class="tag good">LT</span>':""}</div>
+      </div><div class="release-action feed-actions">${grab}
+        <button type="button" class="button" data-action="feed-copy-title" data-title="${title}" aria-label="Copy title for ${title}">${icon("copy")} Copy title</button>
+      </div></div>`;
     }).join(""):empty("No matching releases","Try another category or language filter.","spark")}</div><p class="discover-label" style="margin-top:15px">Add and monitor the title in Radarr or Sonarr before grabbing its release.</p>`;
+  }
+  async _copyFeedTitle(title) {
+    if (!title) return;
+    const copied = await copyText(this.shadowRoot, title);
+    this._notify(copied ? "Title copied." : "Could not copy the title.", !copied);
   }
   _renderDialog(){
     const d=this._dialog;
@@ -1130,6 +1143,7 @@ export class AkurrCard extends HTMLElement {
     }
     else if(a==="feed-category"){this._feedCategory=el.dataset.category;this._trackerIds.clear();this._render();}
     else if(a==="filter-toggle")this._filterOpen=!this._filterOpen;
+    else if(a==="feed-copy-title")return this._copyFeedTitle(el.dataset.title);
     else if(a==="feed-grab"){
       const row=this._visibleFeed[Number(el.dataset.index)],service=this._feedCategory==="movies"?"radarr":this._feedCategory==="tv"?"sonarr":this._animationManager;
       if(row)this._action(`feed:${row.id}`,{action:"feed_grab",category:this._feedCategory,release_id:row.id,service},`Release sent to ${service}.`);
