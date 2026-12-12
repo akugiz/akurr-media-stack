@@ -795,6 +795,55 @@ test("media details load choices and send selected seasons through the card API"
   }finally{card.disconnectedCallback();}
 });
 
+test("Discover loads movie and TV metadata independently of request options", async () => {
+  const card = await connectedCard();
+  const movie = card._serviceData("seerr").movies[0];
+  const show = card._serviceData("seerr").tv[0];
+  const details = Promise.withResolvers();
+  const requests = [];
+  const callWS = card._hass.callWS;
+  const html = () => card.shadowRoot.innerHTML;
+  card._hass.callWS = message => {
+    requests.push(message);
+    if (message.kind === "seerr_details" && message.media_id === movie.id) return details.promise;
+    return callWS(message);
+  };
+  try {
+    const opening = card._openMedia(movie);
+    assert.match(html(), /Loading title details/);
+    await card._loadOptions4k(true);
+    assert.equal(card._dialog.loading, false);
+    assert.match(html(), /Ultra HD/);
+    details.resolve({
+      genres: ["Adventure", "Science fiction"], runtime_minutes: 166, directors: ["Denis Villeneuve"],
+      certification: "15A (IE)", cast: [{name: "Actor & Actor", character: "Character <one>"}],
+    });
+    await opening;
+    assert.equal(card._dialog.is4k, true);
+    assert.match(html(), /2h 46m/);
+    assert.match(html(), /Adventure, Science fiction/);
+    assert.match(html(), /Denis Villeneuve/);
+    assert.match(html(), /15A \(IE\)/);
+    assert.match(html(), /Actor &amp; Actor/);
+    assert.match(html(), /Character &lt;one&gt;/);
+    assert.match(html(), /TMDB<\/dt><dd>8\.2\/10/);
+    assert.match(html(), /IMDb<\/dt><dd>8\.5\/10/);
+    assert.match(html(), /Rotten Tomatoes audience<\/dt><dd>94%/);
+    card._closeDialog();
+
+    card._data.permissions.request = false;
+    requests.length = 0;
+    await card._openMedia(show);
+    assert.deepEqual(requests.map(message => message.kind), ["seerr_details", "ratings"]);
+    assert.match(html(), /45–50 min per episode/);
+    assert.match(html(), /5 seasons · 62 episodes/);
+    assert.match(html(), /Bryan Cranston/);
+    assert.doesNotMatch(html(), /data-change="request-4k"/);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("Explore opens a filterable mixed grid and returns to both Discover shelves", async () => {
   const card = await connectedCard();
   card.setConfig({explore_page_size: 24});

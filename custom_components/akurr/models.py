@@ -75,6 +75,97 @@ def media_result(item, media_type=None):
     }
 
 
+def _detail_records(value):
+    return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+
+
+def _detail_text(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _detail_names(records):
+    return list(dict.fromkeys(name for entry in records if (name := _detail_text(entry.get("name")))))
+
+
+def _positive_int(value):
+    return value if type(value) is int and value > 0 else None
+
+
+def _media_score(value, maximum):
+    return value if type(value) in (float, int) and 0 <= value <= maximum else None
+
+
+def _seerr_certification(item, media_type, country):
+    ratings = item.get("contentRatings" if media_type == "tv" else "releases")
+    if not isinstance(ratings, dict):
+        return None
+    available = {}
+    for row in _detail_records(ratings.get("results")):
+        region = _detail_text(row.get("iso_3166_1")).upper()
+        rating = _detail_text(row.get("rating"))
+        if not rating and media_type == "movie":
+            rating = next((name for release in _detail_records(row.get("release_dates"))
+                           if (name := _detail_text(release.get("certification")))), "")
+        if region and rating:
+            available.setdefault(region, rating)
+    preferred = _detail_text(country).upper()
+    for region in (preferred, "US", "GB"):
+        if region in available:
+            return f"{available[region]} ({region})"
+    return None
+
+
+def seerr_details(item, media_type, country=None):
+    """Keep title metadata separate from Seerr's media and request records."""
+    credits = item.get("credits")
+    credits = credits if isinstance(credits, dict) else {}
+    cast = []
+    seen = set()
+    for person in _detail_records(credits.get("cast")):
+        name = _detail_text(person.get("name"))
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        path = _detail_text(person.get("profilePath"))
+        cast.append({
+            "name": name, "character": _detail_text(person.get("character")),
+            "portrait": public_url(f"https://image.tmdb.org/t/p/w185{path}")
+            if path.startswith("/") and not path.startswith("//") else None,
+        })
+        if len(cast) == 6:
+            break
+    details = {
+        "genres": _detail_names(_detail_records(item.get("genres"))),
+        "overview": _detail_text(item.get("overview")), "cast": cast,
+        "certification": _seerr_certification(item, media_type, country),
+        "tmdb_score": _media_score(item.get("voteAverage"), 10),
+    }
+    if media_type == "tv":
+        runtimes = item.get("episodeRunTime")
+        runtime_values = runtimes if isinstance(runtimes, list) else []
+        details.update(
+            episode_minutes=sorted({n for value in runtime_values if (n := _positive_int(value))}),
+            seasons=_positive_int(item.get("numberOfSeasons")),
+            episodes=_positive_int(item.get("numberOfEpisodes")),
+            creators=_detail_names(_detail_records(item.get("createdBy"))),
+        )
+    else:
+        details.update(
+            runtime_minutes=_positive_int(item.get("runtime")),
+            directors=_detail_names(row for row in _detail_records(credits.get("crew")) if row.get("job") == "Director"),
+        )
+    return details
+
+
+def seerr_ratings(rt, imdb=None):
+    rt = rt if isinstance(rt, dict) else {}
+    ratings = {key: value for key in ("criticsScore", "audienceScore")
+               if (value := _media_score(rt.get(key), 100)) is not None}
+    if isinstance(imdb, dict) and (value := _media_score(imdb.get("criticsScore"), 10)):
+        ratings["imdbScore"] = value
+    return ratings
+
+
 def torrent_group(row):
     state = row.get("state") or ""
     if state in ("error", "missingFiles", "unknown"):

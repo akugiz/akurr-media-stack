@@ -45,6 +45,23 @@ const demoJellyfinShows = shows.map((show, index) => {
     seasons: [1, 2].map(number => ({id: demoJellyfinId(1000 + index * 10 + number), name: `Season ${number}`, number})),
   };
 });
+const demoDiscoverDetails = new Map([
+  [693134, {
+    genres: ["Science fiction", "Adventure"], runtime_minutes: 166, directors: ["Denis Villeneuve"], certification: "PG-13 (US)",
+    cast: [
+      {name: "Timothée Chalamet", character: "Paul Atreides"}, {name: "Zendaya", character: "Chani"},
+      {name: "Rebecca Ferguson", character: "Lady Jessica"}, {name: "Javier Bardem", character: "Stilgar"},
+      {name: "Josh Brolin", character: "Gurney Halleck"}, {name: "Austin Butler", character: "Feyd-Rautha"},
+    ],
+  }],
+  [1396, {
+    genres: ["Drama", "Crime"], creators: ["Vince Gilligan"], episode_minutes: [45, 50], seasons: 5, episodes: 62,
+    certification: "TV-MA (US)", cast: [
+      {name: "Bryan Cranston", character: "Walter White"}, {name: "Aaron Paul", character: "Jesse Pinkman"},
+      {name: "Anna Gunn", character: "Skyler White"},
+    ],
+  }],
+]);
 function demoJellyfinEpisodes(show, season) {
   const episodeIdBase = Number.parseInt(show.id, 16) * 100 + season.number * 10;
   const names = show.title === "Breaking Bad" && season.number === 1 ? ["Pilot", "Cat’s in the Bag…", "…And the Bag’s in the River"] :
@@ -246,7 +263,10 @@ export function createDemoHass(){
             seasons: tv && message.media_id ? [1, 2, 3] : [],
           };
         }
-        if(message.kind==="ratings")return {criticsScore:91,audienceScore:94};
+        if (message.kind === "seerr_details") return structuredClone(demoDiscoverDetails.get(message.media_id) || {});
+        if (message.kind === "ratings") return {
+          criticsScore: 91, audienceScore: 94, ...(message.media_id === 693134 ? {imdbScore: 8.5} : {}),
+        };
         if(message.kind==="episodes")return structuredClone(demoEpisodes);
         if (message.kind === "radarr_replacement_imports") {
           const item = demoReplacementImports.get(message.media_id);

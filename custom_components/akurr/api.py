@@ -13,7 +13,7 @@ from aiohttp import ClientError
 
 from . import jellyfin_library
 from .const import VERSION
-from .models import media_result
+from .models import media_result, seerr_details, seerr_ratings
 from .playback import HISTORY_LIMIT, history_rows, session_row
 
 # Seerr's Admin, Manage Requests and Advanced Requests permission bits.
@@ -227,10 +227,35 @@ class SeerrClient(JsonClient):
                 if isinstance(raw, dict) and type(raw.get("id")) is int and (item := media_result(raw, media_type))]
         return {"results": rows, "total_pages": min(total_pages, 500)}
 
+    async def _title_data(self, media_type: str, media_id: int):
+        data = await self.request("GET", f"{media_type}/{media_id}")
+        if not isinstance(data, dict):
+            raise MediaError("Seerr returned invalid title details.")
+        return data
+
+    async def title_details(self, media_type: str, media_id: int, country=None):
+        return seerr_details(await self._title_data(media_type, media_id), media_type, country)
+
+    async def title_ratings(self, media_type: str, media_id: int):
+        path = f"{media_type}/{media_id}/ratings"
+        if media_type == "movie":
+            try:
+                combined = await self.request("GET", path + "combined", timeout=10)
+            except MediaError:
+                combined = None
+            if isinstance(combined, dict) and (ratings := seerr_ratings(combined.get("rt"), combined.get("imdb"))):
+                return ratings
+        try:
+            return seerr_ratings(await self.request("GET", path, timeout=10))
+        except MediaError as err:
+            if err.status != 404:
+                raise
+            return {}
+
     async def request_options(self, media_type: str, media_id: int | None = None, is_4k=False):
         seasons = []
         if media_type == "tv" and media_id is not None:
-            show = await self.request("GET", f"tv/{media_id}")
+            show = await self._title_data("tv", media_id)
             info = show.get("mediaInfo") or {}
             key = "status4k" if is_4k else "status"
             blocked = {s["seasonNumber"] for s in info.get("seasons", []) if s.get(key) in (2, 3, 4, 5)}

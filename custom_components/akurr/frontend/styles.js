@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.29";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.30";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -26,6 +26,21 @@ ${cardAppearanceStyles}
 .movie-file-info{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:9px 14px;margin:12px 0 0}
 .movie-file-info div{min-width:0}.movie-file-info dt,.movie-file-path span{font-size:10px;color:var(--om-muted)}
 .movie-file-info dd{font-size:12px;margin:2px 0 0;overflow-wrap:anywhere}
+.discover-title-summary .detail-copy{min-width:0;overflow-wrap:anywhere}
+.discover-facts{margin-top:16px;padding-top:12px;border-top:1px solid var(--om-line)}
+.discover-ratings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px;margin:15px 0 0}
+.discover-ratings>div{min-width:0;border:1px solid var(--om-line);background:var(--om-panel);border-radius:8px;padding:8px 10px}
+.discover-ratings dt{font-size:10px;line-height:1.35;color:var(--om-muted)}
+.discover-ratings dd{margin:4px 0 0;font-size:15px;font-weight:650}
+.discover-cast{margin-top:16px}
+.discover-cast h4{margin:0 0 8px;font-size:13px;font-weight:650}
+.discover-cast ul{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;list-style:none;padding:0;margin:0}
+.discover-cast li{display:flex;align-items:center;gap:8px;min-width:0;padding:7px;border:1px solid var(--om-line);border-radius:8px;background:var(--om-panel)}
+.discover-cast img{flex:none;width:34px;height:46px;object-fit:cover;border-radius:4px}
+.discover-cast li>div{min-width:0;overflow-wrap:anywhere}
+.discover-cast strong,.discover-cast span{display:block;font-size:11px;line-height:1.35}
+.discover-cast span{margin-top:2px;font-size:10px;color:var(--om-muted)}
+@media(max-width:600px){.discover-cast ul{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .movie-file-path{display:grid;gap:4px;margin-top:12px}.movie-file-path code{font-size:11px;color:var(--om-text)}
 .file-confirm{border:1px solid var(--om-danger-border);background:var(--om-danger-bg);border-radius:8px;padding:11px;margin-top:12px}
 .file-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:11px}

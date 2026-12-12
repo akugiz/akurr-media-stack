@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.29
+    - url: /akurr/akurr-card.js?v=0.1.30
       type: module
 ```
 
@@ -132,6 +132,8 @@ In **Sonarr → Library**, open a series and select **Find releases**. Choose a 
 In **Radarr** and **Sonarr**, use **Filters** beside the library search to narrow titles by download status, monitoring, year or genre. Sort by title, release year or recently added. The choices combine with the title search and are saved separately for movies and TV while you use the card.
 
 In **Discover**, movie posters and details show **Downloaded** when Radarr has imported a file or Seerr reports the movie available. **In progress** shows the percentage available from Radarr's queue. The badges update with the card's live Radarr data.
+
+Open any title in **Discover** for genres, runtime, age rating, director or creators, and up to six cast members with their roles and portraits where available. TV shows can include episode length and the number of seasons and episodes. The details label TMDB, Rotten Tomatoes critics and audience, and IMDb movie scores separately when Seerr provides them.
 
 Select **Explore** on either popular shelf to browse a grid of Seerr's popular titles. Choose **All** to mix movies and TV shows, or use the separate media tabs. **Filters** opens status, year and sort options. Select **Back to Discover** to return to both popular shelves.
 

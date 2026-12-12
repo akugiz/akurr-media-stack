@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.30
+
+- Add runtime, genres, cast, credits, age ratings, and separate rating sources to Discover title details.
+
 ## 0.1.29
 
 - Load more Seerr titles in Discover Explore and let each card choose the page size and maximum number of pages.

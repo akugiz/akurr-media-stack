@@ -1,4 +1,4 @@
-import {empty, esc} from "./helpers.js?v=0.1.29";
+import {empty, esc, eta, poster, safeUrl} from "./helpers.js?v=0.1.30";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {
@@ -99,4 +99,50 @@ export function renderExplore({type, filters, filtersOpen, catalogues, page: req
     <p id="explore-results" class="discover-label explore-count" role="status" tabindex="-1">${start + 1}–${end} of ${total} popular ${total === 1 ? "title" : "titles"}</p>
     <div class="library-grid">${rows.slice(start, end).map(({row, source, index}) => tile(row, source, index, type === "all")).join("")}</div>
     ${pager}`;
+}
+
+export function renderDiscoverDetails(dialog, {label, tone}) {
+  const {row, details = {}, ratings = {}} = dialog;
+  const tv = row.media_type === "tv";
+  const episodeMinutes = details.episode_minutes || [];
+  const episodeRange = episodeMinutes.length > 1 ? `${episodeMinutes[0]}–${episodeMinutes.at(-1)}` : episodeMinutes[0];
+  const runtime = tv
+    ? episodeRange && `${episodeRange} min per episode`
+    : details.runtime_minutes && eta(details.runtime_minutes * 60);
+  const facts = [row.year, tv ? "TV series" : "Movie", runtime, details.certification].filter(Boolean);
+  const seriesLength = [
+    details.seasons && `${details.seasons} ${details.seasons === 1 ? "season" : "seasons"}`,
+    details.episodes && `${details.episodes} ${details.episodes === 1 ? "episode" : "episodes"}`,
+  ].filter(Boolean).join(" · ");
+  const info = [
+    ["Genres", details.genres?.join(", ")],
+    [tv ? "Created by" : "Directed by", (tv ? details.creators : details.directors)?.join(", ")],
+    ["Series length", seriesLength],
+  ].filter(([, value]) => value);
+  const tmdb = Number(details.tmdb_score || row.rating);
+  const scores = [
+    ["TMDB", 0 < tmdb && tmdb <= 10 && `${tmdb.toFixed(1)}/10`],
+    ["IMDb", Number.isFinite(ratings.imdbScore) && `${ratings.imdbScore.toFixed(1)}/10`],
+    ["Rotten Tomatoes critics", Number.isFinite(ratings.criticsScore) && `${Math.round(ratings.criticsScore)}%`],
+    ["Rotten Tomatoes audience", Number.isFinite(ratings.audienceScore) && `${Math.round(ratings.audienceScore)}%`],
+  ].filter(([, value]) => value);
+  const cast = details.cast || [];
+  return `<section class="discover-details" data-live-key="discover-details" aria-label="Title details">
+    <div class="media-detail discover-title-summary">${poster(row)}<div class="detail-copy">
+      <h3>${esc(row.title)}</h3>
+      <div class="detail-meta">${facts.map(value => `<span>${esc(value)}</span>`).join("")}<span class="tag ${tone}">${esc(label)}</span></div>
+      <p>${esc(details.overview || row.overview || "No overview available.")}</p>
+    </div></div>
+    ${dialog.detailsLoading ? '<p class="discover-label" role="status">Loading title details…</p>' :
+      dialog.detailsError ? '<p class="discover-label" role="status">Extra title details are unavailable.</p>' : ""}
+    ${info.length ? `<dl class="movie-file-info discover-facts">${info.map(([name, value]) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
+    ${scores.length ? `<dl class="discover-ratings" aria-label="Ratings">${scores.map(([name, value]) =>
+      `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
+    ${cast.length ? `<section class="discover-cast" aria-label="Cast"><h4>Cast</h4>
+      <ul>${cast.map(({name, character, portrait}) => {
+        const image = safeUrl(portrait);
+        return `<li>${image ? `<img src="${esc(image)}" alt="" width="34" height="46" loading="lazy" referrerpolicy="no-referrer">` : ""}
+          <div><strong>${esc(name)}</strong>${character ? `<span>${esc(character)}</span>` : ""}</div></li>`;
+      }).join("")}</ul></section>` : ""}
+  </section>`;
 }

@@ -92,7 +92,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
     vol.Required("kind"): vol.In((
-        "library", "movie_files", "radarr_replacement_imports", "search", "seerr_explore", "episodes", "releases", "request_options", "ratings",
+        "library", "movie_files", "radarr_replacement_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
         "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
     )),
@@ -200,6 +200,9 @@ async def ws_data(hass, connection, msg):
                       "results": [item for raw in data.get("results", []) if (item := media_result(raw))]}
         elif kind == "seerr_explore":
             result = await coordinator.seerr_explore(msg["media_type"], msg["explore_limit"])
+        elif kind == "seerr_details":
+            country = getattr(getattr(hass, "config", None), "country", None)
+            result = await coordinator.client("seerr").title_details(msg["media_type"], msg["media_id"], country)
         elif kind == "releases":
             result = await coordinator.selections.search(
                 coordinator.client(msg["service"]), msg.get("media_id"),
@@ -211,14 +214,7 @@ async def ws_data(hass, connection, msg):
                 raise MediaError("Ask an administrator to add you to Akurr's allowed requesters.")
             result = await coordinator.client("seerr").request_options(msg["media_type"], msg.get("media_id"), msg["is_4k"])
         else:
-            try:
-                data = await coordinator.client("seerr").request("GET", f"{msg['media_type']}/{msg['media_id']}/ratings")
-                result = {key: data[key] for key in ("criticsScore", "audienceScore")
-                          if type(data.get(key)) in (int, float) and 0 <= data[key] <= 100}
-            except MediaError as err:
-                if err.status != 404:
-                    raise
-                result = {}
+            result = await coordinator.client("seerr").title_ratings(msg["media_type"], msg["media_id"])
         connection.send_result(msg["id"], result)
     except (MediaError, KeyError, TypeError, ValueError) as err:
         connection.send_error(msg["id"], "media_error", str(err) if isinstance(err, MediaError) else "The service returned unexpected data or a required field is missing.")

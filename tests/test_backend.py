@@ -279,6 +279,21 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertNotIn("secret", result)
 
+    async def test_seerr_movie_ratings_support_combined_scores_and_older_servers(self):
+        session = Session(
+            Response({"rt": {"criticsScore": 82, "audienceScore": 0, "private": "secret"},
+                      "imdb": {"criticsScore": 7.6, "criticsScoreCount": 150}}),
+            Response(status=404),
+            Response({"criticsScore": 67, "audienceScore": -1}),
+            Response({"audienceScore": 88}),
+        )
+        client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})
+        self.assertEqual(await client.title_ratings("movie", 42), {"criticsScore": 82, "audienceScore": 0, "imdbScore": 7.6})
+        self.assertEqual(await client.title_ratings("movie", 43), {"criticsScore": 67})
+        self.assertEqual(await client.title_ratings("tv", 44), {"audienceScore": 88})
+        self.assertEqual([url.split("/api/v1/", 1)[1] for _, url, _ in session.calls],
+                         ["movie/42/ratingscombined", "movie/43/ratingscombined", "movie/43/ratings", "tv/44/ratings"])
+
     async def test_seerr_editor_loads_default_tv_destination_without_a_series_id(self):
         session = Session(
             Response([{"id": 0, "is4k": True, "isDefault": True}, {"id": 2, "is4k": False, "isDefault": True}]),
@@ -1013,6 +1028,54 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(COMMANDS.ws_data(hass, conn, msg), COMMANDS.ws_data(hass, conn, {**msg, "id": 2}))
         self.assertEqual(calls, ["sessions"])
         self.assertEqual(results, [(1, [{"title": "Live stream"}]), (2, [{"title": "Live stream"}])])
+
+    async def test_discover_details_are_available_to_viewers_and_only_return_title_metadata(self):
+        session = Session(
+            Response({
+                "runtime": 108, "overview": "Full synopsis", "voteAverage": 7.4,
+                "genres": [{"name": "Drama"}, {"name": "Thriller"}, {"name": "Drama"}],
+                "credits": {
+                    "cast": [None, {"name": "Actor", "character": "Role", "profilePath": "/portrait.jpg"},
+                             {"name": "Actor", "character": "Duplicate"},
+                             {"name": "Another actor", "profilePath": "//private.test/profile.jpg"}],
+                    "crew": [{"job": "Director", "name": "Director Name"}, {"job": "Editor", "name": "Editor Name"}],
+                },
+                "releases": {"results": [
+                    {"iso_3166_1": "US", "rating": "PG-13"},
+                    {"iso_3166_1": "IE", "release_dates": [{"certification": "15A"}]},
+                ]},
+                "mediaInfo": {"requests": [{"requestedBy": {"jellyfinAuthToken": "private-token"}}]},
+            }),
+            Response({
+                "episodeRunTime": [48, 42, 48, 0, None], "numberOfSeasons": 2, "numberOfEpisodes": 16,
+                "createdBy": [{"name": "Creator"}], "genres": [{"name": "Comedy"}],
+                "contentRatings": {"results": [{"iso_3166_1": "US", "rating": "TV-14"}]},
+            }),
+        )
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.clients = {"seerr": SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})}
+        hass = SimpleNamespace(config=SimpleNamespace(country="IE"), data={"akurr": {"entry-1": coordinator}})
+        errors, results = [], []
+        connection = SimpleNamespace(user=SimpleNamespace(id="viewer", is_admin=False, is_active=True),
+                                     send_error=lambda *args: errors.append(args), send_result=lambda *args: results.append(args))
+        message = {"id": 1, "kind": "seerr_details", "entry_id": "entry-1", "media_type": "movie", "media_id": 42}
+        await COMMANDS.ws_data(hass, connection, message)
+        await COMMANDS.ws_data(hass, connection, {**message, "id": 2, "media_type": "tv", "media_id": 43})
+        self.assertEqual(errors, [])
+        movie, show = (detail for _, detail in results)
+        self.assertEqual(movie["runtime_minutes"], 108)
+        self.assertEqual(movie["genres"], ["Drama", "Thriller"])
+        self.assertEqual(movie["directors"], ["Director Name"])
+        self.assertEqual(movie["cast"], [
+            {"name": "Actor", "character": "Role", "portrait": "https://image.tmdb.org/t/p/w185/portrait.jpg"},
+            {"name": "Another actor", "character": "", "portrait": None},
+        ])
+        self.assertEqual(movie["certification"], "15A (IE)")
+        self.assertNotIn("private-token", json.dumps(movie))
+        self.assertEqual((show["episode_minutes"], show["seasons"], show["episodes"]), ([42, 48], 2, 16))
+        self.assertEqual(show["creators"], ["Creator"])
+        self.assertEqual(show["certification"], "TV-14 (US)")
+        self.assertEqual([url.split("/api/v1/", 1)[1] for _, url, _ in session.calls], ["movie/42", "tv/43"])
 
     async def test_seerr_explore_reuses_cached_pages_and_reads_past_the_shelf(self):
         def film(media_id):
