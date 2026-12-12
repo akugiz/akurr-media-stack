@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+from pathlib import PurePosixPath, PureWindowsPath
 import secrets
 from time import monotonic
 
@@ -52,13 +53,48 @@ async def activity(client, *, with_movie_progress=False):
     return {"queue": queue, "history": history}
 
 
-async def library(client):
-    is_tv = client.service == "sonarr"
-    records = await client.request("GET", "series" if is_tv else "movie")
+async def library_records(client):
+    records = await client.request("GET", "series" if client.service == "sonarr" else "movie")
     if not isinstance(records, list):
         raise MediaError("The manager returned an invalid library.")
+    return records
+
+
+def _library_path(value):
+    if not isinstance(value, str) or not value:
+        return None
+    windows = PureWindowsPath(value)
+    if windows.is_absolute():
+        return windows
+    posix = PurePosixPath(value)
+    return posix if posix.is_absolute() else None
+
+
+async def library_root_folders(client):
+    try:
+        records = await client.request("GET", "rootfolder")
+    except MediaError:
+        return []  # Browsing the library still works if folders are unavailable.
+    if not isinstance(records, list):
+        return []
+    return [row["path"] for row in records if isinstance(row, dict) and _library_path(row.get("path"))]
+
+
+def library_details(records, service, folders):
+    is_tv = service == "sonarr"
+    roots = {_library_path(folder): folder for folder in folders}
+    # Use the most specific configured root for the actual title path.
+    configured_roots = sorted(roots, key=lambda root: len(root.parts), reverse=True)
     rows = []
     for media in records:
+        path = _library_path(media.get("path"))
+        root = next((
+            folder for folder in configured_roots
+            if isinstance(folder, type(path)) and path.is_relative_to(folder)
+        ), None)
+        if root is None:
+            root = _library_path(media.get("rootFolderPath"))
+        root_folder = roots.setdefault(root, str(root)) if root else ""
         stats = media.get("statistics") or {}
         genres = media.get("genres")
         has_file = stats.get("episodeFileCount", 0) > 0 if is_tv else bool(media.get("hasFile"))
@@ -72,7 +108,7 @@ async def library(client):
         rows.append({
             "id": media.get("id"), "tmdb_id": media.get("tmdbId"),
             "title": media.get("title") or "Unknown title", "year": media.get("year"),
-            "added": media.get("added"),
+            "added": media.get("added"), "root_folder": root_folder,
             "genres": [genre.strip() for genre in genres if isinstance(genre, str) and genre.strip()] if isinstance(genres, list) else [],
             "poster": poster_url(media), "overview": media.get("overview") or "", "category": category,
             "monitored": monitored, "has_file": has_file, "missing_episodes": missing,
@@ -80,7 +116,14 @@ async def library(client):
             "total_episodes": stats.get("episodeCount") if is_tv else None,
             "size": stats.get("sizeOnDisk") if is_tv else media.get("sizeOnDisk"),
         })
-    return sorted(rows, key=lambda row: row["title"].casefold())
+    return {
+        "rows": sorted(rows, key=lambda row: row["title"].casefold()),
+        "root_folders": sorted(roots.values(), key=str.casefold),
+    }
+
+
+async def library(client):
+    return library_details(await library_records(client), client.service, [])["rows"]
 
 
 async def episodes(client, series_id):

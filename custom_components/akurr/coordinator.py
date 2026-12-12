@@ -178,4 +178,16 @@ class AkurrCoordinator(DataUpdateCoordinator):
         })
 
     async def library(self, name, *, force=False):
-        return await self.cached(f"{name}/library", 0 if force else 120, lambda: manager.library(self.client(name)))
+        return (await self.library_details(name, force=force))["rows"]
+
+    async def library_details(self, name, *, force=False):
+        client = self.client(name)
+
+        async def read():
+            records, roots = await asyncio.gather(
+                manager.library_records(client),
+                self.cached(f"{name}/root_folders", 120, lambda: manager.library_root_folders(client)),
+            )
+            return manager.library_details(records, client.service, roots)
+
+        return await self.cached(f"{name}/library", 0 if force else 120, read)

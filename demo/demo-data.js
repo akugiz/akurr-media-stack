@@ -93,9 +93,13 @@ const feedMovies=movies.map((m,i)=>({...m,id:String(i+1).repeat(64),title:`${m.t
 const feedTv=shows.map((s,i)=>({...s,id:String(i+1).repeat(64),title:`${s.title}.S01E0${i+1}.1080p.WEB-DL.LT-EN`,seeders:30+i*5,size:2*GiB,published:now/1000-i*3600,tracker_ids:[79]}));
 const movieGenres = [["Science Fiction", "Adventure"], ["Science Fiction", "Drama"], ["Animation", "Adventure"], ["Drama", "Thriller"], ["Science Fiction", "Drama"], ["Drama", "History"], ["Action", "Crime"], ["Action", "Adventure"]];
 const seriesGenres = [["Crime", "Drama"], ["Drama", "Adventure"], ["Animation", "Comedy"], ["Comedy"], ["Comedy"], ["Drama", "Science Fiction"]];
+const demoManagerFolders = {
+  radarr: ["/data/media/movies", "/data/media/lithuanian_movies"],
+  sonarr: ["/data/media/tv", "/data/media/animation"],
+};
 export const demoLibraries={
-  radarr:movies.map((m,i)=>({...m,id:i+1,tmdb_id:m.id,added:ago(i*720),genres:movieGenres[i],has_file:[1,3,6].includes(i),monitored:i!==4,category:[1,3,6].includes(i)?"downloaded":i===4?"optional":i===7?"unreleased":"missing",size:8*GiB})),
-  sonarr:shows.map((s,i)=>({...s,id:i+1,added:ago(i*720),genres:seriesGenres[i],has_file:true,monitored:true,category:i===0?"downloaded":"missing",episodes:i===0?62:12,total_episodes:i===0?62:24,missing_episodes:i===0?0:12,size:40*GiB})),
+  radarr:movies.map((m,i)=>({...m,id:i+1,tmdb_id:m.id,added:ago(i*720),genres:movieGenres[i],root_folder:demoManagerFolders.radarr[i === 2 ? 1 : 0],has_file:[1,3,6].includes(i),monitored:i!==4,category:[1,3,6].includes(i)?"downloaded":i===4?"optional":i===7?"unreleased":"missing",size:8*GiB})),
+  sonarr:shows.map((s,i)=>({...s,id:i+1,added:ago(i*720),genres:seriesGenres[i],root_folder:demoManagerFolders.sonarr[i === 2 ? 1 : 0],has_file:true,monitored:true,category:i===0?"downloaded":"missing",episodes:i===0?62:12,total_episodes:i===0?62:24,missing_episodes:i===0?0:12,size:40*GiB})),
 };
 const demoReleases=[
   {title:"1080p.WEB-DL.DDP5.1.H264-LT.EN",indexer:"Torrent.ai",quality:"WEB-1080p",size:4.7*GiB,seeders:85,protocol:"torrent",rejected:false,token:"demo-accepted-release-token-01"},
@@ -249,6 +253,13 @@ export function createDemoHass(){
           return state.services.jellystat.data.sessions.map(row => ({...row, position: Math.min(row.duration, row.position + elapsed)}));
         }
         if(message.kind==="library")return structuredClone(libraries[message.service]);
+        if (message.kind === "library_details") {
+          return structuredClone({rows: libraries[message.service], root_folders: demoManagerFolders[message.service]});
+        }
+        if (message.kind === "library_options") {
+          const genres = [...new Set(libraries[message.service].flatMap(row => row.genres))].sort();
+          return structuredClone({root_folders: demoManagerFolders[message.service], genres});
+        }
         if(message.kind==="movie_files")return structuredClone(demoMovieFiles.get(message.media_id) || []);
         if(message.kind==="search")return {page:1,total_pages:1,results:structuredClone([...movies,...shows].filter(m=>m.title.toLowerCase().includes(message.query.toLowerCase())))};
         if (message.kind === "seerr_explore") return structuredClone(

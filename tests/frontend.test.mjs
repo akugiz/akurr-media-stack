@@ -740,6 +740,77 @@ test("movie and TV filters combine with the title search and keep separate selec
   }
 });
 
+test("manager category shortcuts open the library and filter the current view", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const titles = () => card._visibleLibrary.map(row => row.title);
+  try {
+    await Promise.all([card._loadLibrary("radarr"), card._loadLibrary("sonarr")]);
+    card._nav("radarr");
+    assert.match(card.shadowRoot.innerHTML, /Library view[\s\S]*Movie categories[\s\S]*Lithuanian movies[\s\S]*Download queue/);
+    await click("manager-category", {category: "1"});
+    assert.equal(card._managerTabs.radarr, "library");
+    assert.deepEqual(titles(), ["The Wild Robot"]);
+    assert.match(card.shadowRoot.innerHTML, /data-category="1" aria-pressed="true"/);
+
+    click("manager-tab", {tab: "missing"});
+    assert.deepEqual(titles(), ["The Wild Robot"]);
+    card._input({target: {dataset: {input: "library-query"}, value: "Dune"}});
+    assert.deepEqual(titles(), []);
+    await click("manager-category", {category: "all"});
+    assert.equal(card._managerTabs.radarr, "missing");
+    assert.deepEqual(titles(), ["Dune: Part Two"]);
+
+    card.setConfig({...card._config, radarr_categories: [
+      {name: "Lithuanian adventure", root_folder: "/data/media/lithuanian_movies", genre: "Adventure"},
+      {name: "Lithuanian drama", root_folder: "/data/media/lithuanian_movies", genre: "Drama"},
+    ]});
+    card._input({target: {dataset: {input: "library-query"}, value: ""}});
+    await click("manager-category", {category: "1"});
+    assert.deepEqual(titles(), []);
+    await click("manager-category", {category: "0"});
+    assert.deepEqual(titles(), ["The Wild Robot"]);
+
+    card._nav("sonarr");
+    assert.match(card.shadowRoot.innerHTML, /TV show categories[\s\S]*Animation/);
+    await click("manager-category", {category: "1"});
+    assert.deepEqual(titles(), ["The Simpsons"]);
+    card._nav("radarr");
+    assert.deepEqual(titles(), ["The Wild Robot"]);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("the editor stores independent Radarr and Sonarr shortcuts", async () => {
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig({title: "Akurr"});
+  editor.hass = createDemoHass();
+  await editor._load();
+  let saved;
+  editor.dispatchEvent = event => { saved = event.detail.config; };
+  const change = (categoryConfig, categoryIndex, categoryField, value) =>
+    editor._change({target: {dataset: {categoryConfig, categoryIndex, categoryField}, value}});
+
+  assert.match(editor.shadowRoot.innerHTML, /Radarr library categories[\s\S]*Sonarr library categories/);
+  editor._editCategories("customize", undefined, "radarr_categories");
+  assert.deepEqual(saved.radarr_categories.map(category => category.root_folder),
+    ["/data/media/movies", "/data/media/lithuanian_movies"]);
+  change("radarr_categories", "1", "name", "LT Movies");
+  editor._editCategories("up", 1, "radarr_categories");
+
+  editor._editCategories("add", undefined, "sonarr_categories");
+  change("sonarr_categories", "2", "name", "Comedies");
+  change("sonarr_categories", "2", "genre", "Comedy");
+  editor._editCategories("remove", 0, "sonarr_categories");
+  assert.deepEqual(saved.sonarr_categories.map(category => category.name), ["Animation", "Comedies"]);
+  assert.equal(saved.sonarr_categories[1].genre, "Comedy");
+  assert.equal(saved.radarr_categories[0].name, "LT Movies");
+
+  editor._editCategories("reset", undefined, "sonarr_categories");
+  assert.equal(saved.sonarr_categories, undefined);
+  assert.equal(saved.jellyfin_categories, undefined);
+  assert.equal(saved.radarr_categories[0].name, "LT Movies");
+});
+
 test("year and added-date sorting handles older library data without reordering cached rows", () => {
   const rows = [
     {title: "A title without dates"},

@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.37
+    - url: /akurr/akurr-card.js?v=0.1.38
       type: module
 ```
 
@@ -135,7 +135,11 @@ Use **Grab & replace** on a release to review and replace the queued download. A
 
 In **Sonarr → Library**, open a series and select **Find releases**. Choose a season, then use **Search full season** for season packs or **Search episode** beside an episode. **Release type** lets you see other results from Sonarr, and the seeder sort and indexer filters work for both searches.
 
-In **Radarr** and **Sonarr**, use **Filters** beside the library search to narrow titles by download status, monitoring, year or genre. Sort by title, release year or recently added. The choices combine with the title search and are saved separately for movies and TV while you use the card.
+In **Radarr** and **Sonarr**, the row below **Activity**, **Library**, and **Missing** shows shortcuts for the service's configured root folders. Select a shortcut from Activity to open the filtered Library. In Missing, Unmonitored, or Upcoming, shortcuts filter the current view.
+
+Open **Edit card → Radarr library categories** or **Sonarr library categories** to add, rename, reorder, or remove shortcuts. A shortcut can use a folder, a genre, or both. **Use automatic categories** restores the root folder shortcuts.
+
+Use **Filters** beside the library search to narrow titles by folder, download status, monitoring, year, or genre. Sort by title, release year, or recently added. The choices combine with the title search and are saved separately for movies and TV while you use the card.
 
 In **Discover**, movie posters and details show **Downloaded** when Radarr has imported a file or Seerr reports the movie available. **In progress** shows the percentage available from Radarr's queue. The badges update with the card's live Radarr data.
 
