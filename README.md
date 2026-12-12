@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.41
+    - url: /akurr/akurr-card.js?v=0.1.42
       type: module
 ```
 
@@ -96,11 +96,14 @@ Administrators can browse the library by default. Choose **Allowed library viewe
 
 In **Edit card → Jellyfin → Continue Watching**, choose the Jellyfin profile you use on the TV. Home Assistant administrators can see its in-progress movies and episodes on **Overview** and **Jellyfin**. Open a title and select **Resume on TV** to start from its saved position. A series can also show **Play next episode** for the selected profile.
 
-**Now playing on TV** appears above **Continue Watching** on the Jellyfin tab while the selected TV is playing. The panel shows the Jellyfin cover alongside the title when artwork is available. The same controls are available in the active title's details dialog. Pause or resume playback, or use the timeline to seek when the TV app supports it. While an episode is playing, use **Previous episode** and **Next episode** to start a neighboring available episode. The controls follow Jellyfin's episode order, including across seasons. Drag the thumb or click the timeline to choose a time, or use the skip buttons for shorter jumps. The panel shows play method, video and audio formats, bitrate, and transcoding details reported by Jellyfin.
+**Now playing** appears above **Continue Watching** when the selected TV is playing. The same remote is available in the active title's details dialog.
 
-**TV volume** has **−** and **+** buttons for small adjustments alongside the slider and mute control when supported. It uses the LG TV selected in **Edit card → Jellyfin → Play on TV**. Choose **TV volume device** there to use a different Home Assistant media player, such as a soundbar.
+- Tap the centre button to pause or resume. The curved arrows skip by the number of seconds inside them. Drag the timeline to seek when the TV app supports it.
+- For TV shows, the outer **Previous** and **Next** buttons play the adjacent available episode, including across seasons. On phones, look for the triangle and vertical bar at either end of the row.
+- Tap the speaker to mute or unmute. The volume slider and **−** and **+** controls appear when supported. On phones, volume sits below playback.
+- Tap the TV name or playback method to expand **Stream details** for the Jellyfin user, app, video and audio formats, bitrate and transcode reasons when available.
 
-Set **Skip back (seconds)** and **Skip forward (seconds)** in **Edit card → Jellyfin → Play on TV**. They default to 10 seconds back and 30 seconds forward. The desktop library player uses a compact panel. The **Direct Play** badge and green accents on direct video and audio help identify how the TV is playing each stream.
+Configure the remote under **Edit card → Jellyfin → Play on TV**. The volume controls use the selected LG TV by default. Choose **TV volume device** to control a different Home Assistant media player, such as a soundbar. **Skip back (seconds)** and **Skip forward (seconds)** default to 10 seconds back and 30 seconds forward.
 
 ## Phone notifications
 

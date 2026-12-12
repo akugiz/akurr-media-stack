@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.42
+
+- Simplify the Jellyfin TV remote with one row of playback controls, a timeline with elapsed and total time, and separate volume controls on phones.
+- Keep the TV and playback method visible. Expand Stream details to see video, audio and transcoding information.
+
 ## 0.1.41
 
 - Add previous and next episode controls to Jellyfin TV playback.

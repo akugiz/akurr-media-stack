@@ -4,6 +4,7 @@ import {esc,safeUrl,bytes,eta,percent,isLithuanian,feedMediaTitle,copyText,media
 import {releaseIndexers, renderReleases, visibleReleases} from "../custom_components/akurr/frontend/library-dialogs.js";
 import {filterLibraryRows} from "../custom_components/akurr/frontend/library-filters.js";
 import {ratingProviderLinks} from "../custom_components/akurr/frontend/rating-providers.js";
+import {renderTvPlayback} from "../custom_components/akurr/frontend/playback-view.js";
 import {createDemoHass} from "../demo/demo-data.js";
 
 test("titles are escaped before entering HTML",()=>{
@@ -418,6 +419,96 @@ test("Jellyfin collapses filters and orders the filtered library with a separate
   }
 });
 
+test("the TV remote keeps the title and controls outside the collapsed stream details", () => {
+  const tv = {
+    id: "session", item_id: "movie", title: "Movie & more", paused: true, can_seek: true,
+    device: "Living room TV", user: "Viewer", client: "Jellyfin for webOS", method: "Direct Play",
+    position: 180, duration: 720, video: {mode: "direct", source: {codec: "h264", height: 1080}},
+  };
+  const markup = renderTvPlayback(tv, {showCover: true, volume: {level: 4, set: true, muted: false}});
+  const [player, info] = markup.split('<details class="tv-details"');
+  assert.match(player, /Movie &amp; more/);
+  assert.match(player, /Paused/);
+  assert.match(player, /data-control="resume"[^>]+aria-label="Resume"/);
+  assert.match(player, /aria-valuetext="3:00 of 12:00"[^>]+--tv-fill:25%/);
+  assert.match(player, /data-change="tv-volume"[^>]+--tv-fill:4%/);
+  assert.match(player, /aria-label="Mute"/);
+  assert.doesNotMatch(player, /previous_episode|next_episode|H264|Viewer|webOS/);
+  assert.match(info, /^[^>]*data-preserve-open>/);
+  assert.doesNotMatch(info.split(">")[0], /\sopen\b/);
+  assert.match(info, /<summary[^>]*>[\s\S]+Living room TV[\s\S]+Direct Play[\s\S]+Stream details[\s\S]*<\/summary>/);
+  assert.match(info, /Viewer · Jellyfin for webOS[\s\S]*H264 · 1080p/);
+});
+
+test("episode controls flank the skips and play button, including with missing TV capabilities", () => {
+  const tv = {id: "tv", title: "Series", series_id: "show", episode: "S01E01", position: 0, duration: 3600};
+  const markup = renderTvPlayback(tv, {
+    episodeChoices: {next: {title: 'A "special" episode'}}, skipBack: 1, skipForward: 120,
+    volume: {muted: true, error: "Could not unmute"},
+  });
+  assert.deepEqual([...markup.matchAll(/data-control="([^"]+)"/g)].map(match => match[1]),
+    ["previous_episode", "skip_back", "pause", "skip_forward", "next_episode", "volume_mute"]);
+  assert.match(markup, /aria-label="Previous episode"[^>]+disabled/);
+  assert.match(markup, /aria-label="Next episode"[^>]+title="A &quot;special&quot; episode"/);
+  assert.match(markup, /aria-label="Skip back 1 second" disabled/);
+  assert.match(markup, /aria-label="Skip forward 120 seconds" disabled/);
+  assert.match(markup, /role="progressbar"/);
+  assert.match(markup, /aria-label="Unmute"/);
+  assert.match(markup, /role="alert">Could not unmute/);
+  assert.doesNotMatch(markup, /<details|data-change="tv-seek"|data-change="tv-volume"|playback-cover/);
+  const sparse = renderTvPlayback({title: "Stream", device: "Bedroom TV"}, {});
+  assert.doesNotMatch(sparse, /<details|data-action="tv-volume"|NaN|undefined|tv-timeline/);
+  assert.match(sparse, /Bedroom TV/);
+});
+
+test("the TV remote fits narrow cards and keeps play centred with volume on either layout", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const remote = renderTvPlayback({
+    title: "Test show", episode: "S01E01 · Pilot", series_id: "series", device: "Living room TV",
+    duration: 7200, position: 1800, can_seek: true, client: "Jellyfin", method: "Direct Play",
+    video: {mode: "direct", source: {codec: "hevc", height: 1080}},
+  }, {showCover: true, volume: {level: 4, muted: false, set: true}});
+  // Measure the production HTML and container queries in an isolated shadow root.
+  const page = `<!doctype html><div id="host"></div><script>
+    const host = document.getElementById("host");
+    const root = host.attachShadow({mode:"open"});
+    root.innerHTML = ${JSON.stringify(`<style>${styles}</style><div class="tv-playback">${remote}</div>`)};
+    const get = selector => root.querySelector(selector);
+    const rect = selector => get(selector).getBoundingClientRect();
+    const results = [248, 280, 340, 460, 598, 610, 710, 860].map(width => {
+      host.style.width = width + "px";
+      const panel = rect(".tv-player");
+      const play = rect(".tv-play");
+      const volume = rect(".tv-volume");
+      const buttons = [...root.querySelectorAll(".tv-transport button")].map(b => b.getBoundingClientRect());
+      const info = get("details");
+      const closed = rect(".tv-diagnostics").height === 0;
+      get("summary").click();
+      const expanded = info.open && rect(".tv-diagnostics").height > 0;
+      const fits = get(".tv-player").scrollWidth <= panel.width && buttons.every((b, i) =>
+        b.width >= 40 && b.height >= 44 && (!i || b.left >= buttons[i-1].right));
+      info.open = false;
+      return {width, height:panel.height, fits, expanded, closed,
+        centred:Math.abs(play.left + play.width/2 - panel.left - panel.width/2) < 1,
+        volumeFits:rect(".tv-volume input").width >= 40 &&
+          (width < 600 ? volume.top >= play.bottom : volume.bottom <= rect(".tv-timeline").top)};
+    });
+    document.body.textContent = JSON.stringify(results);
+  </script>`;
+  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 20000});
+  const sizes = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
+  assert.equal(sizes?.length, 8);
+  for (const size of sizes) {
+    t.diagnostic(`Remote ${size.width} × ${size.height}`);
+    assert.ok(size.fits && size.centred && size.volumeFits && size.closed && size.expanded, JSON.stringify(size));
+  }
+});
+
 test("the library and movie dialog show the live TV remote with seeking and volume", async () => {
   const card = await connectedCard();
   const callWS = card._hass.callWS;
@@ -469,7 +560,7 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     };
     await refresh();
     const markup = card.shadowRoot.innerHTML;
-    for (const label of [/Now playing on TV/, /Transcoding/, /DTS.*AAC/, /124 fps/, /1:12<\/span> \/ 1:30:00/,
+    for (const label of [/Now playing on TV/, /Transcoding/, /DTS.*AAC/, /124 fps/, /data-tv-range-value>1:12<\/span>[\s\S]*?<span>1:30:00<\/span>/,
       /Skip back 10 seconds/, /Skip forward 30 seconds/, /data-control="pause"/, /data-change="tv-seek"/,
       /data-change="tv-volume"/, /aria-label="Volume down"/, /aria-label="Volume up"/, /24%/]) assert.match(markup, label);
     assert.ok(markup.includes(`src="${coverPath}signed-poster"`));
@@ -495,10 +586,13 @@ test("the library and movie dialog show the live TV remote with seeking and volu
     await click("skip_back");
     await click("skip_forward");
     const readout = {textContent: ""};
+    const fills = {};
     const timeline = {dataset: {change: "tv-seek"}, valueAsNumber: 145, max: "5400", setAttribute() {},
+      style: {setProperty: (key, value) => { fills[key] = value; }},
       closest: () => ({querySelector: () => readout})};
     card._input({target: timeline});
     assert.equal(readout.textContent, "2:25");
+    assert.equal(fills["--tv-fill"], `${100 * 145 / 5400}%`);
     playing = {...playing, position: 74};
     await refresh();
     assert.match(card.shadowRoot.innerHTML, /value="145"/);

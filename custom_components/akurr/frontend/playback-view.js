@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.41";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.42";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -73,41 +73,46 @@ function playbackMethodTag(method) {
 
 function renderPlaybackPosition(row, seek) {
   const duration = playbackTime(row.duration);
-  const position = playbackTime(row.position);
-  const progress = row.duration > 0 && Number.isFinite(row.position) ? Math.round(percent(100 * row.position / row.duration)) : null;
-  if (seek && row.can_seek && progress !== null) {
-    const end = Math.floor(row.duration);
-    const value = Math.min(end, Math.max(0, Math.floor(seek.position ?? row.position)));
-    const time = playbackTime(value);
-    return `<div class="tv-range">
-      <input type="range" data-change="tv-seek" aria-label="Playback position" aria-valuetext="${time} of ${duration}"
-        min="0" max="${end}" step="1" value="${value}" ${seek.disabled ? "disabled" : ""}>
-      <div class="playback-meta"><span data-tv-range-value>${time}</span> / ${duration}</div>
-    </div>`;
+  const timed = row.duration > 0 && Number.isFinite(row.position);
+  const end = timed ? Math.floor(row.duration) : 0;
+  const interactive = seek && row.can_seek && end > 0;
+  const value = interactive ? Math.min(end, Math.max(0, Math.floor(seek.position ?? row.position))) : row.position;
+  const position = playbackTime(value);
+  const progress = timed ? percent(100 * value / (interactive ? end : row.duration)) : null;
+  const track = progress == null ? "" : `<div class="track" role="progressbar" aria-label="Playback progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}"><span style="width:${progress}%"></span></div>`;
+  if (!seek) {
+    return `${track}${position ? `<div class="playback-meta">${position}${duration ? ` / ${duration}` : ""}</div>` : ""}`;
   }
-  return `${progress == null ? "" : `<div class="track" role="progressbar" aria-label="Playback progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>`}
-    ${position ? `<div class="playback-meta">${position}${duration ? ` / ${duration}` : ""}</div>` : ""}`;
+  if (!position) return "";
+  const slider = interactive ? `<input type="range" data-change="tv-seek" aria-label="Playback position" aria-valuetext="${position} of ${duration}"
+    min="0" max="${end}" step="1" value="${value}" style="--tv-fill:${progress}%" ${seek.disabled ? "disabled" : ""}>` : track;
+  return `<div class="tv-range tv-timeline"><span data-tv-range-value>${position}</span>${slider}${duration ? `<span>${duration}</span>` : ""}</div>`;
 }
 
-function renderSession(row, posters, {cover = "side", controls = "", seek} = {}) {
+function playbackCodecs(row) {
+  if (row.video || row.audio) return "";
   const video = [row.video_codec?.toUpperCase(), row.height ? `${row.height}p` : null].filter(Boolean).join(" ");
   const codecs = [video, row.audio_codec ? `${row.audio_codec.toUpperCase()} audio` : null].filter(Boolean).map(esc).join(" · ");
+  return codecs ? `<div class="playback-meta">${codecs}</div>` : "";
+}
+
+function playbackKey(row) {
+  return row.id ? ` data-live-key="${esc(["playback", row.id, row.item_id].filter(Boolean).join(":"))}"` : "";
+}
+
+function renderSession(row, posters) {
   const device = playbackDevice(row);
-  const key = ["playback", row.id, row.item_id].filter(Boolean).join(":");
-  const artwork = cover !== "none" ? renderPlaybackCover(row, posters) : "";
-  const summary = `<div class="playback-summary">
-    <div class="playback-title"><strong>${esc(row.title)}</strong><span>${playbackMethodTag(row.method)}${row.paused ? '<span class="tag">Paused</span>' : ""}</span></div>
-    ${row.episode ? `<div class="playback-meta">${esc(row.episode)}</div>` : ""}
-    ${device ? `<div class="playback-meta">${device}</div>` : ""}
-    ${codecs && !row.video && !row.audio ? `<div class="playback-meta">${codecs}</div>` : ""}
-  </div>`;
-  return `<article class="playback-session"${row.id ? ` data-live-key="${esc(key)}"` : ""}>
-    ${cover === "side" ? artwork : ""}
+  return `<article class="playback-session"${playbackKey(row)}>
+    ${renderPlaybackCover(row, posters)}
     <div class="playback-body">
-    ${cover === "title" ? `<div class="tv-playback-summary">${artwork}${summary}</div>` : summary}
-    ${renderPlaybackPosition(row, seek)}
-    ${controls}
-    ${renderPlaybackDiagnostics(row)}
+      <div class="playback-summary">
+        <div class="playback-title"><strong>${esc(row.title)}</strong><span>${playbackMethodTag(row.method)}${row.paused ? '<span class="tag">Paused</span>' : ""}</span></div>
+        ${row.episode ? `<div class="playback-meta">${esc(row.episode)}</div>` : ""}
+        ${device ? `<div class="playback-meta">${device}</div>` : ""}
+        ${playbackCodecs(row)}
+      </div>
+      ${renderPlaybackPosition(row)}
+      ${renderPlaybackDiagnostics(row)}
     </div>
   </article>`;
 }
@@ -115,56 +120,89 @@ function renderSession(row, posters, {cover = "side", controls = "", seek} = {})
 function renderTvVolume(volume) {
   if (!volume) return "";
   const disabled = volume.pending ? "disabled" : "";
-  const level = volume.level == null ? "" : `${volume.level}%`;
-  const step = (action, label, symbol) => volume.step || volume.set ? `<button type="button" class="button tv-volume-step"
-    data-action="tv-volume" data-control="${action}" aria-label="${label}" ${disabled}>${symbol}</button>` : "";
+  const level = volume.level == null ? "" : `${percent(volume.level)}%`;
+  const step = (action, label, symbol) => volume.step || volume.set ? `<button type="button" class="tv-volume-step"
+    data-action="tv-volume" data-control="${action}" aria-label="${label}" title="${label}" ${disabled}>${symbol}</button>` : "";
+  const muteLabel = volume.muted ? "Unmute" : "Mute";
+  const speaker = volume.muted == null ? icon("speaker") : `<button type="button" class="tv-volume-mute${volume.muted ? " is-muted" : ""}"
+    data-action="tv-volume" data-control="volume_mute" aria-label="${muteLabel}" title="${muteLabel}" ${disabled}>${icon(volume.muted ? "muted" : "speaker")}</button>`;
   return `<div class="tv-volume tv-range" role="group" aria-label="TV volume">
-    <div class="playback-meta tv-volume-label"><strong>TV volume</strong><span data-tv-range-value>${level}</span></div>
     <div class="tv-volume-controls">
-      ${step("volume_down", "Volume down", "−")}
+      ${speaker}${step("volume_down", "Volume down", "−")}
       ${volume.set ? `<input type="range" data-change="tv-volume" aria-label="TV volume" aria-valuetext="${level}"
-        min="0" max="100" step="1" value="${volume.level}" ${disabled}>` : ""}
+        min="0" max="100" step="1" value="${percent(volume.level)}" style="--tv-fill:${level}" ${disabled}>` : ""}
       ${step("volume_up", "Volume up", "+")}
-      ${volume.muted == null ? "" : `<button type="button" class="button tv-volume-mute" data-action="tv-volume" data-control="volume_mute"
-        ${disabled}>${volume.muted ? "Unmute" : "Mute"}</button>`}
+      ${level ? `<span data-tv-range-value>${level}</span>` : ""}
     </div>
-    ${volume.error ? `<p class="playback-meta" role="alert">${esc(volume.error)}</p>` : ""}
+    ${volume.error ? `<p role="alert">${esc(volume.error)}</p>` : ""}
   </div>`;
 }
 
-export function renderTvPlayback(session, {
-  waiting, readError, controlError, pending, seekPosition, volume, showCover,
-  episodeChoices, episodeError, switchingEpisode,
-  skipBack = TV_SKIP_SETTINGS.jellyfin_skip_back_seconds, skipForward = TV_SKIP_SETTINGS.jellyfin_skip_forward_seconds,
-}) {
-  if (!session && !waiting) return "";
-  const disabled = pending || Boolean(readError);
-  const transport = session ? `<div class="tv-transport" role="group" aria-label="TV playback controls">
-    <button type="button" class="button" data-action="tv-playback-control" data-control="skip_back"
-      aria-label="Skip back ${skipBack} second${skipBack === 1 ? "" : "s"}" ${disabled || !session.can_seek ? "disabled" : ""}>−${skipBack} s</button>
-    <button type="button" class="button primary" data-action="tv-playback-control" data-control="${session.paused ? "resume" : "pause"}"
-      ${disabled ? "disabled" : ""}>${icon(session.paused ? "play" : "pause")} ${session.paused ? "Resume" : "Pause"}</button>
-    <button type="button" class="button" data-action="tv-playback-control" data-control="skip_forward"
-      aria-label="Skip forward ${skipForward} second${skipForward === 1 ? "" : "s"}" ${disabled || !session.can_seek ? "disabled" : ""}>+${skipForward} s</button>
-  </div>` : "";
-  const episodeButton = (control, label, choice) => {
+function renderTvTransport(session, disabled, choices, skipBack, skipForward) {
+  const episodeButton = (control, label, direction) => {
+    if (!session.series_id) return "";
+    const choice = choices?.[direction];
     const number = choice && Number.isInteger(choice.season_number) && Number.isInteger(choice.episode_number)
       ? `S${String(choice.season_number).padStart(2, "0")}E${String(choice.episode_number).padStart(2, "0")}` : "";
     const target = choice ? [number, choice.title].filter(Boolean).join(" · ") : "";
-    return `<button type="button" class="button" data-action="tv-playback-control" data-control="${control}"
-      ${target ? `title="${esc(target)}"` : ""} ${disabled || !choice ? "disabled" : ""}>${label}</button>`;
+    return `<button type="button" class="tv-episode" aria-label="${label} episode" data-action="tv-playback-control" data-control="${control}"
+      ${target ? `title="${esc(target)}"` : ""} ${disabled || !choice ? "disabled" : ""}>${icon(direction)}<span>${label}</span></button>`;
   };
-  const episodes = session?.series_id ? `<div class="tv-episode-controls" role="group" aria-label="Episode navigation">
-    ${episodeButton("previous_episode", "Previous episode", episodeChoices?.previous)}
-    ${episodeButton("next_episode", "Next episode", episodeChoices?.next)}
-  </div>` : "";
-  const seek = {position: seekPosition, disabled};
-  const cover = showCover ? "title" : "none";
-  const volumeControls = renderTvVolume(volume);
-  const controls = `<div class="tv-controls${volumeControls ? " tv-controls-with-volume" : ""}">${transport}${volumeControls}</div>${episodes}`;
+  const skip = (control, direction, seconds) => {
+    const label = `Skip ${direction} ${seconds} second${seconds === 1 ? "" : "s"}`;
+    return `<button type="button" class="tv-skip" data-action="tv-playback-control" data-control="${control}"
+      title="${label}" aria-label="${label}" ${disabled || !session.can_seek ? "disabled" : ""}>
+      ${icon("replay")}<span${seconds > 99 ? ' class="tv-long-skip"' : ""}>${seconds}</span>
+    </button>`;
+  };
+  const label = session.paused ? "Resume" : "Pause";
+  return `<div class="tv-transport" role="group" aria-label="TV playback controls">
+    ${episodeButton("previous_episode", "Previous", "previous")}
+    ${skip("skip_back", "back", skipBack)}
+    <button type="button" class="tv-play" data-action="tv-playback-control" data-control="${session.paused ? "resume" : "pause"}"
+      aria-label="${label}" title="${label}" ${disabled ? "disabled" : ""}>${icon(session.paused ? "play" : "pause")}</button>
+    ${skip("skip_forward", "forward", skipForward)}
+    ${episodeButton("next_episode", "Next", "next")}
+  </div>`;
+}
+
+function renderTvDetails(row) {
+  const connection = [row.user, row.client].filter(Boolean).map(esc).join(" · ");
+  const content = `${connection ? `<div class="playback-meta">${connection}</div>` : ""}${playbackCodecs(row)}${renderPlaybackDiagnostics(row)}`.trim();
+  const method = row.method ? `<span class="tv-method${row.method === "Transcoding" ? " transcode" : ""}">${esc(row.method)}</span>` : "";
+  const status = `<span class="tv-device">${icon("tv")}<span>${esc(row.device || "TV")}</span></span>${method}`;
+  if (!content) return row.device || method ? `<div class="tv-status">${status}</div>` : "";
+  return `<details class="tv-details" data-live-key="stream-info" data-preserve-open>
+    <summary class="tv-status" title="Stream details">${status}<span class="tv-details-label">Stream details</span>${icon("chevronDown")}</summary>
+    <div class="tv-diagnostics">${content}</div>
+  </details>`;
+}
+
+function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, skipBack, skipForward, pending, readError}) {
+  const disabled = pending || Boolean(readError);
+  const transport = renderTvTransport(row, disabled, episodeChoices,
+    skipBack ?? TV_SKIP_SETTINGS.jellyfin_skip_back_seconds, skipForward ?? TV_SKIP_SETTINGS.jellyfin_skip_forward_seconds);
+  return `<article class="tv-player" aria-label="Now playing on TV"${playbackKey(row)}>
+    <div class="tv-header">
+      ${showCover ? renderPlaybackCover(row) : ""}
+      <div class="tv-title">
+        <span class="tv-state">${icon(row.paused ? "pause" : "equalizer")}${row.paused ? "Paused" : "Now playing"}</span>
+        <h2>${esc(row.title)}</h2>
+        ${row.episode ? `<div>${esc(row.episode)}</div>` : ""}
+      </div>
+    </div>
+    ${renderPlaybackPosition(row, {position: seekPosition, disabled})}
+    ${transport}
+    ${renderTvVolume(volume)}
+    ${renderTvDetails(row)}
+  </article>`;
+}
+
+export function renderTvPlayback(session, options) {
+  const {waiting, readError, controlError, showCover, episodeError, switchingEpisode} = options;
+  if (!session && !waiting) return "";
   return `<section class="panel${showCover ? " tv-library-remote" : ""}" aria-label="TV playback">
-    <div class="panel-head"><h2>${session ? "Now playing on TV" : "Starting on TV"}</h2></div>
-    ${session ? renderSession(session, null, {cover, seek, controls}) : `<p class="playback-note" role="status">${esc(waiting)}</p>`}
+    ${session ? renderTvSession(session, options) : `<div class="panel-head"><h2>Starting on TV</h2></div><p class="playback-note" role="status">${esc(waiting)}</p>`}
     ${switchingEpisode ? '<p class="playback-note" role="status">Starting episode…</p>' : ""}
     ${episodeError ? `<p class="playback-note" role="status">${esc(episodeError)}</p>` : ""}
     ${readError ? `<p class="playback-note" role="status">${esc(readError)}</p>` : ""}
