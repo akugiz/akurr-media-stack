@@ -1023,6 +1023,45 @@ test("sorting and filtering releases keeps each download tied to its original re
   assert.deepEqual([...markup.matchAll(/data-action="grab-release" data-index="(\d+)"/g)].map(match => Number(match[1])), [3, 1]);
 });
 
+test("Radarr reviews the selected queue item and reports an incomplete replacement inline", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const actions = [];
+  const callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.kind === "releases") return [{
+      title: "Replacement release", token: "replacement-test-token", replace_options: [
+        {id: 80, title: "Earlier queued release"}, {id: 83, title: "Second queued release"},
+      ],
+    }];
+    if (message.action === "grab") {
+      actions.push(message);
+      return {ok: true, warning: "Radarr accepted the release. Check Activity to confirm the replacement."};
+    }
+    return callWS(message);
+  };
+  try {
+    await card._loadLibrary("radarr");
+    await card._openLibrary(card._libraries.radarr.find(movie => movie.id === 1), "radarr");
+    await click("find-library-releases");
+    assert.match(card.shadowRoot.innerHTML, /data-action="review-release-replace"/);
+    await click("confirm-release-replace");
+    assert.deepEqual(actions, []);
+    await click("review-release-replace", {index: "0"});
+    assert.match(card.shadowRoot.innerHTML, /Download to replace/);
+    await click("cancel-release-replace");
+    assert.deepEqual(actions, []);
+    await click("review-release-replace", {index: "0"});
+    card._change({target: {dataset: {change: "replace-queue-item"}, value: "83"}});
+    await click("confirm-release-replace");
+    assert.equal(actions[0].service, "radarr");
+    assert.equal(actions[0].token, "replacement-test-token");
+    assert.equal(actions[0].replace_queue_id, 83);
+    assert.match(card.shadowRoot.innerHTML, /Check Activity to confirm the replacement/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="confirm-release-replace"/);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Sonarr opens either a season-pack search or a single-episode search from the selected season", async () => {
   const card = await connectedCard();
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});

@@ -169,11 +169,49 @@ def _sonarr_matches(release, series_id, episode_id, season_number):
     return release.get("episodeRequested") is True
 
 
+def _queue_identity(entry):
+    return tuple(entry.get(field) for field in ("downloadId", "title", "downloadClient", "added"))
+
+
+def _replaceable(entry):
+    return (entry.get("trackedDownloadState") in ("downloading", "importBlocked", "importPending")
+            and isinstance(entry.get("downloadId"), str) and bool(entry["downloadId"].strip())
+            and isinstance(entry.get("title"), str) and bool(entry["title"].strip()))
+
+
+async def _radarr_movie_queue(client, movie_id):
+    rows = await client.request("GET", "queue/details", params={"movieId": movie_id}, timeout=10)
+    if not isinstance(rows, list):
+        raise MediaError("Radarr returned an invalid movie queue.")
+    return {row["id"]: row for row in rows if isinstance(row, dict) and type(row.get("movieId")) is int and row["movieId"] == movie_id
+            and type(row.get("id")) is int and row["id"] > 0}
+
+
+async def _radarr_grab_history(client, payload):
+    movie_id = payload["movieId"]
+    rows = await client.request("GET", "history/movie", params={"movieId": movie_id, "eventType": 1}, timeout=10)
+    if not isinstance(rows, list):
+        raise MediaError("Radarr returned invalid grab history.")
+    grabs = {}
+    for row in rows:
+        if (not isinstance(row, dict) or type(row.get("movieId")) is not int or row["movieId"] != movie_id
+                or type(row.get("id")) is not int or row.get("eventType") not in ("grabbed", 1)):
+            continue
+        data = row.get("data")
+        if not isinstance(data, dict):
+            continue
+        fields = {key.lower(): value for key, value in data.items()}
+        if fields.get("guid") == payload["guid"] and str(fields.get("indexerid")) == str(payload["indexerId"]):
+            grabs[row["id"]] = row.get("downloadId")
+    return grabs
+
+
 class ReleaseSelections:
     """Bind short-lived opaque download selections to a user and manager."""
 
     def __init__(self):
         self.tokens = {}
+        self._replacing_movies = set()
 
     def prune(self):
         now = monotonic()
@@ -197,6 +235,12 @@ class ReleaseSelections:
         rows = await client.request("GET", "release", params=params, timeout=90)
         if not isinstance(rows, list):
             raise MediaError("The manager returned an invalid release list.")
+        queue = {}
+        if client.service == "radarr" and user_id and rows:
+            try:
+                queue = await _radarr_movie_queue(client, media_id)
+            except MediaError:
+                pass  # Ordinary grabs still work if we cannot read the queue.
         self.prune()
         result = []
         for raw in rows:
@@ -216,14 +260,66 @@ class ReleaseSelections:
             if user_id and raw.get("guid") and raw.get("indexerId") and matches:
                 token = secrets.token_urlsafe(24)
                 payload = {"guid": raw["guid"], "indexerId": raw["indexerId"], **grab_target}
-                self.tokens[token] = (monotonic() + 600, user_id, client.service, payload)
+                title = str(raw.get("title") or "").strip().casefold()
+                info_hash = str(raw.get("infoHash") or "").strip().casefold()
+                replace_targets = {key: _queue_identity(entry) for key, entry in queue.items()
+                                   if _replaceable(entry) and entry["title"].strip().casefold() != title
+                                   and entry["downloadId"].strip().casefold() != info_hash}
+                self.tokens[token] = (monotonic() + 600, user_id, client.service, payload, replace_targets)
                 row["token"] = token
+                if replace_targets:
+                    row["replace_options"] = [{"id": key, "title": queue[key]["title"]} for key in replace_targets]
             result.append(row)
         return result
 
-    async def grab(self, client, token, user_id):
+    async def grab(self, client, token, user_id, *, replace_queue_id=None):
         value = self.tokens.get(token)
         if not value or value[0] <= monotonic() or value[1:3] != (user_id, client.service):
             raise MediaError("That release selection expired. Search again.")
-        self.tokens.pop(token)
-        await client.request("POST", "release", payload=value[3], timeout=60)
+        _, _, _, payload, replace_targets = value
+        movie_id = payload.get("movieId")
+        if movie_id in self._replacing_movies:
+            raise MediaError("A replacement for this movie is already in progress.")
+        if replace_queue_id is None:
+            self.tokens.pop(token)
+            await client.request("POST", "release", payload=payload, timeout=60)
+            return None
+
+        target = replace_targets.get(replace_queue_id)
+        if client.service != "radarr" or type(replace_queue_id) is not int or target is None:
+            raise MediaError("Choose a queued Radarr download from this release search.")
+        self._replacing_movies.add(movie_id)
+        try:
+            return await self._replace(client, token, payload, replace_queue_id, target)
+        finally:
+            self._replacing_movies.discard(movie_id)
+
+    async def _replace(self, client, token, payload, queue_id, target):
+        movie_id = payload["movieId"]
+        queued = (await _radarr_movie_queue(client, movie_id)).get(queue_id)
+        if not queued or _queue_identity(queued) != target or not _replaceable(queued):
+            raise MediaError("This queued download changed. Search again before replacing it.")
+
+        before = await _radarr_grab_history(client, payload)
+        self.tokens.pop(token, None)
+        await client.request("POST", "release", payload=payload, timeout=60)
+
+        # A successful grab can still refer to the same torrent under another indexer.
+        # Check Radarr's new grab record before removing the old download or its data.
+        warning = "Radarr accepted the release. Check Activity to confirm the replacement."
+        try:
+            after = await _radarr_grab_history(client, payload)
+            new_id = after.get(max(after.keys() - before.keys(), default=0))
+            if not isinstance(new_id, str) or not new_id.strip() or new_id.strip().casefold() == target[0].strip().casefold():
+                return warning
+            queued = (await _radarr_movie_queue(client, movie_id)).get(queue_id)
+            if not queued:
+                return None
+            if _queue_identity(queued) != target or not _replaceable(queued):
+                return warning
+            await client.request("DELETE", f"queue/{queue_id}", timeout=30, params={
+                "removeFromClient": "true", "blocklist": "false", "skipRedownload": "true",
+            })
+        except MediaError:
+            return warning
+        return None

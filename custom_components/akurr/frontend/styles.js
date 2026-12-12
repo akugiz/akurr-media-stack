@@ -94,8 +94,12 @@ input:placeholder-shown+.clear-input{display:none}
 .tv-volume>p{margin:0}
 .feed-actions{display:flex;align-items:center;gap:6px}
 .feed-actions .button{min-height:36px}
+.release-grab-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-inline-start:auto}
+.release-replace{overflow-wrap:anywhere}
+.release-replace .field{margin-top:8px}
 @container(max-width:760px){
   .feed-actions{margin:0;flex-direction:column;align-items:stretch}
   .feed-actions .button{min-height:44px;padding-inline:8px}
+  .release-grab-actions .button,.release-replace .button{min-height:44px}
 }
 `;

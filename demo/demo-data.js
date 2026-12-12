@@ -244,7 +244,14 @@ export function createDemoHass(){
         }
         if(message.kind==="ratings")return {criticsScore:91,audienceScore:94};
         if(message.kind==="episodes")return structuredClone(demoEpisodes);
-        if(message.kind==="releases")return structuredClone(message.service === "sonarr" ? demoSonarrReleases(message) : demoReleases);
+        if (message.kind === "releases") {
+          if (message.service === "sonarr") return structuredClone(demoSonarrReleases(message));
+          const movie = libraries.radarr.find(item => item.id === message.media_id);
+          const queued = state.services.radarr.data.queue.rows.find(row => row.id === movie?.tmdb_id);
+          return structuredClone(queued && role === "admin" ? demoReleases.map(release => ({
+            ...release, replace_options: [{id: queued.id, title: `${queued.title} · ${queued.quality}`}],
+          })) : demoReleases);
+        }
       }
       if(message.type==="akurr/action"){
         if(role!=="admin"&&!(message.action==="request"&&role==="requester"))throw new Error("You do not have permission for this action.");
@@ -298,6 +305,15 @@ export function createDemoHass(){
           const movie = libraries.radarr.find(item => item.id === message.media_id);
           movie.has_file = kept.length > 0;
           movie.category = movie.has_file ? "downloaded" : movie.monitored ? "missing" : "optional";
+          update();
+        }
+        if (message.action === "grab" && message.replace_queue_id) {
+          const queue = state.services.radarr.data.queue;
+          const queued = queue.rows.find(row => row.id === message.replace_queue_id);
+          const release = demoReleases.find(row => row.token === message.token);
+          if (message.service !== "radarr" || !queued || !release) throw new Error("This queued download changed. Search again.");
+          Object.assign(queued, {quality: release.quality, percent: 0, state: "downloading"});
+          queue.movie_progress[queued.id] = 0;
           update();
         }
         return {ok:true,id:100,status:1};

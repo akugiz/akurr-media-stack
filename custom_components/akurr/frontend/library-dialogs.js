@@ -1,4 +1,4 @@
-import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.23";
+import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.24";
 
 export function renderPlayOnTv(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
@@ -121,6 +121,23 @@ export function visibleReleases(rows, indexers, sort, releaseType = "all") {
   });
 }
 
+function renderReleaseReplacement(row, review, pending) {
+  const options = row.replace_options;
+  const selected = options.find(item => item.id === review.queueId);
+  return `<div class="file-confirm release-replace" role="group" aria-label="Confirm replacement">
+    <strong>Replace queued download</strong>
+    ${options.length > 1 ? `<label class="field">Download to replace<select data-change="replace-queue-item" ${pending ? "disabled" : ""}>
+      ${options.map(item => `<option value="${esc(item.id)}" ${item.id === review.queueId ? "selected" : ""}>${esc(item.title)}</option>`).join("")}
+    </select></label>` : `<p>${esc(selected?.title)}</p>`}
+    <p>Radarr will remove the selected download and its data after confirming the new grab.</p>
+    ${review.error ? `<p class="inline-error" role="alert">${esc(review.error)}</p>` : ""}
+    <div class="file-actions">
+      <button type="button" class="button" data-action="cancel-release-replace" ${pending ? "disabled" : ""}>Cancel</button>
+      <button type="button" class="button danger" data-action="confirm-release-replace" ${pending || !selected ? "disabled" : ""}>${pending ? "Replacing…" : "Grab &amp; replace"}</button>
+    </div>
+  </div>`;
+}
+
 export function renderReleases(dialog, canDownload, pending, sent) {
   const rows = dialog.rows || [];
   if (!rows.length) return empty("No releases found", "Check the manager's indexers and try again.", "search");
@@ -155,15 +172,27 @@ export function renderReleases(dialog, canDownload, pending, sent) {
     </details>
   </div>
   <p class="discover-label" role="status">${scope ? `${esc(scope)} · ` : ""}${resultCount} · Download through ${service}</p>
-  ${results.map(({row, index}) => `<div class="release-search-row" data-live-key="release-${index}">
+  ${results.map(({row, index}) => {
+    const grabbing = pending.has(row.token);
+    const grabbed = sent.has(row.token);
+    const canReplace = canDownload && dialog.service === "radarr" && row.token && !grabbed && row.replace_options?.length;
+    const review = canReplace && dialog.replacement?.index === index ? dialog.replacement : null;
+    const notice = dialog.replacementNotice?.index === index ? dialog.replacementNotice : null;
+    return `<div class="release-search-row" data-live-key="release-${index}">
     <strong class="release-title">${esc(row.title)}</strong>
     <div class="release-details"><span>${esc(indexerName(row))}</span><span>${esc(row.quality)}</span><span>${esc(bytes(row.size))}</span><span class="seeders">↑ ${seederCount(row) ?? "—"} seeders</span>${row.full_season ? '<span class="tag warn">Full season</span>' : ""}</div>
     ${row.rejections?.length ? `<p class="rejections">${row.rejections.map(esc).join(" · ")}</p>` : ""}
     <div class="release-search-bottom">
       <span class="tag ${row.rejected ? "warn" : "good"}">${row.rejected ? "Profile rejection" : "Accepted by profile"}</span>
-      ${canDownload && row.token ? `<button class="button ${row.rejected ? "" : "primary"}" data-action="grab-release" data-index="${index}" ${pending.has(row.token) || sent.has(row.token) ? "disabled" : ""}>${pending.has(row.token) ? "Sending…" : sent.has(row.token) ? "Sent" : icon("download") + " Download"}</button>` : ""}
+      <div class="release-grab-actions">
+        ${canReplace && !review ? `<button type="button" class="button" data-action="review-release-replace" data-index="${index}" ${grabbing || dialog.replacing ? "disabled" : ""}>Grab &amp; replace</button>` : ""}
+        ${canDownload && row.token ? `<button class="button ${row.rejected ? "" : "primary"}" data-action="grab-release" data-index="${index}" ${grabbing || grabbed || review || dialog.replacing ? "disabled" : ""}>${grabbing ? "Sending…" : grabbed ? "Sent" : icon("download") + " Download"}</button>` : ""}
+      </div>
     </div>
-  </div>`).join("") || (noPacks
+    ${review ? renderReleaseReplacement(row, review, grabbing) : ""}
+    ${notice ? `<p class="${notice.warning ? "inline-error" : "discover-label"}" role="status">${esc(notice.message)}</p>` : ""}
+  </div>`;
+  }).join("") || (noPacks
     ? empty("No full-season packs found", "Choose All releases to see the other results from Sonarr.", "search")
     : empty("No matching releases", "Change the release type or indexer filters.", "search"))}`;
 }

@@ -233,6 +233,7 @@ async def ws_data(hass, connection, msg):
     vol.Optional("profile_id"): vol.All(vol.Coerce(int), vol.Range(min=0)),
     vol.Optional("root_folder"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("token"): vol.All(str, vol.Length(min=20, max=100)),
+    vol.Optional("replace_queue_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("category"): vol.In(tuple(feed.CATEGORIES)),
     vol.Optional("release_id"): vol.Match(r"^[a-f0-9]{64}$"),
     vol.Optional("tmdb_id"): vol.All(int, vol.Range(min=1)),
@@ -282,7 +283,12 @@ async def ws_action(hass, connection, msg):
             )
             coordinator.invalidate("seerr")
         elif action == "grab":
-            await coordinator.selections.grab(coordinator.client(msg["service"]), msg["token"], connection.user.id)
+            warning = await coordinator.selections.grab(
+                coordinator.client(msg["service"]), msg["token"], connection.user.id,
+                replace_queue_id=msg.get("replace_queue_id"),
+            )
+            if warning:
+                result["warning"] = warning
             coordinator.invalidate(msg["service"])
         elif action == "delete_movie_file":
             await manager.delete_movie_file(coordinator.client("radarr"), msg["media_id"], msg["file_id"], msg["file_revision"])
