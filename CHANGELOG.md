@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.44
+
+- Remove the duplicate Folder dropdown from Radarr and Sonarr filters. Category tabs stay selected when you reset filters and no longer increase the filter count.
+
 ## 0.1.43
 
 - Add a Stop button to the Jellyfin remote for movies and episodes. The TV stays on.

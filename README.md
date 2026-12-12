@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.43
+    - url: /akurr/akurr-card.js?v=0.1.44
       type: module
 ```
 
@@ -147,7 +147,7 @@ In **Radarr** and **Sonarr**, the row below **Activity**, **Library**, and **Mis
 
 Open **Edit card → Radarr library categories** or **Sonarr library categories** to add, rename, reorder, or remove shortcuts. A shortcut can use a folder, a genre, or both. **Use automatic categories** restores the root folder shortcuts.
 
-Use **Filters** beside the library search to narrow titles by folder, download status, monitoring, year, or genre. Sort by title, release year, or recently added. The choices combine with the title search and are saved separately for movies and TV while you use the card.
+Choose a folder from the category row. Use **Filters** beside the library search to narrow that category by download status, monitoring, year, or genre. Sort by title, release year, or recently added. **Reset filters** keeps your category selected. Choose **All movies** or **All TV shows** to browse across folders. Akurr remembers your selections separately for movies and TV while you use the card.
 
 In **Discover**, movie posters and details show **Downloaded** when Radarr has imported a file or Seerr reports the movie available. **In progress** shows the percentage available from Radarr's queue. The badges update with the card's live Radarr data.
 

@@ -1029,6 +1029,37 @@ test("movie and TV filters combine with the title search and keep separate selec
   }
 });
 
+test("Radarr and Sonarr keep the selected folder separate from the Filters panel", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const filter = (key, value) => card._change({target: {dataset: {change: "library-filter", filter: key}, value}});
+  const titles = () => card._visibleLibrary.map(row => row.title);
+  try {
+    for (const [service, title] of [["radarr", "The Wild Robot"], ["sonarr", "The Simpsons"]]) {
+      await card._loadLibrary(service);
+      card._nav(service);
+      await click("manager-category", {category: "1"});
+      click("toggle-library-filters");
+      const markup = card.shadowRoot.innerHTML;
+      assert.deepEqual([...markup.matchAll(/data-change="library-filter" data-filter="([^"]+)"/g)].map(m => m[1]),
+        ["download", "monitoring", "year", "genre", "sort"]);
+      assert.doesNotMatch(markup, /All folders|>Folder<select|Filters<span class="count-badge"/);
+      assert.match(markup, /data-action="reset-library-filters" disabled/);
+      assert.deepEqual(titles(), [title]);
+      filter("genre", "Drama");
+      assert.deepEqual(titles(), []);
+      assert.match(card.shadowRoot.innerHTML, /data-category="1" aria-pressed="true"/);
+      assert.match(card.shadowRoot.innerHTML, /Filters<span class="count-badge">1<\/span>/);
+      click("reset-library-filters");
+      assert.deepEqual(titles(), [title]);
+      assert.match(card.shadowRoot.innerHTML, /data-category="1" aria-pressed="true"/);
+      await click("manager-category", {category: "all"});
+      assert.equal(titles().length, card._libraries[service].length);
+      assert.match(card.shadowRoot.innerHTML, /data-category="all" aria-pressed="true"/);
+    }
+  } finally { card.disconnectedCallback(); }
+});
+
 test("manager category shortcuts open the library and filter the current view", async () => {
   const card = await connectedCard();
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
