@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.26
+
+- Let the card follow the Home Assistant theme or use its own editable colour palette.
+
 ## 0.1.25
 
 - Show Grab & replace for movies that already have a Radarr library file. Add manual replacement import for completed downloads that Radarr holds for review.

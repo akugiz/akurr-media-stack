@@ -26,7 +26,9 @@ title: Akurr
 default_page: overview
 show_popular: true
 show_service_status: true
-accent: '#b2edc6'
+theme_mode: akurr
+colors:
+  accent: '#b2edc6'
 ```
 
 The integration registers the JavaScript resource automatically in Lovelace storage mode. If you manage resources in YAML, add this module to your existing `lovelace` configuration.
@@ -34,9 +36,15 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.25
+    - url: /akurr/akurr-card.js?v=0.1.26
       type: module
 ```
+
+## Card appearance
+
+Open **Edit card → Appearance → Theme**. **Home Assistant theme** follows the colours currently applied to the dashboard. **Akurr colours** uses the built-in palette and lets you edit surfaces, text, highlights, status colours, artwork placeholders, and overlays. Use a colour picker or enter a six-digit hex value. You can reset individual colours or the full palette. Your edits are saved with the card and restored when you switch back to Akurr colours.
+
+For YAML cards, use `theme_mode: home_assistant` to follow the dashboard's theme. Use `theme_mode: akurr` and a `colors` mapping to save your own palette. Existing cards with an `accent` setting keep that colour in Akurr mode.
 
 ## Seerr request defaults
 

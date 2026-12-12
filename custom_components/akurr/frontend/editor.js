@@ -1,5 +1,6 @@
-import {PAGES, esc, icon} from "./helpers.js?v=0.1.25";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.25";
+import {PAGES, esc, icon} from "./helpers.js?v=0.1.26";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.26";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.26";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
@@ -112,6 +113,33 @@ const EDITOR_CSS = `
   .tv-refresh:disabled, .category-controls button:disabled { opacity: .6; cursor: default; }
   .category-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
   .jellyfin-category-row { border-bottom: 1px solid var(--divider-color, #555); padding-bottom: 4px; }
+  .palette-list { padding: 6px 0; }
+  .palette-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px 76px 30px;
+    align-items: center;
+    gap: 7px;
+    margin: 8px 0;
+    font-size: 13px;
+  }
+  .palette-row :is(input, button) {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    height: 36px;
+    border: 1px solid var(--divider-color, #555);
+    border-radius: 7px;
+    background: var(--card-background-color, #222);
+    color: inherit;
+  }
+  .palette-row input[type="color"] { padding: 3px; cursor: pointer; }
+  .palette-row input[type="text"] { padding: 0 6px; font: 12px monospace; }
+  .palette-row input:invalid { border-color: var(--error-color, #db4437); }
+  .palette-row button { display: grid; place-items: center; padding: 0; cursor: pointer; }
+  .palette-row button .icon { width: 15px; height: 15px; }
+  @media(max-width: 370px) {
+    .palette-row { grid-template-columns: minmax(0, 1fr) 40px 68px 28px; gap: 5px; }
+  }
 `;
 
 function defaultSelect(config, key, label, values = []) {
@@ -148,6 +176,9 @@ class AkurrEditor extends HTMLElement {
     this.attachShadow({mode: "open"});
     this.shadowRoot.addEventListener("change", event => this._change(event));
     this.shadowRoot.addEventListener("click", event => {
+      const reset = event.target.closest("[data-reset-color]");
+      if (reset) this._setPaletteColor(reset.dataset.resetColor, "");
+      if (event.target.closest("[data-reset-colors]")) this._resetPalette();
       if (event.target.closest("[data-tv-refresh]")) this._loadTvPlayers();
       const button = event.target.closest("[data-category-action]");
       if (button && !button.disabled) this._editCategories(button.dataset.categoryAction, Number(button.dataset.categoryIndex));
@@ -370,6 +401,52 @@ class AkurrEditor extends HTMLElement {
     </details>`;
   }
 
+  _renderAppearance(displayOptions) {
+    const inheritsTheme = this._config.theme_mode === "home_assistant";
+    const overrides = cardColorOverrides(this._config);
+    const groups = CARD_COLOR_GROUPS.map(({id, label, colors}) => this._renderSection(`palette-${id}`, label, "spark", `
+      <div class="palette-list">${colors.map(([key, , name, base, , linked]) => {
+        const value = overrides[key] || overrides[linked] || base;
+        return `<div class="palette-row">
+          <label for="palette-${key}">${name}</label>
+          <input id="palette-${key}" data-palette-color="${key}" type="color" value="${esc(value)}">
+          <input data-palette-color="${key}" type="text" value="${esc(value)}" aria-label="${name} hex colour"
+            maxlength="7" pattern="#?[0-9a-fA-F]{6}" spellcheck="false">
+          ${overrides[key] ? `<button type="button" data-reset-color="${key}" title="Reset ${name}" aria-label="Reset ${name}">${icon("refresh")}</button>` : ""}
+        </div>`;
+      }).join("")}</div>`)).join("");
+    return `<label class="field">Theme<select data-key="theme_mode">
+      <option value="akurr" ${inheritsTheme ? "" : "selected"}>Akurr colours</option>
+      <option value="home_assistant" ${inheritsTheme ? "selected" : ""}>Home Assistant theme</option>
+    </select></label>
+    ${inheritsTheme ? "<p>Follows the theme applied to this dashboard.</p>" : `<p>Choose a colour or enter its hex value.</p>
+      ${groups}${Object.keys(overrides).length ? `<div class="category-controls"><button type="button" data-reset-colors>Reset all colours</button></div>` : ""}`}
+    ${displayOptions}`;
+  }
+
+  _setPaletteColor(key, input) {
+    if (!CARD_COLOR_KEYS.includes(key)) return;
+    const text = input.trim().toLowerCase();
+    const value = text && (text.startsWith("#") ? text : `#${text}`);
+    if (value && !isCardColor(value)) return;
+    const colors = {...this._config.colors};
+    if (value) colors[key] = value;
+    else delete colors[key];
+    this._config = {...this._config, colors};
+    if (key === "accent") delete this._config.accent;
+    if (!Object.keys(colors).length) delete this._config.colors;
+    this._render();
+    this._emitConfig();
+  }
+
+  _resetPalette() {
+    this._config = {...this._config};
+    delete this._config.colors;
+    delete this._config.accent;
+    this._render();
+    this._emitConfig();
+  }
+
   _render() {
     if (!this._config) return;
     for (const section of this.shadowRoot.querySelectorAll("details[data-settings-section]")) {
@@ -400,9 +477,7 @@ class AkurrEditor extends HTMLElement {
         <label class="field">Title<input data-key="title" value="${esc(c.title)}"></label>
         <label class="field">Akurr connection<select data-key="entry_id"><option value="">Automatic (when one connection exists)</option>${connections}</select></label>
         <label class="field">Starting page<select data-key="default_page">${pages}</select></label>`)}
-      ${this._renderSection("appearance", "Appearance", "spark", `
-        <label class="field">Accent colour<input data-key="accent" type="color" value="${esc(c.accent || "#b2edc6")}"></label>
-        ${displayOptions}`)}
+      ${this._renderSection("appearance", "Appearance", "spark", this._renderAppearance(displayOptions))}
       ${this._renderSection("seerr", "Seerr", "search", this._renderDefaults())}
       ${jellyfin}
       ${this._renderSection("tab-visibility", "Tab visibility", "queue", this._renderTabVisibility())}
@@ -411,7 +486,8 @@ class AkurrEditor extends HTMLElement {
 
   _change(event) {
     const el = event.target;
-    const {key, visibilityTab: tab, categoryField, categoryIndex} = el.dataset;
+    const {key, visibilityTab: tab, categoryField, categoryIndex, paletteColor} = el.dataset;
+    if (paletteColor) return this._setPaletteColor(paletteColor, el.value);
     if (categoryField) {
       const categories = [...(this._config.jellyfin_categories || [])];
       const index = Number(categoryIndex);
@@ -446,7 +522,7 @@ class AkurrEditor extends HTMLElement {
         this._loadChoices();
         this._loadTvPlayers();
       }
-      if (["jellyfin_device_id", "webos_tv_entity", "webos_app_source", "wake_tv_on_play"].includes(key)) this._render();
+      if (["jellyfin_device_id", "webos_tv_entity", "webos_app_source", "wake_tv_on_play", "theme_mode"].includes(key)) this._render();
     } else {
       return;
     }

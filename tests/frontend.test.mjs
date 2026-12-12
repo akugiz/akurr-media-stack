@@ -69,7 +69,16 @@ test("preview controls update subscriptions and enforce the chosen preview role"
 // Render the production component against a minimal DOM surface. This verifies
 // templates and async actions; visual layout still needs a browser/HA check.
 class TestElement {
-  constructor(){this.isConnected=false;this.style={setProperty(){},removeProperty(){}};}
+  constructor(){
+    this.isConnected = false;
+    this.dataset = {};
+    const properties = new Map();
+    this.style = {
+      setProperty: (key, value) => properties.set(key, value),
+      removeProperty: key => properties.delete(key),
+      getPropertyValue: key => properties.get(key) || "",
+    };
+  }
   attachShadow(){this.shadowRoot={innerHTML:"",activeElement:null,querySelectorAll:()=>[],querySelector:()=>null,addEventListener(){}};return this.shadowRoot;}
 }
 globalThis.HTMLElement=TestElement;
@@ -82,6 +91,55 @@ globalThis.document={createElement:name=>registry.has(name)?new (registry.get(na
 const {AkurrCard}=await import("../custom_components/akurr/frontend/akurr-card.js");
 
 async function connectedCard(){const card=new AkurrCard();card.setConfig({title:"Akurr"});card.hass=createDemoHass();await card._connect();return card;}
+
+test("Akurr applies palette overrides and restores them after using the Home Assistant theme", () => {
+  const card = new AkurrCard();
+  const config = {accent: "#acdafe", colors: {background: "#152137", warning: "#f6b08c", panel: "invalid"}};
+  card.setConfig(config);
+  assert.equal(card.dataset.themeMode, "akurr");
+  assert.equal(card.style.getPropertyValue("--om-bg"), "#152137");
+  assert.equal(card.style.getPropertyValue("--om-accent"), "#acdafe");
+  assert.equal(card.style.getPropertyValue("--om-warning"), "#f6b08c");
+  assert.equal(card.style.getPropertyValue("--om-panel"), "");
+  card.setConfig({...config, theme_mode: "home_assistant"});
+  assert.equal(card.dataset.themeMode, "home_assistant");
+  assert.equal(card.style.getPropertyValue("--om-bg"), "");
+  assert.equal(card.style.getPropertyValue("--om-accent"), "");
+  assert.equal(card.style.getPropertyValue("--om-warning"), "");
+  card.setConfig(config);
+  assert.equal(card.style.getPropertyValue("--om-bg"), "#152137");
+  assert.equal(card.style.getPropertyValue("--om-accent"), "#acdafe");
+  card.setConfig({colors: {accent: "#112233"}, accent: "#acdafe"});
+  assert.equal(card.style.getPropertyValue("--om-accent"), "#112233");
+  assert.equal(card.style.getPropertyValue("--om-bg"), "");
+});
+
+test("Appearance saves the theme choice, palette edits, and individual or full resets", () => {
+  const editor = AkurrCard.getConfigElement();
+  let saved;
+  editor.dispatchEvent = event => { saved = event.detail.config; };
+  editor.setConfig({accent: "#aabbcc", colors: {background: "#151c2d"}});
+  const change = (dataset, value) => editor._change({target: {dataset, value}});
+  const markup = () => editor.shadowRoot.innerHTML;
+  assert.match(markup(), /data-settings-section="appearance"/);
+  assert.match(markup(), /data-palette-color="accent" type="color" value="#aabbcc"/);
+  change({paletteColor: "warning"}, "CCA966");
+  assert.equal(saved.colors.warning, "#cca966");
+  change({key: "theme_mode"}, "home_assistant");
+  assert.equal(saved.theme_mode, "home_assistant");
+  assert.equal(saved.colors.background, "#151c2d");
+  assert.doesNotMatch(markup(), /data-palette-color=/);
+  change({key: "theme_mode"}, "akurr");
+  assert.match(markup(), /data-palette-color="warning" type="color" value="#cca966"/);
+  change({paletteColor: "accent"}, "#ffabcc");
+  assert.equal(saved.accent, undefined);
+  assert.equal(saved.colors.accent, "#ffabcc");
+  editor._setPaletteColor("warning", "");
+  assert.equal(saved.colors.warning, undefined);
+  editor._resetPalette();
+  assert.equal(saved.colors, undefined);
+  assert.match(markup(), /data-palette-color="accent" type="color" value="#b2edc6"/);
+});
 
 test("Play on TV uses the saved device and the selected Jellyfin movie version", async () => {
   const card = await connectedCard();
