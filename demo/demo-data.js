@@ -140,7 +140,8 @@ export function createDemoHass(){
     const name = `${movie.title} (${movie.year}).mkv`;
     return [movie.id, [{
       id: 100 + movie.id, revision: String(movie.id).padStart(64, "0"), name, path: `/data/media/movies/${name}`,
-      size: movie.size, date_added: ago(120), quality: "Bluray-1080p", resolution: "1920x1080",
+      size: movie.size, date_added: ago(120), quality: movie.id === 4 ? "Remux-2160p" : "Bluray-1080p",
+      resolution: movie.id === 4 ? "3840x2160" : "1920x1080",
       video_codec: "HEVC", dynamic_range: "SDR", languages: ["English", "Lithuanian"],
       audio: [{language: "English", codec: "AAC", channels: 5.1}, {language: "Lithuanian", codec: "AC3", channels: 2}],
       subtitles: "English",
@@ -149,7 +150,11 @@ export function createDemoHass(){
   const demoReplacementImports = new Map();
   const state={entry_id:"akurr-demo",title:"Akurr",services:{
     qbittorrent:{connected:true,error:null,data:{version:"v5.1.0",stats:{dl_info_speed:8.4*MiB,up_info_speed:512*1024,alltime_dl:4.2*1024**4,alltime_ul:1.6*1024**4,free_space_on_disk:1.24*1024**4},torrents}},
-    radarr:{connected:true,error:null,data:{queue:{total:2,movie_progress:{[movies[0].id]:68,[movies[2].id]:14},rows:[{...movies[0],media_id:1,percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},{...movies[2],media_id:3,percent:14,state:"downloading",quality:"Bluray-1080p"}]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
+    radarr:{connected:true,error:null,data:{queue:{total:3,movie_progress:{[movies[0].id]:68,[movies[2].id]:14},rows:[
+      {...movies[0],media_id:1,percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},
+      {...movies[2],media_id:3,percent:14,state:"downloading",quality:"Bluray-1080p"},
+      {...movies[3],media_id:4,percent:100,state:"importPending",quality:"Bluray-1080p",can_import:true},
+    ]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
     sonarr:{connected:true,error:null,data:{queue:{total:1,rows:[{...shows[1],percent:42,state:"downloading",episode:"S02E03",quality:"WEB-1080p",eta:"00:09:00"}]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
     seerr:{connected:true,error:null,data:{movies,tv:shows,requests:[]}},
     jellyfin:{connected:true,error:null,data:{}},
@@ -283,6 +288,21 @@ export function createDemoHass(){
         if (message.kind === "radarr_ratings") return message.media_id === 693134
           ? {imdbScore: 8.4, criticsScore: 92, metacriticScore: 79, traktScore: 8.3} : {};
         if(message.kind==="episodes")return structuredClone(demoEpisodes);
+        if (message.kind === "radarr_queue_imports") {
+          if (role !== "admin") throw new Error("Only Home Assistant administrators can import Radarr files.");
+          const queued = state.services.radarr.data.queue.rows.find(row =>
+            row.id === message.queue_id && row.media_id === message.media_id && row.can_import);
+          if (!queued) throw new Error("This download is no longer waiting to import.");
+          const current = demoMovieFiles.get(queued.media_id)?.[0];
+          const reason = `Not an upgrade for existing movie file. Existing quality: ${current.quality}. New quality: ${queued.quality}.`;
+          const item = {
+            token: `demo-queue-import-${queued.id}`, queueId: queued.id, current: current.name,
+            current_quality: current.quality, name: `${queued.title} (${queued.year}) LT-EN.mkv`,
+            quality: queued.quality, size: 5 * GiB, languages: ["Lithuanian", "English"], rejections: [reason],
+          };
+          demoReplacementImports.set(queued.media_id, item);
+          return structuredClone({choices: [item], messages: [reason]});
+        }
         if (message.kind === "radarr_replacement_imports") {
           const item = demoReplacementImports.get(message.media_id);
           return item && role === "admin" ? structuredClone([item]) : [];
@@ -373,7 +393,7 @@ export function createDemoHass(){
           const queued = queue.rows.find(row => row.id === message.replace_queue_id);
           const release = demoReleases.find(row => row.token === message.token);
           if (message.service !== "radarr" || !queued || !release) throw new Error("This queued download changed. Search again.");
-          Object.assign(queued, {quality: release.quality, percent: 0, state: "downloading"});
+          Object.assign(queued, {quality: release.quality, percent: 0, state: "downloading", can_import: false});
           queue.movie_progress[queued.id] = 0;
           update();
         }
@@ -392,6 +412,11 @@ export function createDemoHass(){
           const [movieId, importFile] = entry;
           const [current] = demoMovieFiles.get(movieId);
           Object.assign(current, {name: importFile.name, quality: importFile.quality, size: importFile.size});
+          if (importFile.queueId) {
+            const queue = state.services.radarr.data.queue;
+            queue.rows = queue.rows.filter(row => row.id !== importFile.queueId);
+            queue.total = queue.rows.length;
+          }
           demoReplacementImports.delete(movieId);
           update();
         }

@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.38";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.39";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -79,9 +79,11 @@ dialog.torrent-delete-dialog{width:min(440px,calc(100vw - 20px))}
 .torrent-delete-confirmation .button{min-height:44px}
 .torrent-delete-confirmation .button.danger{white-space:normal}
 .queue-row-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;padding:0;border:0}
-.queue-release-button{grid-column:4}
+.queue-row-actions{grid-column:4;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.import-reasons{color:var(--om-warning-text);font-size:12px;margin:6px 0;padding-inline-start:18px;overflow-wrap:anywhere}
 @container(max-width:480px){
-  .queue-release-button{grid-column:2/-1;justify-self:end;min-height:44px}
+  .queue-row-actions{grid-column:2/-1;justify-self:end;max-width:100%}
+  .queue-row-actions .button{min-height:44px}
   .torrent-selection-toolbar .button{min-height:44px;padding-inline:10px}
   .torrent-actions{flex-direction:column;gap:4px}
   .torrent-actions .icon-button{width:44px;height:44px}

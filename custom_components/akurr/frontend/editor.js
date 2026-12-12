@@ -1,8 +1,8 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.38";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.38";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.38";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.38";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.38";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.39";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.39";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.39";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.39";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.39";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];

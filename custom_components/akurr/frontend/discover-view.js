@@ -1,5 +1,5 @@
-import {empty, esc, eta, poster, safeUrl} from "./helpers.js?v=0.1.38";
-import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.38";
+import {empty, esc, eta, poster, safeUrl} from "./helpers.js?v=0.1.39";
+import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.39";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {

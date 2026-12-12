@@ -1702,6 +1702,48 @@ test("Radarr Activity opens a replacement search for the selected queue item", a
   } finally { card.disconnectedCallback(); }
 });
 
+test("Radarr Activity reviews a waiting download before replacing an existing movie file", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const requests = [];
+  const callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.kind === "radarr_queue_imports" || message.action === "import_replacement") requests.push(message);
+    return callWS(message);
+  };
+  try {
+    card._nav("radarr");
+    const queue = card._serviceData("radarr").queue.rows;
+    const waiting = queue.find(row => row.can_import);
+    const downloading = queue.find(row => !row.can_import);
+    assert.match(card.shadowRoot.innerHTML, /Waiting to import/);
+    const imports = () => [...card.shadowRoot.innerHTML.matchAll(/data-action="open-queue-import" data-queue-id="(\d+)"/g)];
+    assert.deepEqual(imports().map(match => Number(match[1])), [waiting.id]);
+    await click("open-queue-import", {queueId: String(downloading.id)});
+    assert.equal(requests.length, 0);
+
+    await click("open-queue-import", {queueId: String(waiting.id)});
+    assert.deepEqual(requests[0], {
+      type: "akurr/data", entry_id: "akurr-demo", kind: "radarr_queue_imports",
+      media_id: waiting.media_id, queue_id: waiting.id,
+    });
+    assert.match(card.shadowRoot.innerHTML, /Not an upgrade for existing movie file/);
+    assert.match(card.shadowRoot.innerHTML, /Lithuanian · English/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="confirm-import-replacement"/);
+    await click("review-import-replacement", {index: "0"});
+    assert.match(card.shadowRoot.innerHTML, /Replace Parasite \(2019\)\.mkv \(Remux-2160p\)\?/);
+    await click("cancel-import-replacement");
+    assert.equal(requests.length, 1);
+    await click("review-import-replacement", {index: "0"});
+    await click("confirm-import-replacement");
+    assert.deepEqual(requests[1], {
+      type: "akurr/action", entry_id: "akurr-demo", action: "import_replacement", token: `demo-queue-import-${waiting.id}`,
+    });
+    assert.match(card.shadowRoot.innerHTML, /Import sent to Radarr/);
+    assert.equal(imports().length, 0);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Radarr offers replacement for a library file even when nothing is queued", async () => {
   const card = await connectedCard();
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});

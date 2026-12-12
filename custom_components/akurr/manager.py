@@ -38,6 +38,9 @@ async def activity(client, *, with_movie_progress=False):
         data = await client.request("GET", name, params=params)
         records = data.get("records", [])
         result = {"total": data.get("totalRecords", 0), "rows": [activity_row(r, name) for r in records]}
+        if name == "queue" and client.service == "radarr":
+            for row, record in zip(result["rows"], records):
+                row["can_import"] = _ready_for_queue_import(record)
         if name == "queue" and with_movie_progress:
             if result["total"] > len(records):
                 try:
@@ -284,6 +287,20 @@ def _ready_for_replacement(entry):
     return entry.get("status") == "completed" and _replaceable(entry)
 
 
+def _ready_for_queue_import(entry):
+    return (_ready_for_replacement(entry)
+            and entry.get("trackedDownloadState") in ("importPending", "importBlocked"))
+
+
+def _queue_import_messages(entry):
+    groups = entry.get("statusMessages") or []
+    reasons = [entry.get("errorMessage")]
+    for group in groups:
+        if isinstance(group, dict) and isinstance(group.get("messages"), list):
+            reasons.extend(group["messages"])
+    return list(dict.fromkeys(reason for reason in reasons if isinstance(reason, str) and reason.strip()))[:5]
+
+
 _UPGRADE_REJECTIONS = (
     "not an upgrade for existing movie file",
     "not a quality revision upgrade for existing movie file",
@@ -306,11 +323,16 @@ async def _radarr_import_candidates(client, movie_id, download_id):
                 or not isinstance(row.get("quality"), dict) or not isinstance(row["quality"].get("quality"), dict)
                 or not isinstance(row.get("languages"), list)):
             continue
-        if any(not isinstance(rejection, dict) or not str(rejection.get("reason", "")).lower().startswith(_UPGRADE_REJECTIONS)
-               for rejection in row.get("rejections") or []):
+        rejections = row.get("rejections") or []
+        if not isinstance(rejections, list) or any(
+                not isinstance(rejection, dict) or not isinstance(rejection.get("reason"), str)
+                or not rejection["reason"].lower().startswith(_UPGRADE_REJECTIONS) for rejection in rejections):
             continue
         candidate = {key: row.get(key) for key in ("path", "folderName", "quality", "languages", "releaseGroup", "indexerFlags")}
-        candidates.append({"file": {**candidate, "downloadId": download_id, "movieId": movie_id}, "size": row["size"]})
+        candidates.append({
+            "file": {**candidate, "downloadId": download_id, "movieId": movie_id}, "size": row["size"],
+            "rejections": [rejection["reason"] for rejection in rejections],
+        })
     return candidates
 
 
@@ -319,7 +341,7 @@ class _ImportSelection:
     expires: float
     user_id: str
     movie_id: int
-    current: dict
+    current: dict | None
     queue_id: int
     queue_identity: tuple
     candidate: dict
@@ -476,9 +498,21 @@ class ReleaseSelections:
         files = await movie_files(client, movie_id)
         if len(files) != 1:
             return []
-        current = {key: files[0][key] for key in ("id", "name", "revision")}
         queue = await _radarr_movie_queue(client, movie_id)
         ready = [entry for entry in queue.values() if _ready_for_replacement(entry)]
+        return await self._import_choices(client, movie_id, user_id, files[0], ready)
+
+    async def queue_imports(self, client, movie_id, queue_id, user_id):
+        queued = (await _radarr_movie_queue(client, movie_id)).get(queue_id)
+        if not queued or not _ready_for_queue_import(queued):
+            raise MediaError("This download is no longer waiting to import. Check Radarr Activity again.")
+        files = await movie_files(client, movie_id)
+        if len(files) > 1:
+            raise MediaError("Radarr found multiple library files for this movie. Review the import in Radarr.")
+        choices = await self._import_choices(client, movie_id, user_id, files[0] if files else None, [queued])
+        return {"choices": choices, "messages": _queue_import_messages(queued)}
+
+    async def _import_choices(self, client, movie_id, user_id, current, ready):
         self.prune()
         choices = []
         for entry in ready:
@@ -489,9 +523,13 @@ class ReleaseSelections:
                 )
                 source = candidate["file"]
                 choices.append({
-                    "token": token, "current": current["name"], "release": entry["title"],
+                    "token": token, "current": current["name"] if current else None,
+                    "current_quality": current["quality"] if current else None, "release": entry["title"],
                     "name": source["path"].replace("\\", "/").rsplit("/", 1)[-1], "size": candidate["size"],
                     "quality": source["quality"]["quality"].get("name"),
+                    "languages": [language["name"] for language in source["languages"]
+                                  if isinstance(language, dict) and language.get("name")],
+                    "rejections": candidate["rejections"],
                 })
         return choices
 
@@ -506,12 +544,15 @@ class ReleaseSelections:
         try:
             queued = (await _radarr_movie_queue(client, movie_id)).get(selection.queue_id)
             if not queued or _queue_identity(queued) != selection.queue_identity or not _ready_for_replacement(queued):
-                raise MediaError("The completed download changed. Review replacements again.")
+                raise MediaError("The completed download changed. Review the import again.")
             candidates = await _radarr_import_candidates(client, movie_id, queued["downloadId"])
             if selection.candidate not in candidates:
-                raise MediaError("The replacement file changed. Review replacements again.")
+                raise MediaError("The download file changed. Review the import again.")
             current = selection.current
-            await _verify_movie_file(client, movie_id, current["id"], current["revision"])
+            if current:
+                await _verify_movie_file(client, movie_id, current["id"], current["revision"])
+            elif await movie_files(client, movie_id):
+                raise MediaError("Radarr now has a library file for this movie. Review the import again.")
             self._imports.pop(token, None)
             await client.request("POST", "command", timeout=60, payload={
                 "name": "ManualImport", "importMode": "copy", "files": [selection.candidate["file"]],

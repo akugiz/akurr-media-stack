@@ -92,7 +92,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
     vol.Required("kind"): vol.In((
-        "library", "library_details", "library_options", "movie_files", "radarr_replacement_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
+        "library", "library_details", "library_options", "movie_files", "radarr_replacement_imports", "radarr_queue_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
         "radarr_ratings",
         "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
@@ -106,6 +106,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("series_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
     vol.Optional("season_number"): vol.All(int, vol.Range(min=0)),
     vol.Optional("replace_queue_id"): vol.All(int, vol.Range(min=1)),
+    vol.Optional("queue_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("is_4k", default=False): bool,
     vol.Optional("poster_ids"): vol.All([vol.Match(r"^[0-9a-f]{32}$")], vol.Length(min=1, max=20)),
     vol.Optional("cached_poster_id"): vol.Match(r"^[a-f0-9]{32}$"),
@@ -135,11 +136,15 @@ async def ws_data(hass, connection, msg):
                 }
         elif kind == "movie_files":
             result = await manager.movie_files(coordinator.client("radarr"), msg["media_id"])
-        elif kind == "radarr_replacement_imports":
+        elif kind in ("radarr_replacement_imports", "radarr_queue_imports"):
             if not permissions(coordinator, connection.user)["manage"]:
-                connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can replace Radarr files.")
+                connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can import Radarr files.")
                 return
-            result = await coordinator.selections.replacement_imports(coordinator.client("radarr"), msg["media_id"], connection.user.id)
+            client = coordinator.client("radarr")
+            if kind == "radarr_queue_imports":
+                result = await coordinator.selections.queue_imports(client, msg["media_id"], msg["queue_id"], connection.user.id)
+            else:
+                result = await coordinator.selections.replacement_imports(client, msg["media_id"], connection.user.id)
         elif kind == "tv_player_options":
             if not permissions(coordinator, connection.user)["manage"]:
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can set up Play on TV.")

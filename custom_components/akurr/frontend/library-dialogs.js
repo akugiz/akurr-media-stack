@@ -1,4 +1,4 @@
-import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.38";
+import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.39";
 
 export function renderPlayOnTv(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
@@ -141,23 +141,43 @@ function renderReleaseReplacement(row, review, pending) {
   </div>`;
 }
 
+function renderImportReasons(reasons) {
+  return reasons.length ? `<ul class="import-reasons">${reasons.map(reason => `<li>${esc(reason)}</li>`).join("")}</ul>` : "";
+}
+
 export function renderReplacementImports(dialog) {
-  const back = `<button type="button" class="back-button" data-action="back-library">← ${esc(dialog.row.title)}</button>`;
+  const back = dialog.queueId
+    ? `<button type="button" class="back-button" data-action="close-dialog">← Activity</button>
+       <div class="section-head"><h2>${esc(dialog.row.title)}</h2></div>`
+    : `<button type="button" class="back-button" data-action="back-library">← ${esc(dialog.row.title)}</button>`;
   if (dialog.loading) return back + empty("Checking completed downloads…", "", "refresh");
   if (dialog.submitted) return `${back}<p class="discover-label" role="status">${esc(dialog.submitted)}</p>`;
   const error = dialog.error ? `<p class="inline-error" role="alert">${esc(dialog.error)}</p>` : "";
   const rows = dialog.choices || [];
-  const content = rows.map((row, index) => `<article class="movie-file release-replace">
-    <strong class="movie-file-name">${esc(row.name)}</strong>
-    <div class="release-details">${[row.quality, bytes(row.size), row.release].filter(Boolean).map(value => `<span>${esc(value)}</span>`).join("")}</div>
-    ${dialog.selection === index ? `<div class="file-confirm" role="group" aria-label="Confirm replacement import">
-      <strong>Replace ${esc(row.current)}?</strong>
-      <p>Radarr will import the selected file as the replacement.</p>
-      <div class="file-actions"><button class="button" data-action="cancel-import-replacement" ${dialog.importing ? "disabled" : ""}>Cancel</button>
-      <button class="button danger" data-action="confirm-import-replacement" ${dialog.importing ? "disabled" : ""}>${dialog.importing ? "Sending…" : "Import and replace"}</button></div>
-    </div>` : `<div class="file-actions"><button class="button" data-action="review-import-replacement" data-index="${index}" ${dialog.importing ? "disabled" : ""}>Review replacement</button></div>`}
-  </article>`).join("");
-  return `${back}${error}${content || (error ? "" : empty("No completed downloads ready", "Check again after Radarr finishes the download.", "download"))}
+  const candidateReasons = new Set(rows.flatMap(row => row.rejections || []));
+  const messages = (dialog.messages || []).filter(reason => !candidateReasons.has(reason));
+  const content = rows.map((row, index) => {
+    const currentQuality = row.current_quality ? ` (${esc(row.current_quality)})` : "";
+    const title = row.current ? `Replace ${esc(row.current)}${currentQuality}?` : "Import this movie?";
+    const detail = row.current ? "Radarr will replace the library file with this download." :
+      "Radarr will copy this download into your movie library.";
+    return `<article class="movie-file release-replace">
+      <strong class="movie-file-name">${esc(row.name)}</strong>
+      <div class="release-details">${[row.quality, bytes(row.size), row.languages?.join(" · "), row.release].filter(Boolean).map(value => `<span>${esc(value)}</span>`).join("")}</div>
+      ${renderImportReasons(row.rejections || [])}
+      ${dialog.selection === index ? `<div class="file-confirm" role="group" aria-label="Confirm movie import">
+        <strong>${title}</strong>
+        <p>${detail}</p>
+        <div class="file-actions"><button type="button" class="button" data-action="cancel-import-replacement" ${dialog.importing ? "disabled" : ""}>Cancel</button>
+        <button type="button" class="button ${row.current ? "danger" : "primary"}" data-action="confirm-import-replacement" ${dialog.importing ? "disabled" : ""}>
+          ${dialog.importing ? "Sending…" : row.current ? "Import and replace" : "Import movie"}</button></div>
+      </div>` : `<div class="file-actions"><button type="button" class="button" data-action="review-import-replacement" data-index="${index}" ${dialog.importing ? "disabled" : ""}>${row.current ? "Review replacement" : "Review import"}</button></div>`}
+    </article>`;
+  }).join("");
+  const emptyState = dialog.queueId
+    ? empty("No matching movie file can be imported here", "Open the completed download in Radarr to review its files.", "download")
+    : empty("No completed downloads ready", "Check again after Radarr finishes the download.", "download");
+  return `${back}${error}${renderImportReasons(messages)}${content || (error ? "" : emptyState)}
     <div class="file-actions"><button type="button" class="button" data-action="reload-replacement-imports" ${dialog.importing ? "disabled" : ""}>Check again</button></div>`;
 }
 

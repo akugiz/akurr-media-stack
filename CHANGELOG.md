@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.39
+
+- Import waiting Radarr downloads directly from Activity. Show why Radarr held the download and confirm any library file replacement.
+
 ## 0.1.38
 
 - Add Radarr and Sonarr category shortcuts below the view tabs, with defaults from each service's root folders.

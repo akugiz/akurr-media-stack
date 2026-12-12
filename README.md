@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.38
+    - url: /akurr/akurr-card.js?v=0.1.39
       type: module
 ```
 
@@ -127,7 +127,9 @@ In **Radarr → Library**, open a movie to see its downloaded files, quality, si
 
 Use **Recently added** above the Radarr and Sonarr library results to see the newest additions first with your current filters. Select it again to return to your chosen sort order.
 
-In Radarr's **Activity** queue, select **Find another release** beside a movie to search for a different version of that movie. In **Choose a release**, tap indexer buttons to filter the results and use **All** to see every indexer.
+In **Radarr → Activity**, select **Import** beside a movie that is **Waiting to import** or **Import blocked**. Akurr shows the file, its quality, and any reason Radarr gives for holding it. Select **Review import** or **Review replacement** and confirm. If the movie already has a library file, **Import and replace** replaces that copy, including when you choose a lower-quality release. These actions require a Home Assistant administrator.
+
+Select **Find another release** beside a queued movie to search for a different version. In **Choose a release**, tap indexer buttons to filter the results and use **All** to see every indexer.
 
 Use **Grab & replace** on a release to review and replace the queued download. Akurr checks that Radarr grabbed a distinct download before asking it to remove the selected queue item and its download data.
 
