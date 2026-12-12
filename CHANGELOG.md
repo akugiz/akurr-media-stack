@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.40
+
+- Expand Jellyfin movie details with cast, directors, and available Seerr and Radarr ratings.
+- Show actual movie file sizes and formats for each version, including in Continue Watching.
+
 ## 0.1.39
 
 - Import waiting Radarr downloads directly from Activity. Show why Radarr held the download and confirm any library file replacement.

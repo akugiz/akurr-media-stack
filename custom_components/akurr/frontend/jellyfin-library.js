@@ -1,4 +1,6 @@
-import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.39";
+import {bytes, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.40";
+import {renderTitleCast, renderTitleFacts, renderTitleRatings} from "./discover-view.js?v=0.1.40";
+import {playbackBitrate} from "./playback-view.js?v=0.1.40";
 
 const JELLYFIN_SORT_OPTIONS = [
   ["title", "Title A–Z"], ["year", "Newest release"], ["rating", "Highest rated"],
@@ -108,23 +110,61 @@ export function renderContinueWatching({items = [], error}) {
   </section>`;
 }
 
+function jellyfinFileFacts(file) {
+  const video = file.video || {};
+  const dimensions = video.width && video.height ? `${video.width}×${video.height}` : "";
+  return [
+    ["Video", [video.codec?.toUpperCase(), dimensions].filter(Boolean).join(" · ")],
+    ["Audio languages", file.audio?.join(", ")],
+    ["Subtitles", file.subtitles?.join(", ")],
+    ["Container", file.container?.toUpperCase()],
+    ["Bitrate", playbackBitrate(file.bitrate)],
+  ];
+}
+
+function jellyfinFileSize(file) {
+  return Number.isFinite(file.size) && file.size > 0 ? bytes(file.size) : "Unavailable";
+}
+
+function renderJellyfinFiles(files) {
+  return `<section class="jellyfin-files" aria-label="Movie files"><h4>Movie files</h4>
+    ${files.map((file, index) => `<article class="movie-file">
+      <strong class="movie-file-name">${esc(file.name || `Version ${index + 1}`)}</strong>
+      ${renderTitleFacts([["File size", jellyfinFileSize(file)], ...jellyfinFileFacts(file)], "")}
+    </article>`).join("")}
+  </section>`;
+}
+
 export function renderJellyfinMovie(dialog, playback) {
-  const movie = dialog.details || dialog.row;
-  const video = movie.video || {};
-  const format = [video.codec?.toUpperCase(), video.width && video.height ? `${video.width}×${video.height}` : ""].filter(Boolean).join(" · ");
-  const fields = [
-    ["Genres", movie.genres?.join(", ")],
-    ["Video", format],
-    ["Audio languages", movie.audio?.join(", ")],
-  ].filter(([, value]) => value);
-  const facts = [movie.series, episodeNumber(movie), movie.year, movie.minutes ? `${movie.minutes} min` : "", movie.content_rating, movie.rating ? `★ ${movie.rating.toFixed(1)}` : ""].filter(Boolean);
-  return `<div class="media-detail">${jellyfinPoster(movie)}<div class="detail-copy">
+  const movie = {...dialog.row, ...dialog.details};
+  const isMovie = dialog.kind === "jellyfin-movie" || movie.media_type === "movie";
+  const credits = dialog.credits || {};
+  const overview = movie.overview || credits.overview;
+  const minutes = movie.minutes || credits.runtime_minutes;
+  const facts = [movie.series, episodeNumber(movie), movie.year, minutes ? `${minutes} min` : "",
+    movie.content_rating || credits.certification, movie.rating ? `★ ${movie.rating.toFixed(1)}` : ""].filter(Boolean);
+  const genres = (movie.genres?.length ? movie.genres : credits.genres)?.join(", ");
+  const directors = (credits.directors?.length ? credits.directors : movie.directors)?.join(", ");
+  const cast = credits.cast?.length ? credits.cast : movie.cast;
+  const files = movie.files || [];
+  const file = files[0] || movie;
+  const info = [["Genres", genres], ["Directed by", directors]];
+  if (dialog.details && files.length < 2) info.push(["File size", jellyfinFileSize(file)], ...jellyfinFileFacts(file));
+
+  const ratingDialog = {
+    row: {id: movie.tmdb_id, title: movie.title, year: movie.year, media_type: "movie"},
+    details: {...credits, imdb_id: credits.imdb_id || movie.imdb_id},
+    ratings: dialog.ratings, radarrRatings: dialog.radarrRatings, ratingsLoading: dialog.ratingsLoading,
+  };
+  return `<div class="media-detail discover-title-summary">${jellyfinPoster(movie)}<div class="detail-copy">
     <h3>${esc(movie.title)}</h3><div class="detail-meta">${facts.map(value => `<span>${esc(value)}</span>`).join("")}</div>
-    ${movie.overview ? `<p>${esc(movie.overview)}</p>` : ""}
-    ${fields.length ? `<dl class="movie-file-info">${fields.map(([name, value]) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
+    ${overview ? `<p>${esc(overview)}</p>` : ""}
+    ${isMovie ? "" : renderTitleFacts([["Genres", genres], ...jellyfinFileFacts(movie)], "")}
   </div></div>
   ${dialog.loading ? `<p class="discover-label" role="status">Loading movie details…</p>` : ""}
   ${dialog.detailsError ? `<div class="inline-error" role="alert">${esc(dialog.detailsError)}</div><button class="button" data-action="jellyfin-movie-retry">Reload details</button>` : ""}
+  ${isMovie ? `${renderTitleFacts(info)}${files.length > 1 ? renderJellyfinFiles(files) : ""}
+    ${renderTitleRatings(ratingDialog, false)}${renderTitleCast(cast)}` : ""}
   ${dialog.resumeProfile ? `<p class="discover-label">Saved position ${esc(eta(movie.played_seconds))}</p>` : ""}
   ${playback}`;
 }

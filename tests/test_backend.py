@@ -876,6 +876,52 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(results[-1], (3, {"device": "Living room TV", "item_id": movie_id}))
         self.assertEqual(session.calls[-1][2]["params"], {"playCommand": "PlayNow", "itemIds": movie_id})
 
+    async def test_jellyfin_movie_details_include_credits_and_the_sizes_of_each_version(self):
+        movie_id, person_id = "a" * 32, "b" * 32
+        movie = {
+            "Id": movie_id, "Type": "Movie", "Name": "Movie with two versions",
+            "ProviderIds": {"Tmdb": "671", "Imdb": "tt0241527", "Other": "private-token"},
+            "People": [
+                {"Name": "A Director", "Type": "Director"},
+                {"Name": "An Actor", "Role": "The lead", "Type": "Actor", "Id": person_id, "PrimaryImageTag": "image"},
+            ],
+            "MediaSources": [
+                {"Id": movie_id, "Name": "1080p", "Size": 5_000_000_000, "Container": "mkv",
+                 "Path": "/private/1080p.mkv", "DirectStreamUrl": "/stream?api_key=private-token",
+                 "MediaStreams": [{"Type": "Audio", "DisplayLanguage": "Lithuanian"}]},
+                {"Id": "c" * 32, "Name": "4K", "Size": 20_000_000_000,
+                 "MediaStreams": [{"Type": "Video", "Codec": "hevc", "Width": 3840, "Height": 2160},
+                                  {"Type": "Subtitle", "Language": "eng"}]},
+            ],
+        }
+        session = Session(Response({"Items": [movie]}))
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        coordinator = SimpleNamespace(
+            entry=SimpleNamespace(entry_id="entry-1", data={"connections": {"jellyfin": {"allowed_library_viewers": ["family"]}}}),
+            client=lambda name: client,
+        )
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        errors, results = [], {}
+        connection = SimpleNamespace(
+            user=SimpleNamespace(id="family", is_admin=False, is_active=True), refresh_token_id="token",
+            send_result=results.__setitem__, send_error=lambda *args: errors.append(args),
+        )
+        await COMMANDS.ws_data(hass, connection, {"id": 1, "kind": "jellyfin_movie", "jellyfin_item": movie_id})
+        self.assertEqual(errors, [])
+        detail = results[1]
+        self.assertEqual((detail["tmdb_id"], detail["imdb_id"], detail["directors"]), (671, "tt0241527", ["A Director"]))
+        self.assertEqual(detail["cast"], [{
+            "name": "An Actor", "character": "The lead",
+            "portrait": f"/api/akurr/entry-1/jellyfin/posters/{person_id}?authSig=preview-signature",
+        }])
+        self.assertEqual([file["size"] for file in detail["files"]], [5_000_000_000, 20_000_000_000])
+        self.assertEqual(detail["files"][0]["audio"], ["Lithuanian"])
+        self.assertEqual(detail["files"][1]["subtitles"], ["eng"])
+        self.assertEqual(detail["files"][1]["video"]["width"], 3840)
+        self.assertNotIn("/private/", json.dumps(detail))
+        self.assertNotIn("private-token", json.dumps(detail))
+        self.assertTrue({"MediaSources", "People", "ProviderIds"}.issubset(session.calls[0][2]["params"]["fields"].split(",")))
+
     async def test_tv_remote_reads_and_controls_only_the_selected_movie_session(self):
         movie_id = "a" * 32
         active = {

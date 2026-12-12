@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.39";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.40";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -46,7 +46,9 @@ ${cardAppearanceStyles}
 .discover-rating-score>span{font-size:12px;color:var(--om-muted)}
 .discover-rating-status{margin:8px 0 0;font-size:11px;color:var(--om-muted)}
 .discover-cast{margin-top:16px}
-.discover-cast h4{margin:0 0 8px;font-size:13px;font-weight:650}
+.discover-cast h4,.jellyfin-files h4{margin:0 0 8px;font-size:13px;font-weight:650}
+.jellyfin-files{margin-top:16px}
+.jellyfin-files .movie-file:last-child{margin-bottom:0}
 .discover-cast ul{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;list-style:none;padding:0;margin:0}
 .discover-cast li{display:flex;align-items:center;gap:8px;min-width:0;padding:7px;border:1px solid var(--om-line);border-radius:8px;background:var(--om-panel)}
 .discover-cast img{flex:none;width:44px;height:60px;object-fit:cover;border-radius:4px}

@@ -193,6 +193,9 @@ async def ws_data(hass, connection, msg):
             elif kind == "jellyfin_movie":
                 result = await client.library_movie(msg["jellyfin_item"])
                 _library_poster(hass, connection, coordinator, result)
+                for person in result.get("cast", []):
+                    if portrait_id := person.pop("portrait_id", None):
+                        person["portrait"] = _signed_jellyfin_poster(hass, connection, coordinator, portrait_id)
             elif kind == "jellyfin_show":
                 result = await client.library_show(msg["jellyfin_item"])
                 _library_poster(hass, connection, coordinator, result)

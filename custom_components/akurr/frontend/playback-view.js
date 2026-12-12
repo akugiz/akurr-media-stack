@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.39";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.40";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -13,7 +13,7 @@ function renderPlaybackCover(row, posters) {
   return `<div class="playback-cover" aria-hidden="true">${icon(row.episode ? "tv" : "film")}${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</div>`;
 }
 
-function playbackBitrate(bits) {
+export function playbackBitrate(bits) {
   if (!Number.isFinite(bits) || bits <= 0) return "";
   if (bits >= 1_000_000) return `${playbackNumber.format(bits / 1_000_000)} Mbps`;
   return `${playbackNumber.format(bits / 1000)} kbps`;

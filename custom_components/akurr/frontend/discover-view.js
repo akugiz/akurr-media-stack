@@ -1,5 +1,5 @@
-import {empty, esc, eta, poster, safeUrl} from "./helpers.js?v=0.1.39";
-import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.39";
+import {empty, esc, eta, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.40";
+import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.40";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {
@@ -102,7 +102,7 @@ export function renderExplore({type, filters, filtersOpen, catalogues, page: req
     ${pager}`;
 }
 
-function renderDiscoverRatings(dialog) {
+export function renderTitleRatings(dialog, showUnavailable = true) {
   const {row, details = {}} = dialog;
   const ratings = {...dialog.radarrRatings, ...dialog.ratings};
   const tmdb = Number(details.tmdb_score || row.rating || ratings.tmdbScore);
@@ -119,7 +119,8 @@ function renderDiscoverRatings(dialog) {
   ].filter(([, , value]) => value);
   const links = ratingProviderLinks(row, details, ratings);
   const status = dialog.ratingsLoading ? "Checking ratings…" :
-    !hasTomatoes && !Number.isFinite(ratings.imdbScore) ? "IMDb and Rotten Tomatoes scores unavailable for this title." : "";
+    showUnavailable && !hasTomatoes && !Number.isFinite(ratings.imdbScore) ? "IMDb and Rotten Tomatoes scores unavailable for this title." : "";
+  if (!scores.length && !status) return "";
   return `<div data-live-key="discover-rating-panel">
     ${scores.length ? `<ul class="discover-ratings" aria-label="Ratings">${scores.map(([provider, name, value]) =>
       `<li><a class="discover-rating-link" href="${esc(links[provider])}" target="_blank" rel="noopener noreferrer"
@@ -129,6 +130,22 @@ function renderDiscoverRatings(dialog) {
       </a></li>`).join("")}</ul>` : ""}
     ${status ? `<p class="discover-rating-status" role="status">${status}</p>` : ""}
   </div>`;
+}
+
+export function renderTitleFacts(info, className = "discover-facts") {
+  const fields = info.filter(([, value]) => value);
+  return fields.length ? `<dl class="movie-file-info ${className}">${fields.map(([name, value]) =>
+    `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : "";
+}
+
+export function renderTitleCast(cast = []) {
+  if (!cast.length) return "";
+  return `<section class="discover-cast" aria-label="Cast"><h4>Cast</h4>
+    <ul>${cast.map(({name, character, portrait}) => {
+      const image = JELLYFIN_POSTER_PATH.test(portrait || "") ? portrait : safeUrl(portrait);
+      return `<li>${image ? `<img src="${esc(image)}" alt="" width="44" height="60" loading="lazy" referrerpolicy="no-referrer">` : ""}
+        <div><strong>${esc(name)}</strong>${character ? `<span>${esc(character)}</span>` : ""}</div></li>`;
+    }).join("")}</ul></section>`;
 }
 
 export function renderDiscoverDetails(dialog, {label, tone}) {
@@ -148,8 +165,7 @@ export function renderDiscoverDetails(dialog, {label, tone}) {
     ["Genres", details.genres?.join(", ")],
     [tv ? "Created by" : "Directed by", (tv ? details.creators : details.directors)?.join(", ")],
     ["Series length", seriesLength],
-  ].filter(([, value]) => value);
-  const cast = details.cast || [];
+  ];
   return `<section class="discover-details" data-live-key="discover-details" aria-label="Title details">
     <div class="media-detail discover-title-summary">${poster(row)}<div class="detail-copy">
       <h3>${esc(row.title)}</h3>
@@ -158,13 +174,8 @@ export function renderDiscoverDetails(dialog, {label, tone}) {
     </div></div>
     ${dialog.detailsLoading ? '<p class="discover-label" role="status">Loading title details…</p>' :
       dialog.detailsError ? '<p class="discover-label" role="status">Extra title details are unavailable.</p>' : ""}
-    ${info.length ? `<dl class="movie-file-info discover-facts">${info.map(([name, value]) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
-    ${renderDiscoverRatings(dialog)}
-    ${cast.length ? `<section class="discover-cast" aria-label="Cast"><h4>Cast</h4>
-      <ul>${cast.map(({name, character, portrait}) => {
-        const image = safeUrl(portrait);
-        return `<li>${image ? `<img src="${esc(image)}" alt="" width="44" height="60" loading="lazy" referrerpolicy="no-referrer">` : ""}
-          <div><strong>${esc(name)}</strong>${character ? `<span>${esc(character)}</span>` : ""}</div></li>`;
-      }).join("")}</ul></section>` : ""}
+    ${renderTitleFacts(info)}
+    ${renderTitleRatings(dialog)}
+    ${renderTitleCast(details.cast)}
   </section>`;
 }

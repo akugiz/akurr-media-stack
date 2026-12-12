@@ -436,11 +436,12 @@ class JellyfinClient(JsonClient):
         return {result_key: items, "total": total, "offset": offset, "page_size": jellyfin_library.MOVIES_PER_PAGE}
 
     async def library_movie(self, item_id):
-        return await self.library_item(item_id, "Movie")
+        return await self.library_item(item_id, "Movie", extra_fields=("MediaSources", "People", "ProviderIds"))
 
-    async def library_item(self, item_id, item_type, user_id=None):
+    async def library_item(self, item_id, item_type, user_id=None, *, extra_fields=()):
         params = {
-            "ids": item_id, "includeItemTypes": item_type, "fields": "Overview,Genres,MediaStreams",
+            "ids": item_id, "includeItemTypes": item_type,
+            "fields": ",".join(("Overview", "Genres", "MediaStreams", *extra_fields)),
             "enableUserData": "true" if user_id else "false", "enableImageTypes": "Primary", "imageTypeLimit": 1,
         }
         if user_id:

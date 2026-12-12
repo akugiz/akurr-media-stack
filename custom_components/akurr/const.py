@@ -2,7 +2,7 @@
 
 DOMAIN = "akurr"
 NAME = "Akurr"
-VERSION = "0.1.39"
+VERSION = "0.1.40"
 TORRENT_HASH_PATTERN = r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\Z"
 MAX_SEERR_EXPLORE_TITLES = 480
 SERVICES = ("qbittorrent", "radarr", "sonarr", "seerr", "prowlarr", "jellystat", "jellyfin")

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from .models import imdb_title_id
+
 MOVIES_PER_PAGE = 48
 RESUME_LIMIT = 12
 MOVIE_SORT = {
@@ -67,30 +69,97 @@ def nonnegative_int(value):
     return value if type(value) is int and value >= 0 else None
 
 
+def _text(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _records(value):
+    return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+
+
+def _track_languages(streams, track_type):
+    return list(dict.fromkeys(
+        name for track in streams if track.get("Type") == track_type
+        and (name := (_text(track.get("DisplayLanguage")) or _text(track.get("Language"))))
+    ))
+
+
+def _stream_info(streams):
+    tracks = _records(streams)
+    video = next((track for track in tracks if track.get("Type") == "Video"), {})
+    return {
+        "video": {
+            "codec": _text(video.get("Codec")),
+            "width": nonnegative_int(video.get("Width")),
+            "height": nonnegative_int(video.get("Height")),
+        },
+        "audio": _track_languages(tracks, "Audio"),
+        "subtitles": _track_languages(tracks, "Subtitle"),
+    }
+
+
+def _movie_files(row, streams):
+    sources = _records(row.get("MediaSources"))
+    files = []
+    for source in sources:
+        # Keep the item-level tracks as a fallback only for the matching file.
+        source_streams = source.get("MediaStreams")
+        matches = len(sources) == 1 or item_id(source.get("Id")) == item_id(row.get("Id"))
+        tracks = _stream_info(source_streams) if source_streams or not matches else streams
+        files.append({
+            "name": _text(source.get("Name")),
+            "size": nonnegative_int(source.get("Size")) or None,
+            "container": _text(source.get("Container")),
+            "bitrate": nonnegative_int(source.get("Bitrate")) or None,
+            **tracks,
+        })
+    return files
+
+
+def _movie_credits(row):
+    providers = row.get("ProviderIds")
+    providers = {key.lower(): value for key, value in providers.items()} if isinstance(providers, dict) else {}
+    tmdb = str(providers.get("tmdb") or "")
+    tmdb_id = int(tmdb) if tmdb.isascii() and tmdb.isdecimal() and len(tmdb) <= 10 else 0
+    people = _records(row.get("People"))
+    directors = list(dict.fromkeys(
+        name for person in people if person.get("Type") == "Director" and (name := _text(person.get("Name")))
+    ))
+    cast, seen = [], set()
+    for person in people:
+        name = _text(person.get("Name"))
+        if person.get("Type") not in ("Actor", "GuestStar") or not name or name.casefold() in seen:
+            continue
+        seen.add(name.casefold())
+        cast.append({
+            "name": name, "character": _text(person.get("Role")),
+            "portrait_id": item_id(person.get("Id")) if person.get("PrimaryImageTag") else None,
+        })
+        if len(cast) == 6:
+            break
+    return {
+        "directors": directors, "cast": cast, "imdb_id": imdb_title_id(providers.get("imdb")),
+        "tmdb_id": tmdb_id if 0 < tmdb_id <= 2_147_483_647 else None,
+    }
+
+
 def media_details(row, item_type):
     media = episode_summary(row) if item_type == "Episode" else media_summary(row, item_type)
     if not media:
         return None
     ticks = row.get("RunTimeTicks")
     genres = row.get("Genres")
-    streams = row.get("MediaStreams")
-    streams = [stream for stream in streams if isinstance(stream, dict)] if isinstance(streams, list) else []
-    video = next((stream for stream in streams if stream.get("Type") == "Video"), {})
+    streams = _stream_info(row.get("MediaStreams"))
     media.update({
-        "overview": row["Overview"] if isinstance(row.get("Overview"), str) else "",
-        "content_rating": row["OfficialRating"] if isinstance(row.get("OfficialRating"), str) else None,
+        "overview": _text(row.get("Overview")),
+        "content_rating": _text(row.get("OfficialRating")) or None,
         "minutes": round(ticks / 600_000_000) if type(ticks) is int and ticks > 0 else None,
         "genres": [name for name in genres if isinstance(name, str)] if isinstance(genres, list) else [],
-        "video": {
-            "codec": video.get("Codec"),
-            "width": video.get("Width"),
-            "height": video.get("Height"),
-        },
-        "audio": list(dict.fromkeys(
-            name for track in streams if track.get("Type") == "Audio"
-            and isinstance(name := (track.get("DisplayLanguage") or track.get("Language")), str)
-        )),
+        "video": streams["video"],
+        "audio": streams["audio"],
     })
+    if item_type == "Movie":
+        media.update(media_type="movie", files=_movie_files(row, streams), subtitles=streams["subtitles"], **_movie_credits(row))
     return media
 
 

@@ -20,11 +20,25 @@ const demoJellyfinGenres = ["Action", "Animation", "Drama", "Science fiction", "
 const demoJellyfinGenresByMovie = [[0, 3], [2, 3], [1], [2, 4], [3], [2], [0, 4], [0]];
 const demoJellyfinMovies = movies.map((movie, index) => {
   const genres = demoJellyfinGenresByMovie[index].map(genre => demoJellyfinGenres[genre]);
+  const video = {codec: "hevc", width: 1920, height: 1080};
+  const audio = index === 2 ? ["Lithuanian", "English"] : ["English"];
+  const file = {
+    name: "1080p Blu-ray", size: [6.5, 9.2, 4.7, 7.1, 8.3, 10.4, 8.7, 6.2][index] * 1024 ** 3,
+    container: "mkv", bitrate: 8_000_000, video, audio, subtitles: ["English"],
+  };
+  const files = index === 0 ? [file, {
+    ...file, name: "4K Blu-ray", size: 24 * 1024 ** 3, bitrate: 22_000_000,
+    video: {...video, width: 3840, height: 2160},
+  }] : [file];
+  const localCredits = index === 0 ? {
+    directors: ["Denis Villeneuve"], cast: [{name: "Timothée Chalamet", character: "Paul Atreides"}],
+  } : {};
   return {
-    ...movie, id: String(index + 1).padStart(32, "0"), minutes: [166, 169, 102, 132, 144, 180, 152, 120][index],
+    ...movie, ...localCredits, id: String(index + 1).padStart(32, "0"), tmdb_id: movie.id,
+    minutes: [166, 169, 102, 132, 144, 180, 152, 120][index],
     library_id: demoJellyfinLibraries[index === 2 ? 1 : 0].id,
     genre_ids: genres.map(genre => genre.id), genres: genres.map(genre => genre.name),
-    video: {codec: "hevc", width: 1920, height: 1080}, audio: index === 2 ? ["Lithuanian", "English"] : ["English"],
+    video, audio, files,
   };
 });
 const shows=[

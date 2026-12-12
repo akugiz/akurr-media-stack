@@ -297,6 +297,7 @@ test("Jellyfin category filters open movie details and play the library item", a
     await card._openJellyfinMovie(movie);
     assert.match(card.shadowRoot.innerHTML, /102 min/);
     assert.match(card.shadowRoot.innerHTML, /Lithuanian, English/);
+    assert.match(card.shadowRoot.innerHTML, /<dt>File size<\/dt><dd>4\.7 GiB<\/dd>/);
     await card._playOnTv();
     assert.equal(playback[0].jellyfin_item, movie.id);
     assert.equal(playback[0].tmdb_id, undefined);
@@ -306,6 +307,55 @@ test("Jellyfin category filters open movie details and play the library item", a
     assert.equal(state.libraryId, "");
     assert.equal(state.genreId, "");
   } finally {
+    card.disconnectedCallback();
+  }
+});
+
+test("Jellyfin shows local movie versions before loading the Seerr title credits and ratings", async () => {
+  const card = await connectedCard();
+  const url = "https://image.tmdb.org/t/p/w185/test-actor.jpg";
+  const credits = Promise.withResolvers();
+  const requested = Promise.withResolvers();
+  const metadataRequests = [];
+  const callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (["seerr_details", "ratings", "radarr_ratings"].includes(message.kind)) metadataRequests.push(message);
+    if (message.kind === "seerr_details") {
+      requested.resolve();
+      return credits.promise;
+    }
+    return callWS(message);
+  };
+  card.setConfig({jellyfin_device_id: "demo-tv"});
+  try {
+    card._nav("jellyfin");
+    await card._loadJellyfinPage();
+    const movie = card._jellyfinLibrary.page.movies.find(row => row.title === "Dune: Part Two");
+    const opening = card._openJellyfinMovie(movie);
+    await requested.promise;
+    let html = card.shadowRoot.innerHTML;
+    assert.match(html, /Movie files/);
+    assert.match(html, /1080p Blu-ray[\s\S]*6\.5 GiB[\s\S]*4K Blu-ray[\s\S]*24 GiB/);
+    assert.match(html, /Denis Villeneuve/);
+    assert.match(html, /Paul Atreides/);
+    assert.match(html, /data-action="play-on-tv"/);
+    credits.resolve({
+      directors: ["Denis Villeneuve"], tmdb_score: 8.1, imdb_id: "tt15239678",
+      cast: [{name: "Actor & Actor", character: "Role <one>", portrait: url}],
+    });
+    await opening;
+    html = card.shadowRoot.innerHTML;
+    assert.deepEqual(metadataRequests.map(message => [message.kind, message.media_id]), [
+      ["seerr_details", 693134], ["ratings", 693134], ["radarr_ratings", 693134],
+    ]);
+    assert.match(html, /Actor &amp; Actor[\s\S]*Role &lt;one&gt;/);
+    assert.ok(html.includes(`src="${url}"`));
+    assert.match(html, /aria-label="TMDB 8\.1\/10, opens in a new tab"/);
+    assert.match(html, /aria-label="Rotten Tomatoes critics 91%, opens in a new tab"/);
+    assert.match(html, /aria-label="Metacritic 79\/100, opens in a new tab"/);
+    assert.doesNotMatch(html, /data-change="request-4k"/);
+  } finally {
+    credits.resolve({});
     card.disconnectedCallback();
   }
 });
