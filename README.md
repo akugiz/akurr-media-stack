@@ -1,143 +1,179 @@
-# Akurr Media Stack
+# 🎬 Akurr Media Stack
 
-**Find a movie, request it, check the download and play it on your TV from one Home Assistant dashboard.** You can share the same card with your household. Each person can have their own Jellyfin libraries, Continue Watching list and TV.
+**One Home Assistant card for movies and TV shows.** Use your phone to request a movie, check the download and start it on your TV.
 
-The **integration** connects Home Assistant to your media apps. The **card** is the part you see and use. One download includes both.
+Everyone at home can use the same card with their own Jellyfin profile and TV.
 
-[Install](#install-with-hacs) · [Connect your apps](#connect-your-apps) · [Add the card](#add-the-card) · [Share it](#permissions) · [Fix a problem](#troubleshooting)
+[🚀 Get started](#install-with-hacs) · [📺 Play on TV](#jellyfin-library-and-play-on-tv) · [👥 Share the card](#permissions) · [🛟 Get help](#troubleshooting)
 
-**New here?** Pick one app you already use. If you have Jellyfin, connect just Jellyfin and open a movie. You can add the other apps later. Akurr expects the apps you choose to be installed and working already.
+<a id="what-would-you-like-to-do"></a>
 
-## What would you like to do?
+## 📱 What can I do?
 
-The menu moves from the side to the bottom when the card is narrow. Use the first two columns to find the same page on a computer or phone.
-
-| Wide card | Narrow card | What you can do |
+| Phone | Computer | What you can do |
 | --- | --- | --- |
-| [Overview](docs/DOWNLOADS.md#overview) | Home | Check free space, downloads and recent imports. |
-| [qBittorrent](docs/DOWNLOADS.md#check-a-download) | Downloads | See speeds, time left and who is sharing a file. |
-| [Radarr](docs/DOWNLOADS.md#find-a-movie-or-series) | Movies | Manage movies, check files and find another version. |
-| [Sonarr](docs/DOWNLOADS.md#find-a-movie-or-series) | TV | Manage shows, seasons and episodes. |
-| [Seerr](docs/REQUESTS.md) | Discover | Find a title, watch a trailer or request another season. |
-| [Jellyfin](docs/JELLYFIN.md) | Library | Browse your library, resume a show, control your TV or [change audio and subtitles](docs/JELLYFIN.md#change-the-language-while-watching). |
-| [Torrent.ai](docs/REQUESTS.md#open-a-release-in-seerr) | Releases | Check new releases from Prowlarr and open a title in Seerr. |
-| [Playback](docs/JELLYFIN.md#see-who-is-watching) | Playback | See live streams and watch history from Jellystat. |
+| 🏠 Home | [Overview](docs/DOWNLOADS.md#overview) | Check free space and see what's new. |
+| ⬇️ Downloads | [qBittorrent](docs/DOWNLOADS.md#check-a-download) | Check speed and time left. |
+| 🎬 Movies | [Radarr](docs/DOWNLOADS.md#find-a-movie-or-series) | Check movie files and quality. |
+| 📺 TV | [Sonarr](docs/DOWNLOADS.md#find-a-movie-or-series) | Find missing episodes and seasons. |
+| 🔍 Discover | [Seerr](docs/REQUESTS.md) | Watch trailers and request movies or shows. |
+| 🍿 Library | [Jellyfin](docs/JELLYFIN.md) | Play a movie or resume a show. |
+| ✨ Releases | [Torrent.ai](docs/REQUESTS.md#open-a-release-in-seerr) | Open new releases in Seerr. |
+| 🕒 Playback | [Playback](docs/JELLYFIN.md#see-who-is-watching) | See who's watching with Jellystat. |
 
-### How a movie gets to your TV
+<a id="how-a-movie-gets-to-your-tv"></a>
 
-1. You ask for a movie in **Seerr**. It may need approval.
-2. **Radarr** looks for a suitable file. **Sonarr** does this for TV shows.
-3. Your download app, such as **qBittorrent**, gets the file.
-4. Radarr or Sonarr **imports** it. This means it puts the finished file in your library.
-5. **Jellyfin** scans that library. Now you can open the title and select **Play on TV**.
+<details>
+<summary>🎞️ How does a movie get to my TV?</summary>
 
-This example assumes the apps already work together. You can use Akurr for just one part of the process.
+If your apps already work together, here's what happens.
 
-## Install with HACS
+1. You request a movie in **Seerr**. Someone may need to approve it.
+2. **Radarr** finds the movie. **Sonarr** does the same for TV shows.
+3. **qBittorrent** downloads the file.
+4. Radarr or Sonarr puts the finished file in your library.
+5. **Jellyfin** finds it. Open the poster and tap **Play on TV**.
 
-You need a Home Assistant administrator account. Akurr lists **Home Assistant 2025.7.0** or newer for installation through HACS, the Home Assistant Community Store. [Set up HACS](https://www.hacs.xyz/docs/use/) or [install Akurr manually](docs/SETTINGS.md#install-without-hacs).
+</details>
+
+<a id="install-with-hacs"></a>
+
+## 🚀 Set up Akurr in 3 steps
+
+You'll need **Home Assistant 2025.7.0** or newer, an **admin** login and one working media app.
+
+💡 **Already use Jellyfin?** Start with just Jellyfin. Add other apps later.
+
+### 1️⃣ Install with HACS
+
+HACS is the Home Assistant Community Store. [Set up HACS](https://www.hacs.xyz/docs/use/) or [install Akurr without it](docs/SETTINGS.md#install-without-hacs).
+
+1. [**📥 Open Akurr in HACS**](https://my.home-assistant.io/redirect/hacs_repository/?owner=akugiz&repository=akurr-media-stack&category=integration). If asked, choose **Integration**.
+2. Tap **Download**. You get the integration and the card together.
+3. **Restart Home Assistant.**
+
+<details>
+<summary>🔧 Can't open the link? Add Akurr to HACS yourself</summary>
 
 1. In Home Assistant, open **HACS → ⋮ → Custom repositories**.
-2. Paste `https://github.com/akugiz/akurr-media-stack` into **Repository**.
-3. Choose **Integration** as the type and press **Add**. Close the window.
-4. Search HACS for **Akurr**, open it and press **Download**.
-5. Restart Home Assistant. Wait for it to come back online.
+2. Copy this address into **Repository**.
 
-## Connect your apps
+   ```text
+   https://github.com/akugiz/akurr-media-stack
+   ```
 
-1. Open **Settings → Devices & services → Add integration**. Search for **Akurr**.
-2. Give the connection a name. Tick the apps you want and **untick any you do not have**. Jellyfin and Jellystat start unticked.
-3. Leave the download refresh interval at **10 seconds** to start.
-4. Enter the details for each app. Akurr tests each connection before you continue.
+3. Choose **Integration** and tap **Add**.
+4. Close the window. Search HACS for **Akurr** and tap **Download**.
+5. Restart Home Assistant.
 
-### What do I enter?
+</details>
 
-A **server URL** is the address Home Assistant uses to reach the app. For example, if you open Jellyfin at `http://media-server:8096/web/index.html`, enter `http://media-server:8096`. Replace `media-server` and the port with your own values. Include a service path if you use one, such as `https://example.test/radarr`.
+<a id="connect-your-apps"></a>
 
-An **API key** is a secret that lets one app talk to another. Keep keys, passwords and private feed links out of the card, screenshots and GitHub issues.
+### 2️⃣ Connect your apps
 
-| App | What you need as well as the address |
+1. Open **Settings → Devices & services → Add integration**.
+2. Search for **Akurr**. Give the connection a name.
+3. Tick only the apps you use. Leave the refresh time at **10 seconds**.
+4. Enter each app's address and sign-in details. Akurr checks each connection.
+
+<a id="what-do-i-enter"></a>
+
+<details>
+<summary>🔑 Which address and API key do I use?</summary>
+
+Use the address Home Assistant can reach. If you open Jellyfin at `http://media-server:8096/web/index.html`, enter `http://media-server:8096`. Replace `media-server` with your server name or IP address.
+
+An **API key** is like a password for an app. Enter it during setup. Keep it out of screenshots, card settings and GitHub posts.
+
+| App | Where to look |
 | --- | --- |
-| qBittorrent | The username and password you use for its **Web UI**. |
-| Radarr | The API key in **Settings → General** in Radarr. |
-| Sonarr | Its own API key in **Settings → General** in Sonarr. |
-| Seerr | The API key in **Settings → General**. Leave **Seerr user ID** at `0` to use the key's default account, or enter a numeric Seerr user ID. |
-| Jellyfin | Open the Jellyfin admin **Dashboard → API Keys** and create a key for Akurr. |
-| Jellystat 1.x | A key from Jellystat settings. This is separate from the Jellyfin key. |
-| Torrent.ai / Prowlarr | The Prowlarr API key and the number for your [Torrent.ai or Torrent.LT indexer](docs/REQUESTS.md#connect-prowlarr). Use the Prowlarr server address. |
+| Jellyfin | **Dashboard → API Keys**. Create a key for Akurr. |
+| Seerr | **Settings → General**. Leave **Seerr user ID** at `0` to use the default account. |
+| Radarr and Sonarr | **Settings → General** in each app. Each has its own key. |
+| qBittorrent | Use your Web UI username and password. |
+| Jellystat 1.x | Use the key from Jellystat settings. |
+| Torrent.ai or Torrent.LT | Use the Prowlarr address, API key and [indexer ID](docs/REQUESTS.md#connect-prowlarr). |
 
-To change the apps later, open **Settings → Devices & services → Akurr → ⋮ → Reconfigure**. Keep the boxes ticked for the apps you want to keep. Leaving a saved password or key blank keeps its current value.
+To add another app, open **Settings → Devices & services → Akurr → ⋮ → Reconfigure**. Keep the apps you still use ticked. Leave a saved key or password blank to keep it.
 
-## Add the card
+</details>
 
-1. Open the dashboard and select **Edit dashboard**.
-2. Add a card and search for **Akurr**. Choose it and press **Save**.
-3. If you have several connections, choose one in **Edit card → General → Akurr connection**.
-4. Open a tab for an app you connected. Check a title or a download against the same app.
+<a id="add-the-card"></a>
 
-For a full-width card, create a [Panel view](https://www.home-assistant.io/dashboards/panel/) and put only Akurr in it. A regular dashboard column works too. Most users can skip YAML.
+### 3️⃣ Add the card
 
-**To test Jellyfin**, open **Jellyfin → Movies** or **Library → Movies** on a phone. Search for a movie you own and open its poster. You can do this with the TV off.
+1. Open your dashboard and tap **Edit dashboard → Add card**.
+2. Search for **Akurr**, choose it and tap **Save**.
+3. Open an app you connected. For Jellyfin, try **Library → Movies** on your phone.
 
-## Permissions
+[Make the card full width](https://www.home-assistant.io/dashboards/panel/) · [Change colours and tabs](docs/SETTINGS.md#change-the-card)
 
-Use a separate Home Assistant login for each person. You can all open the same dashboard.
+<a id="jellyfin-library-and-play-on-tv"></a>
 
-1. As an administrator, open **Edit card → Permissions**.
-2. Tick the person's name for the features they need.
-3. For a personal library, choose both their **Home Assistant user** and **Jellyfin profile** under **Household TVs & profiles** before saving.
-4. Press **Save permissions**. Check the result using the person's login.
+## 📺 Play on your TV
 
-| Choice | What it gives the person |
-| --- | --- |
-| **Seerr requests** | Send requests and see the shared request list for the configured Seerr account. |
-| **Jellyfin library** | Browse Jellyfin. Link a profile to use that person's library limits and watch progress. |
-| **Household TVs & profiles** | Link a profile and, if wanted, assign a TV and remote. |
-| **Playback** | See Jellystat streams and history. With Jellyfin connected, a member needs a linked profile and sees their own activity. With Jellystat alone, selected viewers see household activity. |
+1. Sign in to **Jellyfin on your TV**. Leave it open.
+2. In Home Assistant, open **Edit card → Jellyfin → Play on TV**.
+3. Tap **Refresh devices**, choose your TV under **Jellyfin device** and save.
+4. On your phone, open **Library**, pick a movie and tap **Play on TV**.
+
+Use **Now playing** to pause, skip or play the next episode.
+
+- 🔊 **Audio & subtitles** shows the available languages. Choose **Off** to hide subtitles.
+- ⏹️ **Stop** ends the video. The TV stays on.
+- ⏻ **Power** asks before turning off the TV. Check the TV name, then tap **Cancel** or **Turn off**.
+
+For power controls, [select your paired LG or Samsung TV](docs/JELLYFIN.md#set-up-the-administrators-tv) in the card settings.
+
+[🕹️ All remote controls](docs/JELLYFIN.md#use-the-remote) · [📡 My TV is missing](docs/JELLYFIN.md#my-tv-is-missing) · [💤 Wake my TV](docs/JELLYFIN.md#wake-the-tv-and-open-jellyfin)
+
+<a id="permissions"></a>
+
+## 👥 Share the card
+
+Give each person their own Home Assistant login.
+
+1. As an admin, open **Edit card → Permissions**.
+2. Tick their name under **Jellyfin library**.
+3. Under **Household TVs & profiles**, choose their Home Assistant user and Jellyfin profile.
+4. Choose their TV or leave **No TV access**. Tap **Save permissions**.
+
+Now **Continue Watching** shows where that person stopped, even without a TV.
 
 > [!IMPORTANT]
-> **Shared library · all titles** gives access to the full shared Jellyfin catalogue. Choose the person's profile if they should see only certain libraries. **No TV access** keeps their profile and progress without giving them a remote.
+> **Shared library · all titles** shows every Jellyfin title. To limit what someone sees in Jellyfin, link their own profile. Hiding a tab only changes the menu.
 
-**Save permissions** takes effect immediately on every card using that connection. Cancelling the card editor afterwards leaves those changes in place. Untick a name and save to remove access. An empty permission list leaves that feature with administrators.
+<details>
+<summary>🔐 Who can request movies or see watch history?</summary>
 
-**Tab visibility** changes the layout of one card. Hiding a tab does not restrict access to the underlying data. Jellyfin library limits apply inside Jellyfin. Other connected apps can still show titles and downloads. Only administrators can change files, manage downloads, grab releases or force a refresh of all services.
+- Under [**Seerr requests**](docs/REQUESTS.md#let-someone-request-titles), tick each person who can send requests. They share the same request list.
+- Under [**Playback**](docs/JELLYFIN.md#see-who-is-watching), choose who can see watch history. With Jellyfin connected, members need a linked profile and see their own activity. With Jellystat alone, selected viewers see everyone's activity.
+- Only admins can manage downloads and files.
 
-## Jellyfin library and Play on TV
+**Save permissions** changes access immediately on every card using this connection.
 
-You can [link a household member to a profile](docs/JELLYFIN.md#link-a-household-member) today and add their TV later. **Continue Watching** uses the profile's saved progress. The separate **Playback** tab uses [Jellystat](docs/JELLYFIN.md#see-who-is-watching) for viewing history.
+</details>
 
-### Optional TV setup
+[👤 Link a profile](docs/JELLYFIN.md#link-a-household-member) · [📺 Assign a TV](docs/JELLYFIN.md#assign-a-tv)
 
-Open the Jellyfin app on the TV, sign in to the same server and leave the app open. Choose the guide for your setup.
+<a id="where-do-i-change-a-setting"></a>
+<a id="troubleshooting"></a>
 
-- [Set up the administrator's TV](docs/JELLYFIN.md#set-up-the-administrators-tv)
-- [Assign a TV to a household member](docs/JELLYFIN.md#assign-a-tv)
-- [Make a Samsung or LG TV wake up](docs/JELLYFIN.md#wake-the-tv-and-open-jellyfin)
-- [Play a movie or episode and use the remote](docs/JELLYFIN.md#watch-a-movie-or-an-episode)
+## 🛟 Help and shortcuts
 
-## Where do I change a setting?
-
-| I want to… | Go to… |
+| I want to… | Open this guide |
 | --- | --- |
-| Change an address, key or refresh interval | **Devices & services → Akurr → ⋮ → Reconfigure** |
-| Get a phone alert when a movie or episode is ready | **Devices & services → Akurr → Configure** · [Phone alerts](docs/SETTINGS.md#phone-notifications) |
-| Change colours, starting page or visible tabs | **Edit card** · [Card settings](docs/SETTINGS.md#change-the-card) |
-| Choose a default folder or quality for requests | **Edit card → Seerr** · [Request defaults](docs/REQUESTS.md#choose-quality-and-folder) |
-| Fix duplicate folders after a rename | [Check the saved paths](docs/DOWNLOADS.md#after-renaming-a-folder) |
-| Update Akurr or install it manually | [Installation and updates](docs/SETTINGS.md#update-akurr) |
+| 🧩 Find a missing card | [Reload the card](docs/SETTINGS.md#the-card-is-missing) |
+| 🔌 Fix an offline app | [Check the connection](docs/SETTINGS.md#an-app-will-not-connect) |
+| 🔒 Find a missing button | [Check permissions](docs/SETTINGS.md#a-tab-or-button-is-missing) |
+| ➕ Request the next season | [Use Request more](docs/REQUESTS.md#request-another-season) |
+| ⚙️ Choose a download folder | [Set the folder and quality](docs/REQUESTS.md#choose-quality-and-folder) |
+| 📁 Fix duplicate folders | [Check renamed folders](docs/DOWNLOADS.md#after-renaming-a-folder) |
+| ⏳ Fix a download stuck at 100% | [Check why it's missing from Jellyfin](docs/DOWNLOADS.md#the-download-is-finished-but-i-cannot-watch-it) |
+| 🔔 Get a phone alert | [Set up notifications](docs/SETTINGS.md#phone-notifications) |
+| 🔄 Update Akurr | [Update with HACS](docs/SETTINGS.md#update-akurr) |
 
-## Troubleshooting
+Still stuck? [Report a problem](https://github.com/akugiz/akurr-media-stack/issues) with your Home Assistant version, Akurr version and error message. Hide private details first.
 
-| Problem | First thing to try |
-| --- | --- |
-| Akurr is missing from the card list | Restart Home Assistant after installation, then reload the browser or reopen the phone app. [Check the card resource](docs/SETTINGS.md#the-card-is-missing). |
-| An app is offline | Check the address and credentials from [connection help](docs/SETTINGS.md#an-app-will-not-connect). Other apps can keep working. |
-| A tab or button is missing | Check the selected connection, **Permissions** and **Tab visibility**. [Check access](docs/SETTINGS.md#a-tab-or-button-is-missing). |
-| My Samsung TV is in Home Assistant but missing here | [Check the Jellyfin app and the two TV lists](docs/JELLYFIN.md#my-tv-is-missing). |
-| The TV turns off but will not turn on | [Test power from standby](docs/JELLYFIN.md#wake-the-tv-and-open-jellyfin) before testing playback. |
-| I already asked for season 1 | Go to **Seerr → Requests → Request more**. [Choose the next season](docs/REQUESTS.md#request-another-season). |
-| A download is stuck or says 100% | Check **Radarr** or **Sonarr → Activity**. [Check the import](docs/DOWNLOADS.md#the-download-is-finished-but-i-cannot-watch-it). |
-
-Still stuck? [Open an issue](https://github.com/akugiz/akurr-media-stack/issues) with your Home Assistant and Akurr versions, the app name, the step that failed and the exact message. Cover private details in any screenshots.
-
-Akurr is an early release. The preview uses sample data. [Changes](CHANGELOG.md) · [Preview and tests](docs/SETTINGS.md#preview-and-tests) · [Live checks](docs/LIVE_TESTING.md) · [MIT licence](LICENSE)
+[What's new](CHANGELOG.md) · [Preview and tests](docs/SETTINGS.md#preview-and-tests) · [Live checks](docs/LIVE_TESTING.md) · [MIT licence](LICENSE)
