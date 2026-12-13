@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.47";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.48";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -28,6 +28,10 @@ ${cardAppearanceStyles}
 .movie-file-info div{min-width:0}.movie-file-info dt,.movie-file-path span{font-size:10px;color:var(--om-muted)}
 .movie-file-info dd{font-size:12px;margin:2px 0 0;overflow-wrap:anywhere}
 .discover-title-summary .detail-copy{min-width:0;overflow-wrap:anywhere}
+.title-profile{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 9px;margin:14px 0 0;line-height:1.45}
+.title-profile dt{font-size:11px;color:var(--om-muted)}
+.title-profile dd{margin:0;min-width:0;font-size:12px;font-weight:600;overflow-wrap:anywhere}
+@container(max-width:480px){.title-profile{display:grid;grid-template-columns:minmax(0,1fr)}}
 .button.edit-title{margin-top:14px;min-height:44px;max-width:100%;white-space:normal}
 .button.edit-title .icon{color:var(--om-highlight)}
 dialog.title-edit-dialog{width:min(610px,calc(100vw - 20px))}

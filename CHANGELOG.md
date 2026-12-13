@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.48
+
+- Show the assigned quality profile in Radarr movie and Sonarr series details, including titles with no downloaded file.
+
 ## 0.1.47
 
 - Let Home Assistant administrators change a movie's or series' root folder and quality profile in the Radarr and Sonarr library dialogs.

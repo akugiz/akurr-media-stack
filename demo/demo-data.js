@@ -157,16 +157,18 @@ export function createDemoHass(){
   let torrents = structuredClone(demoTorrents);
   const libraries = structuredClone(demoLibraries);
   const demoTitleProfiles = new Map();
+  const demoQualityProfiles = [{id: 1, name: "HD-1080p"}, {id: 2, name: "Ultra HD"}, {id: 3, name: "Any"}];
+  const profileFor = (service, id) => demoTitleProfiles.get(`${service}:${id}`) || 1;
   function demoEditOptions(service, mediaId) {
     const row = libraries[service].find(item => item.id === mediaId);
     const roots = demoManagerFolders[service];
     const rootId = roots.indexOf(row.root_folder) + 1;
-    const profileId = demoTitleProfiles.get(`${service}:${mediaId}`) || 1;
+    const profileId = profileFor(service, mediaId);
     const folders = roots.map((path, index) => ({
       id: index + 1, path, destination: `${path}/${row.title} (${row.year})`,
     }));
     return {
-      folders, profiles: [{id: 1, name: "HD-1080p"}, {id: 2, name: "Ultra HD"}, {id: 3, name: "Any"}],
+      folders, profiles: structuredClone(demoQualityProfiles),
       root_id: rootId, profile_id: profileId, path: folders[rootId - 1].destination,
       revision: `${service === "radarr" ? "a" : "b"}${mediaId}${rootId}${profileId}`.padStart(64, "0"),
     };
@@ -321,7 +323,10 @@ export function createDemoHass(){
           return demoEditOptions(message.service, message.media_id);
         }
         if (message.kind === "library_details") {
-          return structuredClone({rows: libraries[message.service], root_folders: demoManagerFolders[message.service]});
+          const rows = libraries[message.service].map(row => ({
+            ...row, quality_profile: demoQualityProfiles.find(p => p.id === profileFor(message.service, row.id))?.name,
+          }));
+          return structuredClone({rows, root_folders: demoManagerFolders[message.service]});
         }
         if (message.kind === "library_options") {
           const genres = [...new Set(libraries[message.service].flatMap(row => row.genres))].sort();

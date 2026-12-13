@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.47
+    - url: /akurr/akurr-card.js?v=0.1.48
       type: module
 ```
 
@@ -131,7 +131,9 @@ Downloads from the release browser go to **Radarr or Sonarr**, which choose thei
 
 In **Radarr → Library**, open a movie to see its downloaded files, quality, size, video and audio details, and Radarr path. **Delete file** asks you to review the individual file before Radarr removes it. The movie stays in your library. In **Find releases**, sort by seeders or manager order and choose which indexers to show.
 
-In **Radarr → Library**, open a movie and select **Edit movie**. In **Sonarr → Library**, open a show and select **Edit series**. Home Assistant administrators can pick the **Root folder** and **Quality profile** configured in that manager. Sonarr changes apply to the entire series. Changing only the profile leaves files in place.
+Open a movie in **Radarr → Library** or a series in **Sonarr → Library** to see its assigned **Quality profile** below the synopsis. The **Quality** field under **Downloaded files** describes the actual file. If the manager cannot supply the profile name, Akurr shows **Unavailable**.
+
+Home Assistant administrators can select **Edit movie** or **Edit series** to change the **Root folder** and **Quality profile**. Sonarr changes apply to the entire series. Changing only the profile leaves files in place.
 
 For a new root, check the current and new paths. Akurr keeps the title's folder name. Choose **Move movie files** or **Move all seasons and files** to have the manager move them in the background. Choose **Update the path only** if you already moved the files or there are no files to move. Files left at the old location can appear missing. Save to confirm.
 

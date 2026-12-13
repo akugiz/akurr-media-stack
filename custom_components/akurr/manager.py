@@ -205,7 +205,7 @@ def library_rows(records, service):
     return sorted((_library_row(media, is_tv) for media in records), key=lambda row: row["title"].casefold())
 
 
-def library_details(records, service, folders):
+def library_details(records, service, folders, profile_names):
     is_tv = service == "sonarr"
     roots = {_library_path(folder): folder for folder in folders}
     # Use the most specific configured root for the actual title path.
@@ -222,6 +222,9 @@ def library_details(records, service, folders):
         root_folder = roots.setdefault(root, str(root)) if root else ""
         row = _library_row(media, is_tv)
         row["root_folder"] = root_folder
+        profile_id = media.get("qualityProfileId")
+        if _valid_id(profile_id) and profile_id in profile_names:
+            row["quality_profile"] = profile_names[profile_id]
         if is_tv and media.get("pendingPath"):
             row["moving"] = True
         rows.append(row)
@@ -233,6 +236,22 @@ def library_details(records, service, folders):
 
 def _valid_id(value):
     return type(value) is int and value > 0
+
+
+def _profile_names(profiles):
+    return {
+        profile["id"]: profile["name"].strip() for profile in profiles
+        if isinstance(profile, dict) and _valid_id(profile.get("id"))
+        and isinstance(profile.get("name"), str) and profile["name"].strip()
+    }
+
+
+async def library_profile_names(client):
+    try:
+        profiles = await client.request("GET", "qualityprofile", timeout=5)
+    except MediaError:
+        return {}  # A missing profile list shouldn't prevent browsing titles.
+    return _profile_names(profiles) if isinstance(profiles, list) else {}
 
 
 def _edit_folders(path, records):
@@ -284,12 +303,7 @@ async def _edit_snapshot(client, media_id):
     ):
         raise MediaError("Check this title's folder in the manager before editing.")
     current_id, folders = _edit_folders(path, roots)
-    choices = sorted(
-        ({"id": profile["id"], "name": profile["name"]} for profile in profiles
-         if isinstance(profile, dict) and _valid_id(profile.get("id"))
-         and isinstance(profile.get("name"), str) and profile["name"].strip()),
-        key=lambda profile: profile["id"],
-    )
+    choices = [{"id": key, "name": name} for key, name in sorted(_profile_names(profiles).items())]
     profile_id = item.get("qualityProfileId")
     if (not _valid_id(profile_id) or not any(p["id"] == profile_id for p in choices)
             or not any(f["id"] == current_id for f in folders)):

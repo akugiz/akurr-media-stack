@@ -218,10 +218,17 @@ class AkurrCoordinator(DataUpdateCoordinator):
         _, rows = await self._library_snapshot(name, force=force)
         return rows
 
-    async def library_details(self, name):
+    async def library_details(self, name, *, include_profiles=True):
         client = self.client(name)
-        (records, _), roots = await asyncio.gather(
+
+        async def profile_names():
+            if not include_profiles:
+                return {}
+            return await self.cached(f"{name}/quality_profiles", 120, lambda: manager.library_profile_names(client))
+
+        (records, _), roots, profiles = await asyncio.gather(
             self._library_snapshot(name),
             self.cached(f"{name}/root_folders", 120, lambda: manager.library_root_folders(client)),
+            profile_names(),
         )
-        return manager.library_details(records, name, roots)
+        return manager.library_details(records, name, roots, profiles)

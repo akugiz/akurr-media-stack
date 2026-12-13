@@ -1934,6 +1934,7 @@ test("Radarr and Sonarr editors require a file choice and refresh the saved titl
       const row = card._libraries[service].find(item => item.has_file);
       await card._openLibrary(row, service);
       assert.match(html(), service === "radarr" ? /Edit movie/ : /Edit series/);
+      assert.match(html(), /<dt>Quality profile<\/dt><dd>HD-1080p<\/dd>/);
       await click("edit-title");
       const {options} = card._dialog;
       assert.equal(options.folders[0].path, row.root_folder);
@@ -1962,6 +1963,7 @@ test("Radarr and Sonarr editors require a file choice and refresh the saved titl
         service, media_id: row.id, edit_revision: options.revision, root_id: 2, profile_id: 2, move_files: move}]);
       assert.equal(card._dialog.kind, "library");
       assert.equal(card._dialog.row.root_folder, options.folders[1].path);
+      assert.match(html(), /<dt>Quality profile<\/dt><dd>Ultra HD<\/dd>/);
       if (move) assert.ok(card._dialog.files[0].path.startsWith(options.folders[1].destination + "/"));
       await click("edit-title");
       assert.equal(card._dialog.profileId, 2);
@@ -1972,16 +1974,33 @@ test("Radarr and Sonarr editors require a file choice and refresh the saved titl
       assert.equal(calls[1].move_files, false);
       assert.equal(calls[1].profile_id, 3);
       assert.equal(calls[1].root_id, 2);
+      assert.match(html(), /<dt>Quality profile<\/dt><dd>Any<\/dd>/);
       await click("edit-title");
       change("title-profile", 1);
       await click("back-library");
       assert.equal(calls.length, 2);
       card._hass.setRole("requester");
       assert.doesNotMatch(html(), /data-action="edit-title"/);
+      assert.match(html(), /<dt>Quality profile<\/dt><dd>Any<\/dd>/);
       await click("edit-title");
       assert.equal(card._dialog.kind, "library");
     } finally { card.disconnectedCallback(); }
   }
+});
+
+test("library info shows the assigned quality profile separately from the movie file quality", async () => {
+  const card = await connectedCard();
+  try {
+    await card._loadLibrary("radarr");
+    const movie = card._libraries.radarr.find(item => item.has_file);
+    await card._openLibrary({...movie, quality_profile: "Any & <LT>"}, "radarr");
+    const html = card.shadowRoot.innerHTML;
+    assert.match(html, /<dt>Quality profile<\/dt><dd>Any &amp; &lt;LT&gt;<\/dd>/);
+    assert.ok(html.indexOf("<dt>Quality profile") < html.indexOf('data-action="edit-title"'));
+    assert.ok(html.includes(card._dialog.files[0].quality));
+    await card._openLibrary({...movie, quality_profile: null}, "radarr");
+    assert.match(card.shadowRoot.innerHTML, /<dt>Quality profile<\/dt><dd>Unavailable<\/dd>/);
+  } finally { card.disconnectedCallback(); }
 });
 
 test("series editing reports stale changes and drops the editor on lost permission", async () => {
@@ -2006,7 +2025,7 @@ test("series editing reports stale changes and drops the editor on lost permissi
   } finally { card.disconnectedCallback(); }
 });
 
-test("title editor wraps long destinations and fits phone and desktop dialogs", async t => {
+test("library info and title editor wrap long profile names and paths on phones and desktops", async t => {
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
@@ -2022,7 +2041,11 @@ test("title editor wraps long destinations and fits phone and desktop dialogs", 
   });
   assert.match(editor, /Show &amp; &lt;title&gt;/);
   assert.match(editor, /Show &lt;new&gt;/);
-  const markup = `<style>${styles}</style><dialog class="title-edit-dialog" open><div class="dialog-body">${editor}</div></dialog>`;
+  const card = new AkurrCard();
+  const info = card._libraryDialog({kind: "library", service: "radarr",
+    row: {title: "Movie", quality_profile: "Profile".repeat(18)}});
+  const markup = `<style>${styles}</style><dialog class="title-edit-dialog" open><div class="dialog-body">${editor}</div></dialog>
+    <div class="dialog-body" id="info">${info}</div>`;
   const page = `<!doctype html><div id="host"></div><script>
     const host = document.getElementById("host");
     const root = host.attachShadow({mode: "open"});
@@ -2031,7 +2054,11 @@ test("title editor wraps long destinations and fits phone and desktop dialogs", 
     const result = [280, 320, 390, 610].map(width => {
       modal.style.width = host.style.width = width + "px";
       const fields = [...modal.querySelectorAll("select")].map(s => s.getBoundingClientRect());
-      return modal.scrollWidth <= modal.clientWidth && fields.length === 3 &&
+      const profile = root.querySelector("#info .title-profile dd");
+      const copy = root.querySelector("#info .detail-copy");
+      return profile.clientWidth > 0 && profile.scrollWidth <= profile.clientWidth &&
+        profile.getBoundingClientRect().right <= copy.getBoundingClientRect().right + 1 &&
+        modal.scrollWidth <= modal.clientWidth && fields.length === 3 &&
         fields.every(f => f.width > 100 && f.height >= 44) &&
         (width < 400 ? fields[1].top > fields[0].bottom : fields[0].top === fields[1].top);
     });

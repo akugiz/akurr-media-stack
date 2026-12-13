@@ -1271,10 +1271,12 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
                 {"title": "Other case", "path": "/media/Movies/Title"},
             ]),
             Response([{"path": "/media/movies"}, {"path": "/media/movies/animation/"}, {"path": "/media/movies-lt"}]),
+            Response([]),
         )
         sonarr = Session(
             Response([{"title": "Series", "path": r"d:\Media\TV\Series", "genres": ["Comedy"]}]),
             Response([{"path": r"D:\media\tv"}, {"path": r"D:\media\anime"}]),
+            Response([]),
         )
         coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
         coordinator.clients = {
@@ -1301,11 +1303,48 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             {key: value for key, value in row.items() if key != "root_folder"} for row in results[1]["rows"]
         ])
         self.assertEqual(results[4]["rows"][0]["root_folder"], r"D:\media\tv")
-        self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in radarr.calls], ["movie", "rootfolder"])
-        self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in sonarr.calls], ["series", "rootfolder"])
+        self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in radarr.calls], ["movie", "rootfolder", "qualityprofile"])
+        self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in sonarr.calls], ["series", "rootfolder", "qualityprofile"])
+
+    async def test_library_quality_profiles_use_the_assigned_id_and_service_and_refresh_after_edits(self):
+        records = [
+            {"id": 10, "title": "A", "qualityProfileId": 2, "hasFile": True,
+             "movieFile": {"quality": {"quality": {"name": "WEBRip-1080p"}}}},
+            {"id": 11, "title": "B", "qualityProfileId": 1},
+            {"id": 12, "title": "C", "qualityProfileId": 99},
+            {"id": 13, "title": "D", "qualityProfileId": True},
+        ]
+        profiles = [{"id": 1, "name": "Any"}, {"id": 2, "name": "  Any - Lietuviskai  ", "rules": "private"},
+                    {"id": 3, "name": "Unassigned"}, None, {"id": 99, "name": " "}]
+        radarr = Session(Response(records), Response([]), Response(profiles),
+                         Response([{**records[0], "qualityProfileId": 1}]), Response([]), Response(profiles))
+        sonarr = Session(Response(records[:1]), Response([]), Response([{"id": 2, "name": "Series HD"}]))
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.clients = {name: JsonClient(session, {"url": "http://manager.test"}, name)
+                               for name, session in (("radarr", radarr), ("sonarr", sonarr))}
+        coordinator._cache, coordinator._locks = {}, {}
+        data = await coordinator.library_details("radarr")
+        self.assertEqual([row.get("quality_profile") for row in data["rows"]], ["Any - Lietuviskai", "Any", None, None])
+        self.assertNotIn("private", json.dumps(data))
+        self.assertNotIn("Unassigned", json.dumps(data))
+        self.assertEqual(await coordinator.library_details("radarr"), data)
+        self.assertEqual(len(radarr.calls), 3)
+        self.assertEqual((await coordinator.library_details("sonarr"))["rows"][0]["quality_profile"], "Series HD")
+        coordinator.invalidate("radarr")
+        self.assertEqual((await coordinator.library_details("radarr"))["rows"][0]["quality_profile"], "Any")
+
+    async def test_unavailable_quality_profiles_do_not_block_browsing_or_guess_from_file_quality(self):
+        for response in (Response(status=403), Response({"name": "Unknown"})):
+            session = Session(Response([{"title": "Movie", "qualityProfileId": 1}]), Response([]), response)
+            coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+            coordinator.clients = {"radarr": JsonClient(session, {"url": "http://radarr.test"}, "radarr")}
+            coordinator._cache, coordinator._locks = {}, {}
+            item, = (await coordinator.library_details("radarr"))["rows"]
+            self.assertEqual(item["title"], "Movie")
+            self.assertNotIn("quality_profile", item)
 
     async def test_manager_library_still_loads_if_root_folders_are_unavailable(self):
-        session = Session(Response([{"title": "Sample", "rootFolderPath": "/media/movies"}]), Response(status=403))
+        session = Session(Response([{"title": "Sample", "rootFolderPath": "/media/movies"}]), Response(status=403), Response([]))
         coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
         coordinator.clients = {"radarr": JsonClient(session, {"url": "http://radarr.test"}, "radarr")}
         coordinator._cache, coordinator._locks = {}, {}
@@ -1579,7 +1618,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_sonarr_pending_move_rechecks_library_and_reports_the_confirmed_folder(self):
         item = {"id": 1, "path": "/shows/Series", "pendingPath": "/tv/Series", "title": "Series"}
-        session = Session(Response([item]), Response([{"path": "/shows"}, {"path": "/tv"}]),
+        session = Session(Response([item]), Response([{"path": "/shows"}, {"path": "/tv"}]), Response([]),
                           Response([{**item, "pendingPath": None, "path": "/tv/Series"}]))
         coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
         coordinator.clients = {"sonarr": JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")}

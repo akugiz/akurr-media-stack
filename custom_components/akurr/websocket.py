@@ -129,7 +129,7 @@ async def ws_data(hass, connection, msg):
         if kind == "library":
             result = await coordinator.library(msg["service"])
         elif kind in ("library_details", "library_options"):
-            result = await coordinator.library_details(msg["service"])
+            result = await coordinator.library_details(msg["service"], include_profiles=kind == "library_details")
             if kind == "library_options":
                 result = {
                     "root_folders": result["root_folders"],
