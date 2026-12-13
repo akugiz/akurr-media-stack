@@ -196,12 +196,23 @@ class AkurrCoordinator(DataUpdateCoordinator):
             if row["has_file"] and type(row["tmdb_id"]) is int and row["tmdb_id"] > 0
         })
 
+    async def update_title(self, service, media_id, **settings):
+        async with self._locks.setdefault(f"{service}/edit", asyncio.Lock()):
+            result = await manager.update_title(self.client(service), media_id, **settings)
+            # Finish any older read before dropping the cached library.
+            async with self._locks.setdefault(f"{service}/library", asyncio.Lock()):
+                self.invalidate(service)
+            return result
+
     async def _library_snapshot(self, name, *, force=False):
         async def read():
             records = await manager.library_records(self.client(name))
             return records, manager.library_rows(records, name)
 
-        return await self.cached(f"{name}/library", 0 if force else 120, read)
+        key = f"{name}/library"
+        cached = self._cache.get(key)
+        moving = name == "sonarr" and cached and any(item.get("pendingPath") for item in cached[1][0])
+        return await self.cached(key, 0 if force else 15 if moving else 120, read)
 
     async def library(self, name, *, force=False):
         _, rows = await self._library_snapshot(name, force=force)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
@@ -221,11 +222,114 @@ def library_details(records, service, folders):
         root_folder = roots.setdefault(root, str(root)) if root else ""
         row = _library_row(media, is_tv)
         row["root_folder"] = root_folder
+        if is_tv and media.get("pendingPath"):
+            row["moving"] = True
         rows.append(row)
     return {
         "rows": sorted(rows, key=lambda row: row["title"].casefold()),
         "root_folders": sorted(roots.values(), key=str.casefold),
     }
+
+
+def _valid_id(value):
+    return type(value) is int and value > 0
+
+
+def _edit_folders(path, records):
+    """Derive destinations from configured roots and preserve the title's actual folder name."""
+    roots = {}
+    for item in records:
+        if not isinstance(item, dict) or not _valid_id(item.get("id")):
+            continue
+        root = _library_path(item.get("path"))
+        if not isinstance(root, type(path)) or ".." in root.parts or root.is_relative_to(path):
+            continue
+        roots[root] = item["id"]
+
+    current = max((root for root in roots if path.is_relative_to(root)),
+                  key=lambda root: len(root.parts), default=None)
+    folders = []
+    for root, root_id in roots.items():
+        destination = path if root == current else root / path.name
+        if destination.parent != root and root != current:
+            continue
+        if root != current and (path.is_relative_to(destination) or destination.is_relative_to(path)):
+            continue
+        if destination in roots:
+            continue
+        folders.append({"id": root_id, "path": str(root), "destination": str(destination)})
+    # A missing old root must not cause a profile-only edit to change the title path.
+    if current is None:
+        folders.append({"id": 0, "path": str(path.parent), "destination": str(path)})
+    return roots.get(current, 0), sorted(folders, key=lambda row: row["id"])
+
+
+async def _edit_snapshot(client, media_id):
+    if client.service not in ("radarr", "sonarr") or not _valid_id(media_id):
+        raise MediaError("Choose a movie or series in your library.")
+    endpoint = "movie" if client.service == "radarr" else "series"
+    resource = f"{endpoint}/{media_id}"
+    roots, profiles, item = await asyncio.gather(
+        client.request("GET", "rootfolder"), client.request("GET", "qualityprofile"),
+        client.request("GET", resource),
+    )
+    if (not isinstance(item, dict) or not _valid_id(item.get("id")) or item["id"] != media_id
+            or not isinstance(roots, list) or not isinstance(profiles, list)):
+        raise MediaError("The manager returned invalid title settings.")
+    if item.get("pendingPath"):
+        raise MediaError("A folder move is already in progress. Wait for it to finish before editing.")
+    path = _library_path(item.get("path"))
+    if not path or not path.name or ".." in path.parts or any(
+        _library_path(root.get("path")) == path for root in roots if isinstance(root, dict)
+    ):
+        raise MediaError("Check this title's folder in the manager before editing.")
+    current_id, folders = _edit_folders(path, roots)
+    choices = sorted(
+        ({"id": profile["id"], "name": profile["name"]} for profile in profiles
+         if isinstance(profile, dict) and _valid_id(profile.get("id"))
+         and isinstance(profile.get("name"), str) and profile["name"].strip()),
+        key=lambda profile: profile["id"],
+    )
+    profile_id = item.get("qualityProfileId")
+    if (not _valid_id(profile_id) or not any(p["id"] == profile_id for p in choices)
+            or not any(f["id"] == current_id for f in folders)):
+        raise MediaError("The current folder or quality profile is unavailable. Check the manager settings.")
+    options = {
+        "path": str(path), "root_id": current_id, "profile_id": profile_id,
+        "folders": folders, "profiles": choices,
+    }
+    # Bind the review to the title, its current settings and the exact options shown.
+    identity = [client.service, media_id, item.get("tmdbId"), item.get("tvdbId"), options]
+    options["revision"] = sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    return resource, item, options
+
+
+async def edit_options(client, media_id):
+    _, _, options = await _edit_snapshot(client, media_id)
+    return options
+
+
+async def update_title(client, media_id, *, revision, profile_id, root_id, move_files):
+    resource, item, options = await _edit_snapshot(client, media_id)
+    if revision != options["revision"]:
+        raise MediaError("These settings have changed. Reload them and review the new values.")
+    if not _valid_id(profile_id) or not any(row["id"] == profile_id for row in options["profiles"]):
+        raise MediaError("Choose an available quality profile.")
+    folder = next((row for row in options["folders"] if row["id"] == root_id), None)
+    if type(root_id) is not int or folder is None:
+        raise MediaError("Choose a configured root folder.")
+    changed = root_id != options["root_id"]
+    if type(move_files) is not bool or (move_files and not changed):
+        raise MediaError("Review what to do with existing files.")
+    if not changed and profile_id == options["profile_id"]:
+        raise MediaError("Choose a different folder or quality profile.")
+
+    # Use the latest full resource so tags, monitoring and Sonarr season settings survive.
+    payload = {**item, "qualityProfileId": profile_id}
+    if changed:
+        payload.update(path=folder["destination"], rootFolderPath=folder["path"])
+    await client.request("PUT", resource, params={"moveFiles": "true" if move_files else "false"}, payload=payload)
+    return {"ok": True, "move_requested": move_files}
 
 
 async def library(client):

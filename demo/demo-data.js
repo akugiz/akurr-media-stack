@@ -156,10 +156,25 @@ export function createDemoHass(){
   const subscribers=new Set();
   let torrents = structuredClone(demoTorrents);
   const libraries = structuredClone(demoLibraries);
+  const demoTitleProfiles = new Map();
+  function demoEditOptions(service, mediaId) {
+    const row = libraries[service].find(item => item.id === mediaId);
+    const roots = demoManagerFolders[service];
+    const rootId = roots.indexOf(row.root_folder) + 1;
+    const profileId = demoTitleProfiles.get(`${service}:${mediaId}`) || 1;
+    const folders = roots.map((path, index) => ({
+      id: index + 1, path, destination: `${path}/${row.title} (${row.year})`,
+    }));
+    return {
+      folders, profiles: [{id: 1, name: "HD-1080p"}, {id: 2, name: "Ultra HD"}, {id: 3, name: "Any"}],
+      root_id: rootId, profile_id: profileId, path: folders[rootId - 1].destination,
+      revision: `${service === "radarr" ? "a" : "b"}${mediaId}${rootId}${profileId}`.padStart(64, "0"),
+    };
+  }
   const demoMovieFiles = new Map(libraries.radarr.filter(movie => movie.has_file).map(movie => {
     const name = `${movie.title} (${movie.year}).mkv`;
     return [movie.id, [{
-      id: 100 + movie.id, revision: String(movie.id).padStart(64, "0"), name, path: `/data/media/movies/${name}`,
+      id: 100 + movie.id, revision: String(movie.id).padStart(64, "0"), name, path: `${demoEditOptions("radarr", movie.id).path}/${name}`,
       size: movie.size, date_added: ago(120), quality: movie.id === 4 ? "Remux-2160p" : "Bluray-1080p",
       resolution: movie.id === 4 ? "3840x2160" : "1920x1080",
       video_codec: "HEVC", dynamic_range: "SDR", languages: ["English", "Lithuanian"],
@@ -301,6 +316,10 @@ export function createDemoHass(){
           return state.services.jellystat.data.sessions.map(row => ({...row, position: Math.min(row.duration, row.position + elapsed)}));
         }
         if(message.kind==="library")return structuredClone(libraries[message.service]);
+        if (message.kind === "edit_options") {
+          if (role !== "admin") throw new Error("Only administrators can edit titles.");
+          return demoEditOptions(message.service, message.media_id);
+        }
         if (message.kind === "library_details") {
           return structuredClone({rows: libraries[message.service], root_folders: demoManagerFolders[message.service]});
         }
@@ -418,6 +437,22 @@ export function createDemoHass(){
           const row=[...movies,...shows].find(m=>m.id===message.media_id);
           if(row)row[message.is_4k?"media_status_4k":"media_status"]=2;
           state.services.seerr.data.movies=movies;state.services.seerr.data.tv=shows;update();
+        }
+        if (message.action === "update_title") {
+          const {service, media_id, root_id, profile_id, move_files} = message;
+          const options = demoEditOptions(service, media_id);
+          const target = options.folders.find(f => f.id === root_id);
+          if (!target || !options.profiles.some(p => p.id === profile_id) || options.revision !== message.edit_revision) {
+            throw new Error("Reload settings before saving.");
+          }
+          const row = libraries[service].find(item => item.id === media_id);
+          row.root_folder = target.path;
+          demoTitleProfiles.set(`${service}:${media_id}`, profile_id);
+          if (service === "radarr" && move_files) {
+            for (const file of demoMovieFiles.get(media_id) || []) file.path = `${target.destination}/${file.name}`;
+          }
+          update();
+          return {ok: true, move_requested: move_files};
         }
         if (message.action === "delete_movie_file") {
           const files = demoMovieFiles.get(message.media_id) || [];

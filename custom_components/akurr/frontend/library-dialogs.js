@@ -1,4 +1,4 @@
-import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.46";
+import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.47";
 
 export function renderPlayOnTv(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
@@ -13,6 +13,60 @@ export function renderPlayOnTv(dialog, pending) {
     </div>
     ${tvError ? `<p class="inline-error" role="alert">${esc(tvError)}</p>` : ""}
     ${tvMessage ? `<p class="discover-label" role="status">${esc(tvMessage)}</p>` : ""}
+  </section>`;
+}
+
+export function canSaveTitle(d) {
+  if (!d.options || d.saving || d.loading) return false;
+  const {profiles, folders, profile_id, root_id} = d.options;
+  if (!profiles.some(p => p.id === d.profileId) || !folders.some(f => f.id === d.rootId)) return false;
+  return root_id === d.rootId ? profile_id !== d.profileId : ["move", "path"].includes(d.fileChoice);
+}
+
+export function renderTitleEditor(d) {
+  const tv = d.service === "sonarr";
+  const manager = tv ? "Sonarr" : "Radarr";
+  const disabled = d.saving ? "disabled" : "";
+  const heading = `<h3>${esc(d.row.title)}</h3>
+    <p class="discover-label">${tv ? "Changes apply to the whole series, including all seasons." : "Choose where Radarr stores this movie and which qualities it looks for."}</p>`;
+  const error = d.error ? `<p class="inline-error" role="alert">${esc(d.error)}</p>` : "";
+  const reload = d.error ? `<button class="button" data-action="reload-title-options" ${disabled}>Reload settings</button>` : "";
+  const cancel = `<button class="button" data-action="back-library" ${disabled}>Cancel</button>`;
+  if (!d.options) return `<section class="title-editor">${heading}
+    ${d.loading ? '<p class="discover-label" role="status">Loading folders and profiles…</p>' : error}
+    <div class="form-footer">${cancel}${reload}</div></section>`;
+  const options = d.options;
+  const folder = options.folders.find(f => f.id === d.rootId);
+  const changing = folder && d.rootId !== options.root_id;
+  const option = (id, name, selected) => `<option value="${id}"${id === selected ? " selected" : ""}>${esc(name)}</option>`;
+  const save = d.saving ? "Saving…" : !changing ? "Save changes" : d.fileChoice === "move" ? "Save and move files"
+    : d.fileChoice === "path" ? "Save without moving" : "Save changes";
+  return `<section class="title-editor" aria-label="Library settings">${heading}
+    <div class="form-grid">
+      <label class="field">Root folder<select data-change="title-root" data-focus="title-root" ${disabled}>
+        ${options.folders.map(f => option(f.id, f.path, d.rootId)).join("")}
+      </select></label>
+      <label class="field">Quality profile<select data-change="title-profile" data-focus="title-profile" ${disabled}>
+        ${options.profiles.map(p => option(p.id, p.name, d.profileId)).join("")}
+      </select></label>
+    </div>
+    <div class="title-paths">
+      <div class="movie-file-path"><span>Current folder</span><code>${esc(options.path)}</code></div>
+      ${changing ? `<div class="movie-file-path"><span>New folder</span><code>${esc(folder.destination)}</code></div>` : ""}
+    </div>
+    ${changing ? `<label class="field title-file-choice">Existing files
+      <select data-change="title-files" data-focus="title-files" ${disabled}>
+        ${option("", "Choose what to do with files", d.fileChoice)}
+        ${option("move", tv ? "Move all seasons and files" : "Move movie files", d.fileChoice)}
+        ${option("path", "Update the path only", d.fileChoice)}
+      </select></label>
+      <p class="discover-label" role="status">${d.fileChoice === "path"
+        ? "Files will stay in their current location. They may appear missing unless you have already moved them."
+        : d.fileChoice === "move" ? manager + " will move the files in the background." : "Review the new folder before saving."}</p>` : ""}
+    ${error}
+    <div class="form-footer">${cancel}${reload}
+      <button class="button primary" data-action="save-title" ${canSaveTitle(d) ? "" : "disabled"}>${icon("check")} ${save}</button>
+    </div>
   </section>`;
 }
 

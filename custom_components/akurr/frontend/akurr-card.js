@@ -1,13 +1,13 @@
-import {styles} from "./styles.js?v=0.1.46";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.46";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.46";
-import {updateLiveView} from "./live-view.js?v=0.1.46";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.46";
-import {releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.46";
-import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.46";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.46";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.46";
-import "./editor.js?v=0.1.46";
+import {styles} from "./styles.js?v=0.1.47";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.47";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.47";
+import {updateLiveView} from "./live-view.js?v=0.1.47";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.47";
+import {canSaveTitle, renderTitleEditor, releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.47";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.47";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.47";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.47";
+import "./editor.js?v=0.1.47";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -189,7 +189,7 @@ export class AkurrCard extends HTMLElement {
     if (!canSearch && (this._query || this._searching || this._searchData || this._searchError)) this._resetSearch();
     if (!canSearch) this._explore = null;
     if (this._dialog && (!this._canSeeTab(this._dialog.kind === "media" ? "seerr" : this._dialog.service) ||
-        (["torrent-delete", "replacement-import"].includes(this._dialog.kind) && !this._manage()) ||
+        (["torrent-delete", "replacement-import", "library-edit"].includes(this._dialog.kind) && !this._manage()) ||
         (this._dialog.resumeProfile && (!this._canContinueWatching() || this._dialog.resumeProfile !== this._config.jellyfin_resume_profile)))) {
       this._dialogSeq++;
       this._dialog = null;
@@ -200,7 +200,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.46</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.47</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -794,7 +794,7 @@ export class AkurrCard extends HTMLElement {
     const loading = this._loadingLibraries;
     if (!this._service(service) || !this._canSeeTab(service)) return;
     if (loading.has(service)) return loading.get(service);
-    if (this._libraries[service] && !force) return;
+    if (this._libraries[service] && !force && !this._libraries[service].some(row => row.moving)) return;
 
     const generation = this._generation;
     const current = () => generation === this._generation && loading === this._loadingLibraries;
@@ -804,6 +804,10 @@ export class AkurrCard extends HTMLElement {
         if (current()) {
           this._libraries[service] = library.rows;
           this._libraryRootFolders[service] = library.root_folders;
+          const d = this._dialog;
+          if (d?.kind === "library" && d.service === service && d.row.moving) {
+            d.row = library.rows.find(row => row.id === d.row.id) || d.row;
+          }
         }
       } catch (error) {
         if (current()) this._libraryErrors[service] = error.message || "Could not load the library.";
@@ -1159,6 +1163,7 @@ export class AkurrCard extends HTMLElement {
     const title = torrentDelete ? (d.rows.length === 1 ? "Delete torrent" : `Delete ${d.rows.length} torrents`) :
       d.kind === "jellyfin-movie" ? "Jellyfin movie" : d.kind === "jellyfin-show" ? "Jellyfin series" :
       d.kind === "jellyfin-resume" ? "Continue Watching" : d.kind === "media" ? "A closer look" :
+      d.kind === "library-edit" ? (d.service === "sonarr" ? "Edit series" : "Edit movie") :
       d.kind === "episodes" ? "Choose a season or episode" : d.kind === "releases" ? "Choose a release" :
       d.kind === "replacement-import" ? (d.queueId ? "Import movie" : "Import replacement") : "In your library";
     let body;
@@ -1175,14 +1180,15 @@ export class AkurrCard extends HTMLElement {
       }
       case "media": body = this._mediaDialog(d); break;
       case "library": body = this._libraryDialog(d); break;
+      case "library-edit": body = renderTitleEditor(d); break;
       case "torrent-delete": body = this._torrentDeleteDialog(d, title); break;
       case "replacement-import": body = renderReplacementImports(d); break;
       case "episodes": body = renderSonarrPicker(d); break;
       default: body = this._releasesDialog(d);
     }
-    return `<dialog aria-labelledby="dialog-title"${torrentDelete ? ' class="torrent-delete-dialog" aria-describedby="torrent-delete-note"' : ""}>
+    return `<dialog aria-labelledby="dialog-title"${torrentDelete ? ' class="torrent-delete-dialog" aria-describedby="torrent-delete-note"' : d.kind === "library-edit" ? ' class="title-edit-dialog"' : ""}>
       <header class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="icon-button" data-action="close-dialog"
-        aria-label="${torrentDelete ? "Close confirmation" : "Close details"}" ${torrentDelete && d.deleting ? "disabled" : ""}>${icon("close")}</button></header><div class="dialog-body">
+        aria-label="${torrentDelete ? "Close confirmation" : "Close details"}" ${(torrentDelete && d.deleting) || d.saving ? "disabled" : ""}>${icon("close")}</button></header><div class="dialog-body">
       <div class="tv-playback" data-live-key="tv-playback">${this._tvPlaybackMarkup(d)}</div>${body}</div></dialog>`;
   }
   _torrentDeleteDialog(dialog, title) {
@@ -1229,7 +1235,11 @@ export class AkurrCard extends HTMLElement {
   }
   _libraryDialog(d){
     const r=d.row;
-    return `<div class="media-detail">${poster(r)}<div class="detail-copy"><h3>${esc(r.title)}</h3><div class="detail-meta">${esc(r.year||"")} <span class="tag ${r.has_file?"good":""}">${r.has_file?"Downloaded":r.monitored?"Monitored":"Unmonitored"}</span></div><p>${esc(r.overview||"No overview available.")}</p>${r.episodes!=null?`<p>${r.episodes} of ${r.total_episodes} episodes downloaded · ${r.missing_episodes} missing</p>`:""}</div></div>
+    return `<div class="media-detail">${poster(r)}<div class="detail-copy"><h3>${esc(r.title)}</h3><div class="detail-meta">${esc(r.year||"")} <span class="tag ${r.has_file?"good":""}">${r.has_file?"Downloaded":r.monitored?"Monitored":"Unmonitored"}</span></div><p>${esc(r.overview||"No overview available.")}</p>${r.episodes!=null?`<p>${r.episodes} of ${r.total_episodes} episodes downloaded · ${r.missing_episodes} missing</p>`:""}
+      ${this._manage() ? `<button class="button edit-title" data-action="edit-title" ${d.deleting || r.moving || !this._service(d.service)?.connected ? "disabled" : ""}>
+        ${icon("edit")} ${d.service === "sonarr" ? "Edit series" : "Edit movie"}</button>` : ""}
+      ${r.moving || d.saveMessage ? `<div class="title-save-note" role="status">${esc(r.moving ? "Sonarr is moving this series." : d.saveMessage)}</div>` : ""}
+    </div></div>
     ${this._tvMovieId(d) ? this._jellyfinMoviePlayback(d) : ""}
     ${d.service === "radarr" ? renderMovieFiles(d, this._manage()) : ""}
     <div class="form-footer"><small>Downloads are handled by ${d.service === "radarr" ? "Radarr" : "Sonarr"}.</small><div class="release-grab-actions">
@@ -1293,7 +1303,7 @@ export class AkurrCard extends HTMLElement {
   }
   _closeDialog() {
     const torrentDelete = this._dialog?.kind === "torrent-delete";
-    if (torrentDelete && this._dialog.deleting) return;
+    if ((torrentDelete && this._dialog.deleting) || this._dialog?.saving) return;
     this._dialogSeq++;
     this._dialog = null;
     this._render({live: torrentDelete});
@@ -1317,10 +1327,68 @@ export class AkurrCard extends HTMLElement {
     catch(e){d.error=e.message||"Could not send request.";}
     finally{d.sending=false;this._render();}
   }
-  async _openLibrary(row, service) {
+  async _editTitle() {
+    const current = this._dialog;
+    if (!current || !["library", "library-edit"].includes(current.kind) || current.deleting || current.saving ||
+        !this._manage() || !this._service(current.service)?.connected) return;
+    const {row, service} = current;
+    const d = {kind: "library-edit", service, row, loading: true, fileChoice: ""};
+    this._dialog = d;
+    ++this._dialogSeq;
+    this._render();
+    const modal = this.shadowRoot.querySelector("dialog");
+    if (modal) modal.scrollTop = 0;
+    try {
+      const options = await this._ws("data", {kind: "edit_options", service, media_id: row.id});
+      if (this._dialog !== d) return;
+      d.options = options;
+      d.profileId = options.profile_id;
+      d.rootId = options.root_id;
+    } catch (error) {
+      d.error = error.message || "Could not load folders and profiles.";
+    } finally {
+      d.loading = false;
+      if (this._dialog === d) this._render({live: true});
+    }
+  }
+  async _saveTitle() {
+    const d = this._dialog;
+    if (d?.kind !== "library-edit" || !this._manage() || !canSaveTitle(d)) return;
+    if (!this._service(d.service)?.connected) {
+      d.error = "The service is offline. Reconnect and reload settings before saving.";
+      this._render({live: true});
+      return;
+    }
+    const generation = this._generation;
+    d.saving = true;
+    d.error = null;
+    this._render({live: true});
+    try {
+      const result = await this._ws("action", {
+        action: "update_title", service: d.service, media_id: d.row.id, edit_revision: d.options.revision,
+        profile_id: d.profileId, root_id: d.rootId, move_files: d.fileChoice === "move",
+      });
+      if (generation !== this._generation) return;
+      const manager = d.service === "sonarr" ? "Sonarr" : "Radarr";
+      const message = result.move_requested ? `${manager} accepted the move. Files may take time to appear.`
+        : `Settings saved in ${manager}.`;
+      await this._loadingLibraries.get(d.service);
+      if (generation !== this._generation) return;
+      await this._loadLibrary(d.service, true, {live: true});
+      if (this._dialog !== d || generation !== this._generation) return;
+      const row = this._libraries[d.service]?.find(item => item.id === d.row.id) || d.row;
+      await this._openLibrary(row, d.service, message);
+    } catch (error) {
+      d.error = error.message || "Could not save title settings. Check the manager before retrying.";
+    } finally {
+      d.saving = false;
+      if (this._dialog === d) this._render({live: true});
+    }
+  }
+  async _openLibrary(row, service, saveMessage = "") {
     if (!row || !this._canSeeTab(service)) return;
     ++this._dialogSeq;
-    const dialog = {kind: "library", row, service};
+    const dialog = {kind: "library", row, service, saveMessage};
     this._dialog = dialog;
     if (service === "radarr") await this._loadMovieFiles(dialog);
     else this._render();
@@ -1793,7 +1861,9 @@ export class AkurrCard extends HTMLElement {
       this._dialog = this._dialog.picker;
       this._render();
     }
-    else if(a==="back-library" && this._dialog)this._openLibrary(this._dialog.row,this._dialog.service);
+    else if (a === "edit-title" || a === "reload-title-options") return this._editTitle();
+    else if (a === "save-title") return this._saveTitle();
+    else if (a === "back-library" && this._dialog && !this._dialog.saving) return this._openLibrary(this._dialog.row, this._dialog.service);
     else if(a==="movie-files-retry" && this._dialog?.kind==="library")this._loadMovieFiles(this._dialog);
     else if(a==="select-file-delete")this._reviewFileDeletion(Number(el.dataset.fileId));
     else if(a==="cancel-file-delete" && this._dialog?.confirmFile){this._dialog.confirmFile=null;this._render({live:true});}
@@ -1847,6 +1917,17 @@ export class AkurrCard extends HTMLElement {
       this._clearTvRange(el);
       if (el.disabled) return;
       return type === "tv-seek" ? this._controlTvPlayback("seek", el.valueAsNumber) : this._controlTvVolume("volume_set", el.valueAsNumber);
+    }
+    if (this._dialog?.kind === "library-edit" && ["title-root", "title-profile", "title-files"].includes(type)) {
+      const d = this._dialog;
+      if (d.saving || !d.options || !this._manage()) return;
+      if (type === "title-root") {
+        d.rootId = Number(el.value);
+        d.fileChoice = "";
+      } else if (type === "title-profile") d.profileId = Number(el.value);
+      else d.fileChoice = el.value;
+      this._render({live: true});
+      return;
     }
     if(type==="entry"){this._chosenEntry=el.value;this._connect();}
     else if(type==="lt"){this._ltOnly=el.checked;this._render();}

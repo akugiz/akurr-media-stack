@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.46
+    - url: /akurr/akurr-card.js?v=0.1.47
       type: module
 ```
 
@@ -131,6 +131,10 @@ Downloads from the release browser go to **Radarr or Sonarr**, which choose thei
 
 In **Radarr → Library**, open a movie to see its downloaded files, quality, size, video and audio details, and Radarr path. **Delete file** asks you to review the individual file before Radarr removes it. The movie stays in your library. In **Find releases**, sort by seeders or manager order and choose which indexers to show.
 
+In **Radarr → Library**, open a movie and select **Edit movie**. In **Sonarr → Library**, open a show and select **Edit series**. Home Assistant administrators can pick the **Root folder** and **Quality profile** configured in that manager. Sonarr changes apply to the entire series. Changing only the profile leaves files in place.
+
+For a new root, check the current and new paths. Akurr keeps the title's folder name. Choose **Move movie files** or **Move all seasons and files** to have the manager move them in the background. Choose **Update the path only** if you already moved the files or there are no files to move. Files left at the old location can appear missing. Save to confirm.
+
 Use **Recently added** above the Radarr and Sonarr library results to see the newest additions first with your current filters. Select it again to return to your chosen sort order.
 
 In **Radarr → Activity**, a movie can appear as **Downloading · Waiting for Radarr** as soon as its recent grab and an active qBittorrent download share the same torrent hash. Akurr replaces this read-only row with the regular queue entry when Radarr reports it. Only confirmed queue entries have import or replacement controls.
@@ -173,7 +177,7 @@ To add **Playback**, open **Akurr → Reconfigure** and select **Jellystat (Play
 
 Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **Selected users**, or **Hidden** for each tab. Use the account checkboxes to choose individual Home Assistant users. The rules apply to this card's tabs, shortcuts and Overview panels. Akurr's integration settings control who can request or manage downloads.
 
-Only Home Assistant administrators can pause, resume or delete torrents, grab releases, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
+Only Home Assistant administrators can pause, resume or delete torrents, grab releases, edit movie and series settings, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
 
 In **Downloads**, use **Select torrents** to pick several. **Select all shown** selects the torrents that match your current filters. Use **Pause selected** and **Resume selected** to control the group. Your selections stay checked when you change filters or pause and resume. **Delete selected** lists every selected torrent for review, and each torrent also has its own trash button. The confirmation keeps downloaded files on disk by default. Select **Also delete downloaded files** to delete them through qBittorrent.
 

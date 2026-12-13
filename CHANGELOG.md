@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.47
+
+- Let Home Assistant administrators change a movie's or series' root folder and quality profile in the Radarr and Sonarr library dialogs.
+- Preview the destination and choose whether the manager should move the files. Check for changed settings before saving.
+
 ## 0.1.46
 
 - Refresh Radarr and Sonarr queues on each download poll and use matching qBittorrent progress and time remaining.

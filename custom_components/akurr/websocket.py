@@ -92,7 +92,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
     vol.Required("kind"): vol.In((
-        "library", "library_details", "library_options", "movie_files", "radarr_replacement_imports", "radarr_queue_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
+        "library", "library_details", "library_options", "edit_options", "movie_files", "radarr_replacement_imports", "radarr_queue_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
         "radarr_ratings",
         "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "tv_episode_neighbors", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
@@ -135,6 +135,11 @@ async def ws_data(hass, connection, msg):
                     "root_folders": result["root_folders"],
                     "genres": sorted({genre for row in result["rows"] for genre in row["genres"]}, key=str.casefold),
                 }
+        elif kind == "edit_options":
+            if not permissions(coordinator, connection.user)["manage"]:
+                connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can edit library titles.")
+                return
+            result = await manager.edit_options(coordinator.client(msg["service"]), msg["media_id"])
         elif kind == "movie_files":
             result = await manager.movie_files(coordinator.client("radarr"), msg["media_id"])
         elif kind in ("radarr_replacement_imports", "radarr_queue_imports"):
@@ -249,7 +254,7 @@ async def ws_data(hass, connection, msg):
     vol.Optional("entry_id"): str,
     vol.Required("action"): vol.In((
         "torrent", "delete_torrent", "request", "grab", "feed_grab", "delete_movie_file",
-        "import_replacement", "play_on_tv", "tv_playback_control", "refresh",
+        "import_replacement", "update_title", "play_on_tv", "tv_playback_control", "refresh",
     )),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
     vol.Optional("torrent_action"): vol.In(("pause", "resume")),
@@ -260,6 +265,9 @@ async def ws_data(hass, connection, msg):
     vol.Optional("media_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
     vol.Optional("file_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("file_revision"): vol.Match(r"^[a-f0-9]{64}$"),
+    vol.Optional("edit_revision"): vol.Match(r"^[a-f0-9]{64}$"),
+    vol.Optional("root_id"): vol.All(int, vol.Range(min=0)),
+    vol.Optional("move_files"): bool,
     vol.Optional("is_4k", default=False): bool,
     vol.Optional("seasons", default="all"): vol.Any("all", vol.All([vol.All(vol.Coerce(int), vol.Range(min=0))], vol.Length(min=1))),
     vol.Optional("server_id"): vol.All(vol.Coerce(int), vol.Range(min=0)),
@@ -333,6 +341,11 @@ async def ws_action(hass, connection, msg):
             if warning:
                 result["warning"] = warning
             coordinator.invalidate(msg["service"])
+        elif action == "update_title":
+            result = await coordinator.update_title(
+                msg["service"], msg["media_id"], revision=msg["edit_revision"], profile_id=msg["profile_id"],
+                root_id=msg["root_id"], move_files=msg["move_files"],
+            )
         elif action == "delete_movie_file":
             await manager.delete_movie_file(coordinator.client("radarr"), msg["media_id"], msg["file_id"], msg["file_revision"])
             coordinator.invalidate("radarr")

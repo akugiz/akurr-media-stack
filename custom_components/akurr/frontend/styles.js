@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.46";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.47";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -28,6 +28,24 @@ ${cardAppearanceStyles}
 .movie-file-info div{min-width:0}.movie-file-info dt,.movie-file-path span{font-size:10px;color:var(--om-muted)}
 .movie-file-info dd{font-size:12px;margin:2px 0 0;overflow-wrap:anywhere}
 .discover-title-summary .detail-copy{min-width:0;overflow-wrap:anywhere}
+.button.edit-title{margin-top:14px;min-height:44px;max-width:100%;white-space:normal}
+.button.edit-title .icon{color:var(--om-highlight)}
+dialog.title-edit-dialog{width:min(610px,calc(100vw - 20px))}
+.title-editor{min-width:0;overflow-wrap:anywhere}
+.title-editor h3{margin:0;font-size:19px;line-height:1.35}
+.title-editor .discover-label{line-height:1.6;margin:7px 0}
+.title-editor .form-grid{grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr))}
+.title-editor .field,.title-editor select{min-width:0;max-width:100%}
+.title-editor select{width:100%;min-height:44px;text-overflow:ellipsis}
+.title-paths{border:1px solid var(--om-line);background:var(--om-raised);border-radius:10px;padding:13px 15px}
+.title-paths .movie-file-path{margin:0;grid-template-columns:minmax(0,1fr)}
+.title-paths .movie-file-path+.movie-file-path{margin-top:12px}
+.title-paths .movie-file-path+.movie-file-path span{color:var(--om-highlight)}
+.title-file-choice{margin-top:16px}
+.title-editor .form-footer{flex-wrap:wrap}
+.title-editor .button{min-height:44px;white-space:normal;max-width:100%}
+.title-editor .button.primary{margin-inline-start:auto}
+.title-save-note{overflow-wrap:anywhere;color:var(--om-highlight);font-size:12px}
 .button.discover-trailer{margin-top:14px;min-height:44px;max-width:100%;padding:8px 12px;white-space:normal;line-height:1.35}
 .discover-trailer .icon{color:var(--om-highlight)}
 .discover-trailer>span{color:var(--om-muted);font-size:11px}

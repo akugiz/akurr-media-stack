@@ -28,7 +28,7 @@ if importlib.util.find_spec("aiohttp") is None:
 
 from akurr_test.api import JellyfinClient, JellystatClient, JsonClient, MediaError, QbitClient, SeerrClient, clean_url
 from akurr_test.feed import grab as feed_grab, parse_feed, release_key
-from akurr_test.manager import ReleaseSelections, activity, delete_movie_file, library, movie_files
+from akurr_test.manager import ReleaseSelections, activity, delete_movie_file, edit_options, library, movie_files, update_title
 from akurr_test.models import activity_row, media_result, public_url, seerr_details, torrent_group
 
 
@@ -1474,6 +1474,124 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["sessions"], [{"title": "Last known title"}])
         self.assertEqual(result["sessions_error"], "Live sessions unavailable.")
         self.assertEqual(result["history"], [{"title": "Watched title"}])
+
+    async def test_library_edits_move_only_the_reviewed_title_and_keep_fresh_manager_fields(self):
+        for service, endpoint, source, target, suffix in (
+            ("radarr", "movie/7", "/data/movies", "/data/Lietuviski", "/Movie (2026) [tmdb-123]"),
+            ("sonarr", "series/7", r"D:\TV", r"F:\Animation", r"\Series (2024)"),
+        ):
+            with self.subTest(service=service):
+                roots = [{"id": 11, "path": source}, {"id": 25, "path": target}]
+                profiles = [{"id": 2, "name": "HD"}, {"id": 8, "name": "Ultra HD"}]
+                item = {"id": 7, "path": source + suffix, "rootFolderPath": source,
+                        "qualityProfileId": 2, "tmdbId": 123, "monitored": True, "tags": [1]}
+                fresh = {**item, "monitored": False, "tags": [2, 4], "seasons": [{"seasonNumber": 1, "monitored": False}]}
+                session = Session(Response(roots), Response(profiles), Response(item),
+                                  Response(roots), Response(profiles), Response(fresh), Response(status=202, raw=""))
+                client = JsonClient(session, {"url": "http://manager.test", "api_key": "private-key"}, service)
+                coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+                coordinator.entry = SimpleNamespace(data={})
+                coordinator.clients = {service: client}
+                coordinator._cache, coordinator._locks = {service + "/library": (0, ([], []))}, {}
+                coordinator.async_request_refresh = AsyncMock()
+                tasks, results, errors = [], {}, []
+                hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}}, async_create_task=tasks.append)
+                conn = SimpleNamespace(user=SimpleNamespace(is_admin=True, is_active=True, id="admin"),
+                                       send_result=results.__setitem__, send_error=lambda *args: errors.append(args))
+                base = {"entry_id": "entry-1", "service": service, "media_id": 7}
+                await COMMANDS.ws_data(hass, conn, {**base, "id": 1, "kind": "edit_options"})
+                self.assertEqual(errors, [])
+                options = results[1]
+                self.assertEqual(options["profiles"], profiles)
+                self.assertEqual((options["root_id"], options["profile_id"]), (11, 2))
+                self.assertEqual(options["folders"][1]["destination"], target + suffix)
+                self.assertNotIn("private-key", json.dumps(options))
+                self.assertNotIn("tags", options)
+                await COMMANDS.ws_action(hass, conn, {**base, "id": 2, "action": "update_title", "move_files": True,
+                                                     "profile_id": 8, "root_id": 25, "edit_revision": options["revision"]})
+                await asyncio.gather(*tasks)
+                self.assertEqual(errors, [])
+                self.assertEqual(results[2], {"ok": True, "move_requested": True})
+                self.assertEqual(coordinator.async_request_refresh.await_count, 1)
+                self.assertNotIn(service + "/library", coordinator._cache)
+                method, url, kwargs = session.calls[-1]
+                self.assertEqual((method, url), ("PUT", "http://manager.test/api/v3/" + endpoint))
+                self.assertEqual(kwargs["params"], {"moveFiles": "true"})
+                self.assertEqual(kwargs["json"], {**fresh, "qualityProfileId": 8, "rootFolderPath": target,
+                                                  "path": target + suffix})
+
+    async def test_profile_only_and_path_only_edits_never_request_a_move(self):
+        roots = [{"id": 1, "path": "/tv"}, {"id": 2, "path": "/tv/Drama"}, {"id": 3, "path": "/shows"}]
+        profiles = [{"id": 2, "name": "HD"}, {"id": 3, "name": "Any"}]
+        item = {"id": 9, "path": "/tv/Drama/Custom name", "rootFolderPath": "/tv", "qualityProfileId": 2}
+        for root, profile in ((2, 3), (3, 2)):
+            session = Session(Response(roots), Response(profiles), Response(item),
+                              Response(roots), Response(profiles), Response(item), Response({"id": 9}))
+            client = JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")
+            options = await edit_options(client, 9)
+            self.assertEqual(options["root_id"], 2)
+            result = await update_title(client, 9, revision=options["revision"], root_id=root,
+                                        profile_id=profile, move_files=False)
+            self.assertFalse(result["move_requested"])
+            kwargs = session.calls[-1][2]
+            self.assertEqual(kwargs["params"], {"moveFiles": "false"})
+            expected = {**item, "qualityProfileId": 3} if root == 2 else {
+                **item, "path": "/shows/Custom name", "rootFolderPath": "/shows",
+            }
+            self.assertEqual(kwargs["json"], expected)
+
+    async def test_title_edits_reject_stale_settings_invalid_choices_and_unconfirmed_moves(self):
+        roots = [{"id": 1, "path": "/tv"}, {"id": 2, "path": "/new"}, {"id": 3, "path": "/tv/Show/child"}]
+        profiles = [{"id": 3, "name": "Any"}]
+        item = {"id": 9, "path": "/tv/Show", "qualityProfileId": 3, "tvdbId": 15}
+        for current, folders, root, profile, move in (
+            ({**item, "id": 10}, roots, 2, 3, True),
+            ({**item, "tvdbId": 22}, roots, 2, 3, True),
+            ({**item, "path": "/tv/Renamed"}, roots, 2, 3, True),
+            ({**item, "path": "/tv/../Show"}, roots, 2, 3, True),
+            ({**item, "pendingPath": "/new/Show"}, roots, 2, 3, True),
+            (item, [{"id": 1, "path": "/tv"}, {"id": 2, "path": "/other"}], 2, 3, True),
+            (item, roots, 2, 999, False), (item, roots, 999, 3, False),
+            (item, roots, 3, 3, True), (item, roots, 1, 3, True), (item, roots, 1, 3, False),
+            (item, roots, 2, 3, None),
+        ):
+            with self.subTest(current=current, folders=folders, root=root, profile=profile, move=move):
+                session = Session(Response(roots), Response(profiles), Response(item),
+                                  Response(folders), Response(profiles), Response(current))
+                client = JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")
+                options = await edit_options(client, 9)
+                self.assertEqual([f["id"] for f in options["folders"]], [1, 2])
+                with self.assertRaises(MediaError):
+                    await update_title(client, 9, revision=options["revision"], root_id=root, profile_id=profile, move_files=move)
+                self.assertTrue(all(call[0] == "GET" for call in session.calls))
+
+    async def test_library_editor_requires_admin_even_for_allowed_requesters(self):
+        errors = []
+        coordinator = SimpleNamespace(entry=SimpleNamespace(data={"allowed_requesters": ["family"]}))
+        coordinator.client = lambda name: self.fail("An unauthorized read reached the manager")
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        conn = SimpleNamespace(user=SimpleNamespace(id="family", is_active=True, is_admin=False),
+                               send_error=lambda *args: errors.append(args))
+        msg = {"id": 1, "entry_id": "entry-1", "service": "sonarr", "media_id": 1}
+        await COMMANDS.ws_data(hass, conn, {**msg, "kind": "edit_options"})
+        await COMMANDS.ws_action(hass, conn, {**msg, "action": "update_title"})
+        self.assertEqual([error[1] for error in errors], ["unauthorized", "unauthorized"])
+
+    async def test_sonarr_pending_move_rechecks_library_and_reports_the_confirmed_folder(self):
+        item = {"id": 1, "path": "/shows/Series", "pendingPath": "/tv/Series", "title": "Series"}
+        session = Session(Response([item]), Response([{"path": "/shows"}, {"path": "/tv"}]),
+                          Response([{**item, "pendingPath": None, "path": "/tv/Series"}]))
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.clients = {"sonarr": JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")}
+        coordinator._cache, coordinator._locks = {}, {}
+        data = await coordinator.library_details("sonarr")
+        self.assertTrue(data["rows"][0]["moving"])
+        self.assertEqual(data["rows"][0]["root_folder"], "/shows")
+        stamp, cached = coordinator._cache["sonarr/library"]
+        coordinator._cache["sonarr/library"] = (stamp - 16, cached)
+        updated = await coordinator.library_details("sonarr")
+        self.assertNotIn("moving", updated["rows"][0])
+        self.assertEqual(updated["rows"][0]["root_folder"], "/tv")
 
     async def test_server_rejects_viewer_writes_before_calling_any_upstream_service(self):
         messages = []

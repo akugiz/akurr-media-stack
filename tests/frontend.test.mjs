@@ -1916,6 +1916,132 @@ test("each Seerr request starts with its card defaults and accepts a per-request
   }
 });
 
+test("Radarr and Sonarr editors require a file choice and refresh the saved title", async () => {
+  for (const service of ["radarr", "sonarr"]) {
+    const card = await connectedCard();
+    const html = () => card.shadowRoot.innerHTML;
+    const click = action => card._click({target: {closest: () => ({dataset: {action}})}});
+    const change = (change, value) => card._change({target: {dataset: {change}, value: String(value)}});
+    const calls = [];
+    const callWS = card._hass.callWS;
+    card._hass.callWS = message => {
+      if (message.action === "update_title") calls.push(message);
+      return callWS(message);
+    };
+    try {
+      card._nav(service);
+      await card._loadLibrary(service);
+      const row = card._libraries[service].find(item => item.has_file);
+      await card._openLibrary(row, service);
+      assert.match(html(), service === "radarr" ? /Edit movie/ : /Edit series/);
+      await click("edit-title");
+      const {options} = card._dialog;
+      assert.equal(options.folders[0].path, row.root_folder);
+      assert.match(html(), /data-action="save-title" disabled/);
+      assert.match(html(), /<option value="1" selected>HD-1080p/);
+      change("title-profile", 2);
+      change("title-root", 2);
+      assert.ok(html().includes(esc(options.folders[1].destination)));
+      assert.match(html(), /Choose what to do with files/);
+      await click("save-title");
+      assert.equal(calls.length, 0);
+      change("title-files", "path");
+      assert.match(html(), /may appear missing/);
+      change("title-root", 1);
+      change("title-root", 2);
+      assert.equal(card._dialog.fileChoice, "");
+      const move = service === "radarr";
+      change("title-files", move ? "move" : "path");
+      assert.match(html(), move ? /Save and move files/ : /Save without moving/);
+      const saving = click("save-title");
+      await click("save-title");
+      card._closeDialog();
+      assert.equal(card._dialog.saving, true);
+      await saving;
+      assert.deepEqual(calls, [{type: "akurr/action", entry_id: "akurr-demo", action: "update_title",
+        service, media_id: row.id, edit_revision: options.revision, root_id: 2, profile_id: 2, move_files: move}]);
+      assert.equal(card._dialog.kind, "library");
+      assert.equal(card._dialog.row.root_folder, options.folders[1].path);
+      if (move) assert.ok(card._dialog.files[0].path.startsWith(options.folders[1].destination + "/"));
+      await click("edit-title");
+      assert.equal(card._dialog.profileId, 2);
+      assert.equal(card._dialog.rootId, 2);
+      change("title-profile", 3);
+      assert.doesNotMatch(html(), /data-change="title-files"/);
+      await click("save-title");
+      assert.equal(calls[1].move_files, false);
+      assert.equal(calls[1].profile_id, 3);
+      assert.equal(calls[1].root_id, 2);
+      await click("edit-title");
+      change("title-profile", 1);
+      await click("back-library");
+      assert.equal(calls.length, 2);
+      card._hass.setRole("requester");
+      assert.doesNotMatch(html(), /data-action="edit-title"/);
+      await click("edit-title");
+      assert.equal(card._dialog.kind, "library");
+    } finally { card.disconnectedCallback(); }
+  }
+});
+
+test("series editing reports stale changes and drops the editor on lost permission", async () => {
+  const card = await connectedCard();
+  try {
+    await card._loadLibrary("sonarr");
+    await card._openLibrary(card._libraries.sonarr[0], "sonarr");
+    await card._editTitle();
+    card._dialog.profileId = 2;
+    const callWS = card._hass.callWS;
+    card._hass.callWS = message => {
+      if (message.action === "update_title") throw new Error("Settings changed & must be reviewed.");
+      return callWS(message);
+    };
+    await card._saveTitle();
+    assert.match(card.shadowRoot.innerHTML, /Settings changed &amp; must be reviewed/);
+    assert.match(card.shadowRoot.innerHTML, /Reload settings/);
+    await card._editTitle();
+    assert.equal(card._dialog.profileId, 1);
+    card._hass.setRole("viewer");
+    assert.equal(card._dialog, null);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("title editor wraps long destinations and fits phone and desktop dialogs", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const {renderTitleEditor} = await import("../custom_components/akurr/frontend/library-dialogs.js");
+  const path = "/data/" + "Lietuviski".repeat(12);
+  const editor = renderTitleEditor({
+    row: {title: "Show & <title>"}, service: "sonarr", rootId: 2, profileId: 1, fileChoice: "path",
+    options: {root_id: 1, profile_id: 1, path: path + "/Show",
+      profiles: [{id: 1, name: "Very long profile ".repeat(10)}],
+      folders: [{id: 1, path}, {id: 2, path: path + "2", destination: path + "2/Show <new>"}]},
+  });
+  assert.match(editor, /Show &amp; &lt;title&gt;/);
+  assert.match(editor, /Show &lt;new&gt;/);
+  const markup = `<style>${styles}</style><dialog class="title-edit-dialog" open><div class="dialog-body">${editor}</div></dialog>`;
+  const page = `<!doctype html><div id="host"></div><script>
+    const host = document.getElementById("host");
+    const root = host.attachShadow({mode: "open"});
+    root.innerHTML = ${JSON.stringify(markup)};
+    const modal = root.querySelector("dialog");
+    const result = [280, 320, 390, 610].map(width => {
+      modal.style.width = host.style.width = width + "px";
+      const fields = [...modal.querySelectorAll("select")].map(s => s.getBoundingClientRect());
+      return modal.scrollWidth <= modal.clientWidth && fields.length === 3 &&
+        fields.every(f => f.width > 100 && f.height >= 44) &&
+        (width < 400 ? fields[1].top > fields[0].bottom : fields[0].top === fields[1].top);
+    });
+    document.body.textContent = JSON.stringify(result);
+  </script>`;
+  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), [true, true, true, true]);
+});
+
 test("Radarr shows the downloaded file and removes it only after confirming", async () => {
   const card = await connectedCard();
   try {
