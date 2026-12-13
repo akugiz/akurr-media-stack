@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.53
+
+- Add **Find another release** to active Sonarr queue rows. Compare seeders, filter by quality, and search for the episode or a season pack.
+- Show connected seeders when qBittorrent matches the torrent. Mark shared downloads and verify every affected episode before removing a replaced download.
+
 ## 0.1.52
 
 - Add **Discover → Requests** with Seerr request history, posters, seasons, profiles, status filters and sorting.

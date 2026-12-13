@@ -2815,6 +2815,128 @@ test("Radarr offers replacement for a library file even when nothing is queued",
   } finally { card.disconnectedCallback(); }
 });
 
+test("Sonarr Activity searches the exact episode and confirms a replacement after quality filtering", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const html = () => card.shadowRoot.innerHTML;
+  const messages = [], callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.kind === "releases" || message.action === "grab") messages.push(message);
+    return callWS(message);
+  };
+  try {
+    card._nav("sonarr");
+    const [queued] = card._serviceData("sonarr").queue.rows;
+    assert.match(html(), /0 connected seeders/);
+    assert.match(html(), /Find another release for The Last of Us S02E03/);
+    await click("find-queue-releases", {queueId: queued.id});
+    assert.deepEqual(messages[0], {type: "akurr/data", entry_id: "akurr-demo", kind: "releases",
+      service: "sonarr", media_id: 202, series_id: 2, replace_queue_id: 501});
+    assert.match(html(), /S02E03 · HDTV-720p/);
+    assert.match(html(), /85 seeders[^]*12 seeders/);
+    assert.match(html(), /All qualities/);
+    card._change({target: {dataset: {change: "release-quality"}, value: "WEB-720p"}});
+    assert.doesNotMatch(html(), /85 seeders/);
+    assert.match(html(), /1 of 2 releases/);
+    click("review-release-replace", {index: 1});
+    assert.match(html(), /Sonarr will remove the old download and its partial files/);
+    assert.doesNotMatch(html(), /Radarr will remove/);
+    click("cancel-release-replace");
+    assert.equal(messages.length, 1);
+    click("review-release-replace", {index: 1});
+    const pending = click("confirm-release-replace");
+    await click("confirm-release-replace");
+    await pending;
+    assert.equal(messages.length, 2);
+    assert.deepEqual(messages[1], {type: "akurr/action", entry_id: "akurr-demo", service: "sonarr", action: "grab",
+      token: "demo-sonarr-episode-S02E03-720p", replace_queue_id: 501});
+    assert.match(html(), /Replacement sent to Sonarr/);
+    click("close-dialog");
+    assert.equal(card._serviceData("sonarr").queue.rows[0].quality, "WEB-720p");
+    assert.equal(card._managerTabs.sonarr, "activity");
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Sonarr Activity separates single episodes from shared packs and protects offline and view-only queues", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const html = () => card.shadowRoot.innerHTML;
+  const messages = [], callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.kind === "releases" || message.action === "grab") messages.push(message);
+    return callWS(message);
+  };
+  try {
+    card._nav("sonarr");
+    assert.match(html(), /Shared download/);
+    card._service("sonarr").connected = false;
+    card._render();
+    await click("find-queue-releases", {queueId: 503});
+    assert.equal(messages.length, 0);
+    card._service("sonarr").connected = true;
+    await click("find-queue-releases", {queueId: 503});
+    assert.deepEqual(messages[0], {type: "akurr/data", entry_id: "akurr-demo", service: "sonarr", kind: "releases",
+      replace_queue_id: 503, series_id: 4, season_number: 1});
+    assert.match(html(), /S01\.COMPLETE/);
+    assert.match(html(), /multiple episodes/);
+    await click("queue-episode");
+    assert.equal(messages[1].media_id, 101);
+    assert.equal(messages[1].season_number, undefined);
+    assert.match(html(), /S01E02\.1080p/);
+    assert.match(html(), /Download separately/);
+    assert.doesNotMatch(html(), /data-action="review-release-replace"/);
+    click("review-release-replace", {index: 0});
+    assert.equal(card._dialog.replacement, undefined);
+    await click("queue-season");
+    click("review-release-replace", {index: 0});
+    assert.match(html(), /both episodes/);
+    assert.equal(messages.length, 3);
+    await click("confirm-release-replace");
+    assert.equal(messages[3].replace_queue_id, 503);
+    assert.deepEqual(card._serviceData("sonarr").queue.rows.map(r => r.percent), [42, 0, 0]);
+    card._hass.setRole("requester");
+    assert.equal(card._dialog, null);
+    assert.doesNotMatch(html(), /data-action="find-queue-releases"/);
+    await click("find-queue-releases", {queueId: 503});
+    assert.equal(messages.length, 4);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Sonarr queue controls and pack confirmation fit phone and desktop layouts", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const card = await connectedCard();
+  try {
+    card._nav("sonarr");
+    const row = {...card._serviceData("sonarr").queue.rows[1], title: "Series".repeat(18), poster: null};
+    const queue = card._managerActivity("sonarr", {queue: {total: 1, rows: [row]}});
+    await card._findLibraryReleases({queued: row});
+    card._dialog.rows[0].replace_options[0].title = "Long.Release.".repeat(15);
+    card._reviewReleaseReplacement(0);
+    const confirm = card._releasesDialog(card._dialog);
+    const page = `<!doctype html><div id="host"></div><script>
+      const host = document.getElementById("host");
+      const root = host.attachShadow({mode: "open"});
+      root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${queue}</main><div class="dialog-body">${confirm}</div>`)};
+      const results = [280, 320, 360, 390, 540, 760, 1100].map(width => {
+        host.style.width = width + "px";
+        const controls = [...root.querySelectorAll(".sonarr-queue button,.queue-search button,.release-grab-actions button,.file-confirm button,select")];
+        const layout = [...root.querySelectorAll(".queue-row-head,.dialog-body,.file-confirm,.release-search-row")];
+        return controls.length >= 8 && controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
+          layout.every(el => el.scrollWidth <= el.clientWidth + 1) &&
+          root.querySelector(".file-confirm").textContent.includes("both episodes");
+      });
+      document.body.textContent = JSON.stringify(results);
+    </script>`;
+    const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+      `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+    assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), Array(7).fill(true));
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Sonarr opens either a season-pack search or a single-episode search from the selected season", async () => {
   const card = await connectedCard();
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});

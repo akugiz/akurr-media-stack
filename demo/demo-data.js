@@ -202,7 +202,11 @@ export function createDemoHass(){
       {...movies[2],media_id:3,percent:14,state:"downloading",quality:"Bluray-1080p"},
       {...movies[3],media_id:4,percent:100,state:"importPending",quality:"Bluray-1080p",can_import:true},
     ]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
-    sonarr:{connected:true,error:null,data:{queue:{total:1,rows:[{...shows[1],percent:42,state:"downloading",episode:"S02E03",quality:"WEB-1080p",eta:"00:09:00"}]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
+    sonarr:{connected:true,error:null,data:{queue:{total:3,rows:[
+      {...shows[1],id:501,media_id:2,episode_id:202,season_number:2,percent:42,episode:"S02E03",quality:"HDTV-720p",state:"downloading",connected_seeders:0},
+      ...[1, 2].map(n => ({...shows[3],id:501+n,media_id:4,episode_id:99+n,season_number:1,percent:58,
+        episode:`S01E0${n}`,quality:"HDTV-720p",state:"downloading",shared_download:true,connected_seeders:3})),
+    ]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
     seerr:{connected:true,error:null,data:{movies,tv:series}},
     jellyfin:{connected:true,error:null,data:{}},
     prowlarr:{connected:true,error:null,data:{movies:feedMovies,tv:feedTv,animation:[feedMovies[2]]}},
@@ -400,7 +404,21 @@ export function createDemoHass(){
           return item && role === "admin" ? structuredClone([item]) : [];
         }
         if (message.kind === "releases") {
-          if (message.service === "sonarr") return structuredClone(demoSonarrReleases(message));
+          if (message.service === "sonarr") {
+            const releases = demoSonarrReleases(message);
+            if (message.replace_queue_id == null) return structuredClone(releases);
+            const queued = state.services.sonarr.data.queue.rows.find(row => row.id === message.replace_queue_id);
+            if (!queued || role !== "admin") throw new Error("Check Sonarr Activity again.");
+            const matching = releases.filter(row => row.full_season === (message.season_number != null));
+            const candidates = matching.flatMap(row => [row, {...row, title: row.title.replace("1080p", "720p"),
+              quality: "WEB-720p", seeders: 12, token: row.token + "-720p"}]);
+            return structuredClone(candidates.map(release => ({
+              ...release, ...(release.full_season === Boolean(queued.shared_download) ? {
+                replace_options: [{id: queued.id, title: queued.title + " · " + queued.quality,
+                  episode_count: queued.shared_download ? 2 : 1}],
+              } : {}),
+            })));
+          }
           const movie = libraries.radarr.find(item => item.id === message.media_id);
           const queued = state.services.radarr.data.queue.rows.find(row =>
             row.media_id === movie?.id && (message.replace_queue_id == null || row.id === message.replace_queue_id));
@@ -508,7 +526,18 @@ export function createDemoHass(){
           movie.category = movie.has_file ? "downloaded" : movie.monitored ? "missing" : "optional";
           update();
         }
-        if (message.action === "grab" && message.replace_queue_id) {
+        if (message.action === "grab" && message.replace_queue_id && message.service === "sonarr") {
+          const rows = state.services.sonarr.data.queue.rows;
+          const queued = rows.find(row => row.id === message.replace_queue_id);
+          if (!queued) throw new Error("Check Sonarr Activity again.");
+          for (const row of rows) {
+            if (row === queued || (queued.shared_download && row.media_id === queued.media_id && row.shared_download)) {
+              Object.assign(row, {quality: message.token.endsWith("-720p") ? "WEB-720p" : "WEB-1080p",
+                percent: 0, connected_seeders: 1});
+            }
+          }
+          update();
+        } else if (message.action === "grab" && message.replace_queue_id) {
           const queue = state.services.radarr.data.queue;
           const queued = queue.rows.find(row => row.id === message.replace_queue_id);
           const release = demoReleases.find(row => row.token === message.token);

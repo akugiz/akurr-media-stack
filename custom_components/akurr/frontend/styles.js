@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.52";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.53";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -333,6 +333,30 @@ dialog.torrent-delete-dialog{width:min(440px,calc(100vw - 20px))}
 .torrent-delete-confirmation .button.danger{white-space:normal}
 .queue-row-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;padding:0;border:0}
 .queue-row-actions{grid-column:4;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.queue-info{display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;color:var(--om-muted);font-size:11px;overflow-wrap:anywhere}
+.queue-info:empty{display:none}
+.activity-title .queue-info{margin-top:4px}
+.queue-seeders{color:var(--om-success-text)}
+.queue-seeders.no-seeders,.release-details .no-seeders{color:var(--om-warning-text);font-weight:600}
+.queue-search{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:10px;margin-bottom:16px}
+.queue-search strong{font-size:13px;color:var(--om-text)}
+.queue-search .tab,.sonarr-queue .button,.sonarr-grab .button{min-height:44px}
+.queue-search p{margin:0;line-height:1.55}
+.queue-search .tab{font-size:12px;white-space:normal;flex:1}
+.queue-search .tabs{max-width:100%;flex-wrap:nowrap}
+.sonarr-grab .button{min-width:0;white-space:normal}
+.queue-search~.release-filters select,.queue-search~.release-filters .button,.queue-search~.release-search-row .button{min-height:44px}
+.queue-search~.release-search-row .rejections,.queue-search~.release-search-row .release-details{overflow-wrap:anywhere}
+.dialog-body:has(.queue-search) .back-button{max-width:100%;overflow-wrap:anywhere;text-align:left}
+@container(max-width:540px){
+  .sonarr-queue .queue-row-actions{grid-column:2/-1;justify-self:stretch}
+  .sonarr-queue .queue-row-actions .button{width:100%;padding-inline:6px;white-space:normal}
+  .queue-search .tabs,.sonarr-grab{width:100%}
+  .queue-search .tab{padding-inline:5px}
+  .sonarr-grab .button{flex:auto;padding-inline:8px}
+  .queue-search~.release-search-row .release-search-bottom{flex-wrap:wrap}
+  .queue-search~.release-search-row .file-actions>.button{flex:auto;white-space:normal}
+}
 .import-reasons{color:var(--om-warning-text);font-size:12px;margin:6px 0;padding-inline-start:18px;overflow-wrap:anywhere}
 @container(max-width:480px){
   .queue-row-actions{grid-column:2/-1;justify-self:end;max-width:100%}

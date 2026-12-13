@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.52
+    - url: /akurr/akurr-card.js?v=0.1.53
       type: module
 ```
 
@@ -150,6 +150,10 @@ Select **Find another release** beside a queued movie to search for a different 
 Use **Grab & replace** on a release to review and replace the queued download. Akurr checks that Radarr grabbed a distinct download before asking it to remove the selected queue item and its download data.
 
 **Grab & replace** also works when you already have the movie file. Your current file stays available during the download. If Radarr holds the finished copy for review, reopen the movie and choose **Import replacement**. Confirm the finished file to submit it through Radarr's manual import.
+
+In **Sonarr → Activity**, administrators can select **Find another release** beside an active download. When the torrent hash matches qBittorrent, the queue shows the number of connected seeders. The search results show the seed counts reported by indexers, with the highest first. Use **Quality** to narrow the results.
+
+**Shared download** means several episodes belong to one download. These rows start on **Season packs**. To get just one episode, choose **This episode → Download separately** and the original download stays in place. To switch releases, choose **Replace…**, review the affected episodes, then confirm **Grab & replace**. Akurr only offers replacement for the same set of episodes. It asks Sonarr to remove the old download and its partial files after verifying the new grab for all those episodes. If Akurr cannot confirm the switch, check Sonarr Activity before trying again.
 
 In **Sonarr → Library**, open a series and select **Find releases**. Choose a season, then use **Search full season** for season packs or **Search episode** beside an episode. **Release type** lets you see other results from Sonarr, and the seeder sort and indexer filters work for both searches.
 

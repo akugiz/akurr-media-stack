@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
@@ -125,7 +126,8 @@ async def _history(client, page_size):
 
 async def _queue(client, with_movie_progress):
     include = _include(client)
-    params = {"page": 1, "pageSize": 20, **include}
+    # Sonarr lists a season pack once per episode. Keep a typical season on the first page.
+    params = {"page": 1, "pageSize": 100 if client.service == "sonarr" else 20, **include}
     if client.service == "radarr":
         params.update(sortKey="added", sortDirection="descending")
     data = await client.request("GET", "queue", params=params)
@@ -148,6 +150,26 @@ def _apply_transfer(row, torrent):
     row["eta"] = str(timedelta(seconds=seconds)) if type(seconds) is int and 0 < seconds < 8640000 else None
 
 
+def _download_key(row):
+    value = row.get("downloadId")
+    return value.strip().casefold() if isinstance(value, str) else ""
+
+
+def _sonarr_episode(row):
+    """Return only a known, unfinished episode that Sonarr can search for."""
+    episode = row.get("episode") or {}
+    episode_id = row.get("episodeId") or episode.get("id")
+    season = row.get("seasonNumber")
+    if season is None:
+        season = episode.get("seasonNumber")
+    if (type(episode_id) is not int or episode_id < 1 or type(season) is not int or season < 0
+            or not _download_key(row) or row.get("status") not in ("downloading", "queued", "paused", None)
+            or (row.get("trackedDownloadState") or row.get("status")) not in ("downloading", "queued", "paused")
+            or download_percent(row) == 100):
+        return None
+    return episode_id, season
+
+
 async def activity(client, *, with_movie_progress=False, downloads=None, cached=None, torrent_media=None,
                    history_size=20):
     """Combine the current queue with recent history and this poll's qBittorrent snapshot."""
@@ -167,13 +189,21 @@ async def activity(client, *, with_movie_progress=False, downloads=None, cached=
     if torrent_media is not None:
         torrent_media.update(_torrent_media(records, client.service, history=covers))
 
+    counts = Counter(_download_key(record) for record in page) if client.service == "sonarr" else None
     rows = []
     for record in page:
         row = activity_row(record, "queue")
         if client.service == "radarr":
             row["can_import"] = _ready_for_queue_import(record)
-        if torrent := _current_transfer(record, transfers):
+        torrent = _current_transfer(record, transfers)
+        if torrent:
             _apply_transfer(row, torrent)
+        if counts and row["percent"] != 100 and (episode := _sonarr_episode(record)):
+            row["episode_id"], row["season_number"] = episode
+            row["shared_download"] = counts[_download_key(record)] > 1
+            seeds = torrent.get("num_seeds") if torrent else None
+            if type(seeds) is int and seeds >= 0:
+                row["connected_seeders"] = seeds
         rows.append(row)
 
     progress = {}
@@ -517,6 +547,81 @@ def _replaceable(entry):
             and isinstance(entry.get("title"), str) and bool(entry["title"].strip()))
 
 
+@dataclass(frozen=True)
+class _SonarrDownload:
+    """A queue row identifies one episode, but removing it affects the entire download."""
+
+    identity: tuple
+    series_id: int
+    season: int
+    episode_id: int
+    episodes: frozenset[int]
+
+    @property
+    def download_key(self):
+        return self.identity[0].strip().casefold()
+
+    @property
+    def title(self):
+        return self.identity[1]
+
+    def covers_same_episodes(self, release):
+        mapped = release.get("mappedEpisodeInfo") or []
+        ids = [row.get("id") for row in mapped if isinstance(row, dict)] if mapped else release.get("episodeIds")
+        if (release.get("mappedSeriesId") != self.series_id or not isinstance(ids, list)
+                or not all(type(value) is int for value in ids) or set(ids) != self.episodes):
+            return False
+        return all(isinstance(row, dict) and row.get("seasonNumber", self.season) == self.season for row in mapped)
+
+
+async def _sonarr_download(client, queue_id):
+    # Read the complete queue, even when some episodes are beyond the Activity page.
+    rows = await client.request("GET", "queue/details", timeout=10)
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise MediaError("Sonarr returned an invalid queue.")
+    selected = [row for row in rows if row.get("id") == queue_id]
+    if not selected:
+        return None
+    item = selected[0]
+    series_id = item.get("seriesId")
+    key = _download_key(item)
+    anchor = _sonarr_episode(item)
+    if len(selected) != 1 or not key or type(series_id) is not int or series_id < 1 or not anchor:
+        raise MediaError("The Sonarr download changed or finished. Check Activity again.")
+    episode_id, season = anchor
+    episodes = set()
+    for row in rows:
+        if _download_key(row) != key:
+            continue
+        episode = _sonarr_episode(row)
+        if (not episode or episode[1] != season or row.get("seriesId") != series_id
+                or row.get("downloadClient") != item.get("downloadClient")
+                or not isinstance(row.get("title"), str) or not row["title"].strip()):
+            raise MediaError("Sonarr cannot verify all episodes in this download. Review it in Sonarr.")
+        episodes.add(episode[0])
+    return _SonarrDownload(_queue_identity(item), series_id, season, episode_id, frozenset(episodes))
+
+
+async def _sonarr_grabs(client, target, payload):
+    """Sonarr records one grab per episode, sharing the new download ID."""
+    rows = await client.request("GET", "history/series", timeout=10, params={
+        "seriesId": target.series_id, "seasonNumber": target.season, "eventType": 1,
+    })
+    if not isinstance(rows, list):
+        raise MediaError("Sonarr returned invalid grab history.")
+    grabs = {}
+    for row in rows:
+        if (not isinstance(row, dict) or row.get("seriesId") != target.series_id
+                or row.get("eventType") not in ("grabbed", 1) or type(row.get("id")) is not int
+                or type(row.get("episodeId")) is not int or not isinstance(row.get("data"), dict)):
+            continue
+        data = {key.lower(): value for key, value in row["data"].items()}
+        if (data.get("guid") == payload["guid"]
+                and str(data.get("indexerid", payload["indexerId"])) == str(payload["indexerId"])):
+            grabs[row["id"]] = (_download_key(row), row["episodeId"])
+    return grabs
+
+
 async def _radarr_movie_queue(client, movie_id):
     rows = await client.request("GET", "queue/details", params={"movieId": movie_id}, timeout=10)
     if not isinstance(rows, list):
@@ -615,6 +720,7 @@ class ReleaseSelections:
         self.tokens = {}
         self._imports = {}
         self._replacing_movies = set()
+        self._replacing_downloads = set()
 
     def prune(self):
         now = monotonic()
@@ -627,8 +733,16 @@ class ReleaseSelections:
             self._imports = dict(list(self._imports.items())[-500:])
 
     async def search(self, client, media_id, user_id, series_id=None, *, season_number=None, replace_queue_id=None):
-        if replace_queue_id is not None and (client.service != "radarr" or type(replace_queue_id) is not int or replace_queue_id < 1):
-            raise MediaError("Choose a queued Radarr download to search.")
+        if replace_queue_id is not None and (not user_id or client.service not in ("radarr", "sonarr")
+                                             or type(replace_queue_id) is not int or replace_queue_id < 1):
+            raise MediaError("Choose a queued download as an administrator.")
+        sonarr_target = None
+        if client.service == "sonarr" and replace_queue_id is not None:
+            sonarr_target = await _sonarr_download(client, replace_queue_id)
+            if (not sonarr_target or series_id != sonarr_target.series_id
+                    or (season_number is None and media_id != sonarr_target.episode_id)
+                    or (season_number is not None and season_number != sonarr_target.season)):
+                raise MediaError("This episode is no longer queued. Check Sonarr Activity again.")
         if season_number is not None:
             if (client.service != "sonarr" or media_id is not None or type(series_id) is not int
                     or series_id < 1 or type(season_number) is not int or season_number < 0):
@@ -669,23 +783,30 @@ class ReleaseSelections:
             # Do not forward URLs, passkeys, or raw diagnostic objects from a tracker.
             row["rejections"] = [r for r in raw.get("rejections") or [] if isinstance(r, str)
                                  and "://" not in r and not any(k in r.lower() for k in ("apikey", "passkey", "token="))]
+            title = str(raw.get("title") or "").strip().casefold()
+            info_hash = str(raw.get("infoHash") or "").strip().casefold()
             if client.service == "sonarr":
                 matches = _sonarr_matches(raw, series_id, media_id, season_number)
                 row["full_season"] = bool(raw.get("fullSeason"))
+                if sonarr_target and (not matches or not title or title == sonarr_target.title.strip().casefold()
+                                      or info_hash == sonarr_target.download_key):
+                    continue
             else:
                 matches = raw.get("mappedMovieId") in (None, 0, media_id)
             if user_id and raw.get("guid") and raw.get("indexerId") and matches:
                 token = secrets.token_urlsafe(24)
                 payload = {"guid": raw["guid"], "indexerId": raw["indexerId"], **grab_target}
-                title = str(raw.get("title") or "").strip().casefold()
-                info_hash = str(raw.get("infoHash") or "").strip().casefold()
                 replace_targets = {key: _queue_identity(entry) for key, entry in queue.items()
                                    if _replaceable(entry) and entry["title"].strip().casefold() != title
                                    and entry["downloadId"].strip().casefold() != info_hash}
-                self.tokens[token] = (monotonic() + 600, user_id, client.service, payload, replace_targets, current)
-                row["token"] = token
                 if replace_targets:
                     row["replace_options"] = [{"id": key, "title": queue[key]["title"]} for key in replace_targets]
+                if sonarr_target and sonarr_target.covers_same_episodes(raw):
+                    replace_targets[replace_queue_id] = sonarr_target
+                    row["replace_options"] = [{"id": replace_queue_id, "title": sonarr_target.title,
+                                               "episode_count": len(sonarr_target.episodes)}]
+                self.tokens[token] = (monotonic() + 600, user_id, client.service, payload, replace_targets, current)
+                row["token"] = token
                 if current:
                     row["replace_file"] = {key: current[key] for key in ("id", "name")}
             result.append(row)
@@ -717,6 +838,17 @@ class ReleaseSelections:
             return None
 
         target = replace_targets.get(replace_queue_id)
+        if client.service == "sonarr":
+            if type(replace_queue_id) is not int or not isinstance(target, _SonarrDownload):
+                raise MediaError("Choose the matching Sonarr download from this release search.")
+            key = target.download_key
+            if key in self._replacing_downloads:
+                raise MediaError("This Sonarr download is already being replaced.")
+            self._replacing_downloads.add(key)
+            try:
+                return await self._replace_sonarr(client, token, payload, replace_queue_id, target)
+            finally:
+                self._replacing_downloads.discard(key)
         if client.service != "radarr" or type(replace_queue_id) is not int or target is None:
             raise MediaError("Choose a queued Radarr download from this release search.")
         self._replacing_movies.add(movie_id)
@@ -724,6 +856,34 @@ class ReleaseSelections:
             return await self._replace(client, token, payload, replace_queue_id, target)
         finally:
             self._replacing_movies.discard(movie_id)
+
+    async def _replace_sonarr(self, client, token, payload, queue_id, target):
+        if await _sonarr_download(client, queue_id) != target:
+            raise MediaError("The Sonarr download or its episodes changed. Search again.")
+        before = await _sonarr_grabs(client, target, payload)
+        self.tokens.pop(token, None)
+        await client.request("POST", "release", payload=payload, timeout=60)
+
+        # A successful POST alone doesn't prove the selected release covers the whole pack.
+        warning = "Sonarr accepted the release. Could not confirm replacement. Check Activity before trying again."
+        try:
+            after = await _sonarr_grabs(client, target, payload)
+            new = [after[key] for key in after.keys() - before.keys()]
+            downloads = {key for key, _ in new}
+            if (len(downloads) != 1 or "" in downloads or target.download_key in downloads
+                    or {episode for _, episode in new} != target.episodes):
+                return warning
+            current = await _sonarr_download(client, queue_id)
+            if current is None:
+                return None
+            if current != target:
+                return warning
+            await client.request("DELETE", f"queue/{queue_id}", timeout=30, params={
+                "removeFromClient": "true", "blocklist": "false", "skipRedownload": "true",
+            })
+        except MediaError:
+            return warning
+        return None
 
     async def _replace(self, client, token, payload, queue_id, target):
         movie_id = payload["movieId"]
