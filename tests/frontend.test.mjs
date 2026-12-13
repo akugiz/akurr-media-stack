@@ -2003,6 +2003,47 @@ test("library info shows the assigned quality profile separately from the movie 
   } finally { card.disconnectedCallback(); }
 });
 
+test("library dialog groups only available actions and keeps replacement and deletion with the file", async () => {
+  const card = await connectedCard();
+  try {
+    card.setConfig({jellyfin_device_id: "demo-tv"});
+    card._data.services.jellyfin = {connected: true};
+    const row = {title: "Film", has_file: true, tmdb_id: 123, quality_profile: "Any"};
+    const files = [1, 2].map(id => ({id, name: `Movie & ${id}.mkv`, path: `/Film/${id}.mkv`, quality: "HD", subtitles: "LT <EN>"}));
+    const movie = {kind: "library", row, files, service: "radarr"};
+    const actions = html => [...html.matchAll(/data-action="([^"]+)"/g)].map(match => match[1]);
+    const html = card._libraryDialog(movie);
+    const [main, downloads] = html.split('<section class="movie-files"');
+    assert.deepEqual(actions(main), ["play-on-tv", "edit-title", "find-library-releases"]);
+    assert.doesNotMatch(html, /Jellyfin playback|Downloads are handled by/);
+    assert.deepEqual(actions(downloads), ["open-replacement-imports", "select-file-delete", "select-file-delete"]);
+    const articles = [...downloads.matchAll(/<article[^>]*>([\s\S]*?)<\/article>/g)];
+    assert.equal(articles.length, 2);
+    for (const [index, [, article]] of articles.entries()) {
+      const [visible, details] = article.split('<details class="file-more"');
+      assert.ok(visible.includes(esc(files[index].name)));
+      assert.match(visible, /<dt>Quality<\/dt><dd>HD/);
+      assert.doesNotMatch(visible, /Delete file|Radarr path|Subtitles/);
+      assert.match(details, /data-preserve-open>/);
+      assert.match(details, /LT &lt;EN&gt;/);
+      assert.ok(details.includes(files[index].path));
+      assert.ok(details.includes(`data-file-id="${files[index].id}"`));
+    }
+    const failed = card._libraryDialog({...movie, fileError: "Refresh & try again"});
+    assert.match(failed, /Refresh &amp; try again/);
+    assert.match(failed, /movie-files-retry/);
+    assert.doesNotMatch(failed, /select-file-delete/);
+    const series = card._libraryDialog({...movie, service: "sonarr", row: {...row, moving: true}});
+    assert.deepEqual(actions(series), ["edit-title", "find-library-releases"]);
+    assert.match(series, /data-action="edit-title" disabled/);
+    assert.match(series, /Sonarr is moving this series/);
+    const missing = card._libraryDialog({...movie, row: {...row, has_file: false}, files: []});
+    assert.deepEqual(actions(missing), ["edit-title", "find-library-releases"]);
+    card._hass.setRole("requester");
+    assert.deepEqual(actions(card._libraryDialog(movie)), ["find-library-releases"]);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("series editing reports stale changes and drops the editor on lost permission", async () => {
   const card = await connectedCard();
   try {
@@ -2069,6 +2110,58 @@ test("library info and title editor wrap long profile names and paths on phones 
   assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), [true, true, true, true]);
 });
 
+test("library dialog keeps phone controls aligned and file details accessible at every width", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const card = new AkurrCard();
+  card.setConfig({jellyfin_device_id: "demo-tv"});
+  card._data = {permissions: {manage: true}, services: {radarr: {connected: true}, jellyfin: {connected: true}}};
+  const name = "LongFilename".repeat(12) + ".mkv";
+  card._dialog = {kind: "library", service: "radarr",
+    row: {title: "Before We Go", year: 2014, has_file: true, tmdb_id: 1, quality_profile: "Any",
+      overview: "A chance encounter in New York. ".repeat(5)},
+    files: [{id: 1, name, path: "/data/movies/" + name, size: 1717986918, quality: "Bluray-1080p",
+      resolution: "1920x1024", video_codec: "x264", audio: [{language: "lit/eng", codec: "AC3", channels: 2}],
+      languages: ["Lithuanian", "English"], subtitles: "eng/lit/".repeat(20), date_added: "2025-01-01"}]};
+  const markup = `<style>${styles}</style>${card._renderDialog()}`;
+  const page = `<!doctype html><div id="host"></div><script>
+    const host = document.getElementById("host");
+    const root = host.attachShadow({mode: "open"});
+    root.innerHTML = ${JSON.stringify(markup)};
+    const get = selector => root.querySelector(selector);
+    const rect = selector => get(selector).getBoundingClientRect();
+    const modal = get("dialog");
+    modal.showModal();
+    const results = [280, 320, 360, 390, 430, 610, 760].map(width => {
+      host.style.width = modal.style.width = width + "px";
+      const [play, edit, find] = [...get(".library-actions").children].map(el => el.getBoundingClientRect());
+      const file = get(".file-more");
+      const remove = get('[data-action="select-file-delete"]');
+      const closed = !file.open && !remove.getClientRects().length && rect("summary").height >= 44;
+      const aligned = edit.top === find.top && edit.right < find.left && Math.abs(edit.width - find.width) < 1 &&
+        (width < 500 ? play.bottom < edit.top && play.left === edit.left && play.right === find.right &&
+          rect(".library-overview").left === rect(".poster").left : play.top === edit.top && play.right < edit.left);
+      const size = rect(".movie-file-info div:nth-child(2)");
+      const stats = size.top === rect(".movie-file-info div").top && size.bottom < rect("summary").top;
+      get("summary").click();
+      const expanded = file.open && remove.getBoundingClientRect().height >= 44 && rect("code").height > 0;
+      const fits = modal.scrollWidth <= modal.clientWidth && [...modal.querySelectorAll("button")].every(el =>
+        el.getBoundingClientRect().height >= 44 && el.scrollWidth <= el.clientWidth + 1);
+      file.open = false;
+      return {width, aligned, closed, stats, expanded, fits};
+    });
+    document.body.textContent = JSON.stringify(results);
+  </script>`;
+  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  const sizes = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
+  assert.equal(sizes?.length, 7);
+  assert.deepEqual(sizes.filter(s => !s.aligned || !s.closed || !s.stats || !s.expanded || !s.fits), []);
+});
+
 test("Radarr shows the downloaded file and removes it only after confirming", async () => {
   const card = await connectedCard();
   try {
@@ -2083,6 +2176,7 @@ test("Radarr shows the downloaded file and removes it only after confirming", as
     assert.equal(card._dialog.files.length, 1);
     card._reviewFileDeletion(file.id);
     assert.match(card.shadowRoot.innerHTML, /data-action="confirm-file-delete"/);
+    assert.match(card.shadowRoot.innerHTML, /<details class="file-more"[^>]*data-preserve-open open>/);
     card._click({target: {closest: () => ({dataset: {action: "cancel-file-delete"}})}});
     assert.equal(card._dialog.confirmFile, null);
     assert.equal(card._dialog.files.length, 1);

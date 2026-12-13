@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.49
+
+- Group movie and series actions under the overview. On phones, give Play on TV its own row and align Edit and Find releases side by side.
+- Keep quality and size visible. Put Import replacement with the downloaded files and move long paths, subtitles and Delete file into expandable File details.
+
 ## 0.1.48
 
 - Show the assigned quality profile in Radarr movie and Sonarr series details, including titles with no downloaded file.

@@ -1,13 +1,13 @@
-import {styles} from "./styles.js?v=0.1.48";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.48";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.48";
-import {updateLiveView} from "./live-view.js?v=0.1.48";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.48";
-import {canSaveTitle, renderTitleEditor, releaseIndexers, renderMovieFiles, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.48";
-import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.48";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.48";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.48";
-import "./editor.js?v=0.1.48";
+import {styles} from "./styles.js?v=0.1.49";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.49";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,eta,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.49";
+import {updateLiveView} from "./live-view.js?v=0.1.49";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore} from "./discover-view.js?v=0.1.49";
+import {canSaveTitle, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.49";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.49";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.49";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.49";
+import "./editor.js?v=0.1.49";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -177,7 +177,9 @@ export class AkurrCard extends HTMLElement {
     const editingSearch = active instanceof HTMLInputElement && Boolean(active.dataset.input);
     const selection=active instanceof HTMLInputElement?[active.selectionStart,active.selectionEnd]:null;
     const scrolls=[...this.shadowRoot.querySelectorAll("[data-scroll]")].map(el=>[el.dataset.scroll,el.scrollLeft,el.scrollTop]);
-    const dialogScroll=this.shadowRoot.querySelector("dialog")?.scrollTop||0;
+    const previousDialog = this.shadowRoot.querySelector("dialog");
+    const switchingLibrary = Boolean(previousDialog?.classList?.contains("library-dialog")) !== (this._dialog?.kind === "library");
+    const dialogScroll = switchingLibrary ? 0 : previousDialog?.scrollTop || 0;
     const pages = PAGES.filter(item => this._canSeeTab(item.id));
     const page = pages.find(item => item.id === this._page) || pages.find(item => item.id === this._config.default_page) || pages[0];
     if (page?.id !== this._page) {
@@ -200,7 +202,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.48</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.49</span></div></div>
       </aside><main class="main">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
@@ -1186,7 +1188,10 @@ export class AkurrCard extends HTMLElement {
       case "episodes": body = renderSonarrPicker(d); break;
       default: body = this._releasesDialog(d);
     }
-    return `<dialog aria-labelledby="dialog-title"${torrentDelete ? ' class="torrent-delete-dialog" aria-describedby="torrent-delete-note"' : d.kind === "library-edit" ? ' class="title-edit-dialog"' : ""}>
+    const attributes = torrentDelete ? ' class="torrent-delete-dialog" aria-describedby="torrent-delete-note"'
+      : d.kind === "library-edit" ? ' class="title-edit-dialog"'
+      : d.kind === "library" ? ' class="library-dialog"' : "";
+    return `<dialog aria-labelledby="dialog-title"${attributes}>
       <header class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="icon-button" data-action="close-dialog"
         aria-label="${torrentDelete ? "Close confirmation" : "Close details"}" ${(torrentDelete && d.deleting) || d.saving ? "disabled" : ""}>${icon("close")}</button></header><div class="dialog-body">
       <div class="tv-playback" data-live-key="tv-playback">${this._tvPlaybackMarkup(d)}</div>${body}</div></dialog>`;
@@ -1233,20 +1238,13 @@ export class AkurrCard extends HTMLElement {
     ${this._tvMovieId(d) ? this._jellyfinMoviePlayback(d) : ""}
     ${this._canRequest()?`<div class="request-form"><label class="toggle"><input type="checkbox" data-change="request-4k" ${d.is4k?"checked":""} ${d.sending?"disabled":""}>Request 4K version</label>${d.loading?empty("Loading request options…","", "refresh"):`${options.warning?`<p class="discover-label">${esc(options.warning)}</p>`:""}<div class="form-grid"><label class="field">Quality profile<select data-change="profile" ${d.sending?"disabled":""}><option value="">Seerr default</option>${(options.profiles||[]).map(p=>`<option value="${p.id}" ${String(d.profile)===String(p.id)?"selected":""}>${esc(p.name)}</option>`).join("")}</select></label><label class="field">Root folder<select data-change="folder" ${d.sending?"disabled":""}><option value="">Seerr default</option>${(options.folders||[]).map(f=>`<option value="${esc(f)}" ${d.folder===f?"selected":""}>${esc(f)}</option>`).join("")}</select></label></div>${row.media_type==="tv"?`<div class="field">Requestable seasons</div><div class="season-list">${seasons.length?seasons.map(s=>`<label class="season-choice"><input type="checkbox" data-change="season" value="${s}" ${d.seasons?.has(s)?"checked":""} ${d.sending?"disabled":""}>Season ${s}</label>`).join(""):"<span class='discover-label'>No unrequested seasons available.</span>"}</div>`:""}`}${d.error?`<div class="inline-error">${esc(d.error)}</div>`:""}<div class="form-footer"><small>Sent through your configured Seerr account.</small><button class="button primary" data-action="send-request" ${blocked||d.loading||d.sending||(row.media_type==="tv"&&!d.seasons?.size)?"disabled":""}>${d.sending?"Sending…":d.sent?"Request sent":blocked?esc(status):icon("check")+" Send request"}</button></div></div>`:`<p class="discover-label" style="margin-top:22px">Ask an administrator to add you to Akurr's allowed requesters to send requests.</p>`}`;
   }
-  _libraryDialog(d){
-    const r=d.row;
-    return `<div class="media-detail">${poster(r)}<div class="detail-copy"><h3>${esc(r.title)}</h3><div class="detail-meta">${esc(r.year||"")} <span class="tag ${r.has_file?"good":""}">${r.has_file?"Downloaded":r.monitored?"Monitored":"Unmonitored"}</span></div><p>${esc(r.overview||"No overview available.")}</p>${r.episodes!=null?`<p>${r.episodes} of ${r.total_episodes} episodes downloaded · ${r.missing_episodes} missing</p>`:""}
-      <dl class="title-profile"><dt>Quality profile</dt><dd>${esc(r.quality_profile || "Unavailable")}</dd></dl>
-      ${this._manage() ? `<button class="button edit-title" data-action="edit-title" ${d.deleting || r.moving || !this._service(d.service)?.connected ? "disabled" : ""}>
-        ${icon("edit")} ${d.service === "sonarr" ? "Edit series" : "Edit movie"}</button>` : ""}
-      ${r.moving || d.saveMessage ? `<div class="title-save-note" role="status">${esc(r.moving ? "Sonarr is moving this series." : d.saveMessage)}</div>` : ""}
-    </div></div>
-    ${this._tvMovieId(d) ? this._jellyfinMoviePlayback(d) : ""}
-    ${d.service === "radarr" ? renderMovieFiles(d, this._manage()) : ""}
-    <div class="form-footer"><small>Downloads are handled by ${d.service === "radarr" ? "Radarr" : "Sonarr"}.</small><div class="release-grab-actions">
-      ${d.service === "radarr" && this._manage() && (r.has_file || d.files?.length) ? `<button class="button" data-action="open-replacement-imports" ${d.deleting ? "disabled" : ""}>Import replacement</button>` : ""}
-      <button class="button primary" data-action="find-library-releases" ${d.deleting ? "disabled" : ""}>${icon("search")} Find releases</button>
-    </div></div>`;
+  _libraryDialog(d) {
+    return renderLibraryDialog(d, {
+      canManage: this._manage(),
+      connected: this._service(d.service)?.connected,
+      showPlayback: this._tvMovieId(d) && !this._tvRemoteVisible(d),
+      pending: this._pending.has("play-on-tv"),
+    });
   }
   _releasesDialog(d){
     const html = d.picker ? '<button class="back-button" data-action="back-sonarr-picker">← Seasons and episodes</button>'
@@ -1470,7 +1468,10 @@ export class AkurrCard extends HTMLElement {
     if (dialog?.kind !== "library" || dialog.service !== "radarr" || dialog.deleting || !this._manage()) return;
     dialog.confirmFile = dialog.files?.find(file => file.id === fileId);
     this._render({live: true});
-    if (dialog.confirmFile) this.shadowRoot.querySelector('[data-action="cancel-file-delete"]')?.focus({preventScroll: true});
+    if (dialog.confirmFile) {
+      this.shadowRoot.querySelector(".file-confirm")?.scrollIntoView({block: "nearest"});
+      this.shadowRoot.querySelector('[data-action="cancel-file-delete"]')?.focus({preventScroll: true});
+    }
   }
   async _deleteMovieFile() {
     const dialog = this._dialog;

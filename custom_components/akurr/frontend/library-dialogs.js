@@ -1,19 +1,55 @@
-import {age, bytes, empty, esc, icon} from "./helpers.js?v=0.1.48";
+import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.49";
 
-export function renderPlayOnTv(dialog, pending) {
+function tvMovieControls(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
   const label = dialog.resumeProfile ? "Resume on TV" : "Play on TV";
-  return `<section class="request-form" aria-label="Jellyfin playback">
-    ${tvMovies?.length ? `<label class="field">Jellyfin version<select data-change="tv-movie" ${pending ? "disabled" : ""}>
+  const picker = tvMovies?.length ? `<label class="field">Jellyfin version<select data-change="tv-movie" ${pending ? "disabled" : ""}>
       <option value="">Choose a version</option>
       ${tvMovies.map(movie => `<option value="${esc(movie.id)}" ${movie.id === tvMovie ? "selected" : ""}>${esc(movie.filename || movie.name)}</option>`).join("")}
-    </select></label>` : ""}
-    <div class="form-footer"><small>Jellyfin playback</small>
-      <button class="button primary" data-action="play-on-tv" ${pending || (tvMovies?.length && !tvMovie) ? "disabled" : ""}>${icon("play")} ${pending ? "Starting…" : label}</button>
-    </div>
-    ${tvError ? `<p class="inline-error" role="alert">${esc(tvError)}</p>` : ""}
-    ${tvMessage ? `<p class="discover-label" role="status">${esc(tvMessage)}</p>` : ""}
+    </select></label>` : "";
+  const button = `<button class="button primary" data-action="play-on-tv" ${pending || (tvMovies?.length && !tvMovie) ? "disabled" : ""}>${icon("play")} ${pending ? "Starting…" : label}</button>`;
+  const notice = `${tvError ? `<p class="inline-error" role="alert">${esc(tvError)}</p>` : ""}
+    ${tvMessage ? `<p class="discover-label" role="status">${esc(tvMessage)}</p>` : ""}`;
+  return {picker, button, notice};
+}
+
+export function renderPlayOnTv(dialog, pending) {
+  const {picker, button, notice} = tvMovieControls(dialog, pending);
+  return `<section class="request-form" aria-label="Jellyfin playback">
+    ${picker}
+    <div class="form-footer"><small>Jellyfin playback</small>${button}</div>
+    ${notice}
   </section>`;
+}
+
+export function renderLibraryDialog(d, {canManage, connected, showPlayback, pending}) {
+  const r = d.row;
+  const movie = d.service === "radarr";
+  const playback = showPlayback ? tvMovieControls(d, pending) : null;
+  const status = r.has_file ? "Downloaded" : r.monitored ? "Monitored" : "Unmonitored";
+  const note = r.moving ? "Sonarr is moving this series." : d.saveMessage;
+  return `<div class="library-info">
+    <div class="media-detail library-summary">
+      ${poster(r)}
+      <div class="detail-copy">
+        <h3>${esc(r.title)}</h3>
+        <div class="detail-meta">${esc(r.year || "")} <span class="tag${r.has_file ? " good" : ""}">${status}</span></div>
+        <dl class="title-profile"><dt>Quality profile</dt><dd>${esc(r.quality_profile || "Unavailable")}</dd></dl>
+        ${r.episodes != null ? `<p>${esc(r.episodes)} of ${esc(r.total_episodes)} episodes downloaded · ${esc(r.missing_episodes)} missing</p>` : ""}
+      </div>
+      ${r.overview ? `<p class="library-overview">${esc(r.overview)}</p>` : ""}
+    </div>
+    ${playback?.picker || ""}
+    <div class="library-actions" role="group" aria-label="${movie ? "Movie" : "Series"} actions">
+      ${playback?.button || ""}
+      ${canManage ? `<button class="button" data-action="edit-title" ${d.deleting || r.moving || !connected ? "disabled" : ""}>
+        ${icon("edit")} ${movie ? "Edit movie" : "Edit series"}</button>` : ""}
+      <button class="button${playback ? "" : " primary"}" data-action="find-library-releases" ${d.deleting ? "disabled" : ""}>${icon("search")} Find releases</button>
+    </div>
+    ${note ? `<div class="title-save-note" role="status">${icon(r.moving ? "clock" : "check")} ${esc(note)}</div>` : ""}
+    ${playback?.notice || ""}
+    ${movie ? renderMovieFiles(d, canManage) : ""}
+  </div>`;
 }
 
 export function canSaveTitle(d) {
@@ -75,10 +111,12 @@ function audioLabel(track) {
     .filter(Boolean).join(" · ") || track.title;
 }
 
-export function renderMovieFiles(dialog, canDelete) {
+function renderMovieFiles(dialog, canManage) {
   const files = dialog.files || [];
   const error = dialog.fileError ? `<div class="inline-error" role="alert">${esc(dialog.fileError)}</div>` : "";
   const refresh = dialog.fileError ? `<button class="button" data-action="movie-files-retry" ${dialog.loadingFiles || dialog.deleting ? "disabled" : ""}>Refresh files</button>` : "";
+  const replace = canManage && (dialog.row.has_file || files.length)
+    ? `<button class="button" data-action="open-replacement-imports" ${dialog.deleting ? "disabled" : ""}>${icon("download")} Import replacement</button>` : "";
   let content = "";
   if (dialog.loadingFiles) content = `<p role="status">Loading movie files…</p>`;
   else if (!dialog.fileError && !files.length) content = "<p>No downloaded file in Radarr.</p>";
@@ -90,26 +128,35 @@ export function renderMovieFiles(dialog, canDelete) {
       ["Video", [file.resolution, file.video_codec, file.dynamic_range].filter(Boolean).join(" · ")],
       ["Audio", audio],
       ["Languages", file.languages?.join(", ")],
-      ["Subtitles", file.subtitles],
       ["Added", age(file.date_added)],
     ].filter(([, value]) => value);
     const confirming = dialog.confirmFile?.id === file.id;
+    const filename = `<strong class="movie-file-name">${esc(file.name)}</strong>`;
+    const showName = files.length > 1 || !fields.length;
     return `<article class="movie-file" data-live-key="movie-file-${esc(file.id)}">
-      <strong class="movie-file-name">${esc(file.name)}</strong>
+      ${showName ? filename : ""}
       ${fields.length ? `<dl class="movie-file-info">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
-      ${file.path ? `<div class="movie-file-path"><span>Radarr path</span><code>${esc(file.path)}</code></div>` : ""}
-      ${canDelete && !dialog.fileError ? confirming ? `
-        <div class="file-confirm" role="group" aria-label="Confirm file deletion">
-          <strong>Delete ${esc(file.name)}?</strong>
-          <p>Radarr will remove this file and keep the movie in your library.</p>
-          <div class="file-actions">
-            <button class="button" data-action="cancel-file-delete" ${dialog.deleting ? "disabled" : ""}>Cancel</button>
-            <button class="button danger" data-action="confirm-file-delete" ${dialog.deleting ? "disabled" : ""}>${dialog.deleting ? "Deleting…" : "Delete file"}</button>
-          </div>
-        </div>` : `<div class="file-actions"><button class="button danger-outline" data-action="select-file-delete" data-file-id="${esc(file.id)}" ${dialog.deleting ? "disabled" : ""}>Delete file</button></div>` : ""}
+      <details class="file-more" data-live-key="file-more-${esc(file.id)}" data-preserve-open${confirming ? " open" : ""}>
+        <summary aria-label="File details for ${esc(file.name)}">File details ${icon("chevronDown")}</summary>
+        ${showName ? "" : filename}
+        ${file.subtitles ? `<div class="movie-file-path"><span>Subtitles</span>${esc(file.subtitles)}</div>` : ""}
+        ${file.path ? `<div class="movie-file-path"><span>Radarr path</span><code>${esc(file.path)}</code></div>` : ""}
+        ${canManage && !dialog.fileError ? confirming ? `
+          <div class="file-confirm" role="group" aria-label="Confirm file deletion">
+            <strong>Delete ${esc(file.name)}?</strong>
+            <p>Radarr will remove this file and keep the movie in your library.</p>
+            <div class="file-actions">
+              <button class="button" data-action="cancel-file-delete" ${dialog.deleting ? "disabled" : ""}>Cancel</button>
+              <button class="button danger" data-action="confirm-file-delete" ${dialog.deleting ? "disabled" : ""}>${dialog.deleting ? "Deleting…" : "Delete file"}</button>
+            </div>
+          </div>` : `<div class="file-actions"><button class="button danger-outline" data-action="select-file-delete" data-file-id="${esc(file.id)}" ${dialog.deleting ? "disabled" : ""}>${icon("trash")} Delete file</button></div>` : ""}
+      </details>
     </article>`;
   }).join("");
-  return `<section class="movie-files"><div class="section-head"><h2>Downloaded files</h2>${refresh}</div>${error}${content}</section>`;
+  return `<section class="movie-files" data-live-key="movie-files">
+    <div class="section-head"><h2>Downloaded files</h2>${replace}</div>
+    ${error}${refresh}${content}
+  </section>`;
 }
 
 function seasonLabel(number) {

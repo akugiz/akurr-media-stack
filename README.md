@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.48
+    - url: /akurr/akurr-card.js?v=0.1.49
       type: module
 ```
 
@@ -129,9 +129,11 @@ Expand the phone notification to see the movie or series cover when it is availa
 
 Downloads from the release browser go to **Radarr or Sonarr**, which choose their configured download client and handle imports. First add and monitor the movie or series, for example through Seerr. The manager can reject a release because of monitoring, quality, language or other rules. For animation, choose whether the release belongs to a movie or series.
 
-In **Radarr → Library**, open a movie to see its downloaded files, quality, size, video and audio details, and Radarr path. **Delete file** asks you to review the individual file before Radarr removes it. The movie stays in your library. In **Find releases**, sort by seeders or manager order and choose which indexers to show.
+In **Radarr → Library**, open a movie to find **Play on TV** (when available), **Edit movie** and **Find releases** together under the overview. In **Find releases**, sort by seeders or manager order and choose which indexers to show.
 
-Open a movie in **Radarr → Library** or a series in **Sonarr → Library** to see its assigned **Quality profile** below the synopsis. The **Quality** field under **Downloaded files** describes the actual file. If the manager cannot supply the profile name, Akurr shows **Unavailable**.
+Under **Downloaded files**, check the quality, size, video and audio or choose **Import replacement**. Expand **File details** to see the filename, subtitles and Radarr path. **Delete file** asks you to confirm the individual file before Radarr removes it. The movie stays in your library.
+
+Open a movie in **Radarr → Library** or a series in **Sonarr → Library** to see its assigned **Quality profile** below the title. The **Quality** field under **Downloaded files** describes the actual file. If the manager cannot supply the profile name, Akurr shows **Unavailable**.
 
 Home Assistant administrators can select **Edit movie** or **Edit series** to change the **Root folder** and **Quality profile**. Sonarr changes apply to the entire series. Changing only the profile leaves files in place.
 
