@@ -1868,6 +1868,80 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(state["services"]["seerr"]["connected"])
         self.assertEqual(state["services"]["seerr"]["data"], {"movies": [1]})
 
+    async def test_torrent_covers_use_exact_hashes_for_movies_season_packs_and_old_seeders(self):
+        film, pack, seeding, unrelated = "aB" * 20, "cD" * 32, "e" * 40, "f" * 40
+        poster = "https://images.test/movie.jpg"
+        movie = {"title": "Matched movie", "year": 2026, "id": 5, "remotePoster": poster,
+                 "path": "/private/path", "overview": "Private metadata"}
+        series = {"title": "A show", "id": 8, "images": [
+            {"coverType": "poster", "remoteUrl": "https://images.test/series.jpg"}]}
+        imported = {"eventType": "downloadFolderImported", "movie": movie, "downloadId": seeding.upper()}
+        radarr = Session(
+            Response({"records": [{"movie": movie, "downloadId": film.upper()}]}),
+            Response({"records": [{"id": i} for i in range(20)] + [imported]}),
+            Response({"records": []}), Response({"records": []}),
+        )
+        sonarr = Session(
+            Response({"records": [{"series": series, "downloadId": pack.lower(),
+                                   "episode": {"seasonNumber": 1, "episodeNumber": n}} for n in (1, 2)]}),
+            Response({"records": []}), Response({"records": []}), Response({"records": []}),
+        )
+        rows = [{"hash": key, "state": state, "progress": progress, "name": "Matched movie"}
+                for key, state, progress in [(film, "downloading", .45), (pack, "pausedDL", .2),
+                                             (seeding, "stalledUP", 1), (unrelated, "uploading", 1)]]
+        qb = SimpleNamespace(snapshot=AsyncMock(side_effect=[
+            {"torrents": [dict(row) for row in rows]}, {"torrents": [dict(row) for row in reversed(rows)]},
+        ]))
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = SimpleNamespace(entry_id="entry-1", title="Test server")
+        coordinator.clients = {"qbittorrent": qb,
+                               "radarr": JsonClient(radarr, {"url": "http://radarr.test"}, "radarr"),
+                               "sonarr": JsonClient(sonarr, {"url": "http://sonarr.test"}, "sonarr")}
+        coordinator.data = None
+        coordinator._cache, coordinator._locks = {}, {}
+        for poll in range(2):
+            coordinator.data = await coordinator._async_update_data()
+            services = coordinator.data["services"]
+            self.assertTrue(all(result["connected"] for result in services.values()))
+            torrents = {row["hash"]: row for row in services["qbittorrent"]["data"]["torrents"]}
+            self.assertEqual(torrents[film]["media"], {"title": "Matched movie", "year": 2026,
+                                                        "poster": poster, "service": "radarr"})
+            self.assertEqual(torrents[seeding]["media"], torrents[film]["media"])
+            self.assertEqual(torrents[pack]["media"]["poster"], "https://images.test/series.jpg")
+            self.assertEqual(torrents[pack]["media"]["service"], "sonarr")
+            self.assertNotIn("media", torrents[unrelated])
+            self.assertNotIn(film.lower(), json.dumps(services["radarr"]).lower())
+            self.assertNotIn(pack.lower(), json.dumps(services["sonarr"]).lower())
+            if poll == 0:
+                self.assertEqual(len(services["radarr"]["data"]["history"]["rows"]), 20)
+                for service in ("radarr", "sonarr"):
+                    key = f"{service}/history"
+                    coordinator._cache[key] = (time.monotonic() - 60, coordinator._cache[key][1])
+        for client in (radarr, sonarr):
+            self.assertEqual(len(client.calls), 4)
+            self.assertEqual([call[2]["params"]["pageSize"] for call in client.calls[1::2]], [100, 20])
+        self.assertEqual(qb.snapshot.await_count, 2)
+
+    async def test_torrent_covers_skip_ambiguous_matches_invalid_ids_and_unsafe_images(self):
+        from akurr_test.manager import attach_torrent_media
+
+        mixed, both, unsafe = "1" * 40, "2" * 40, "3" * 40
+        movie = {"title": "One", "remotePoster": "https://images.test/one.jpg"}
+        rows = [{"movie": movie, "downloadId": key} for key in ("invalid", mixed, both)]
+        rows.append({"movie": {**movie, "title": "Two"}, "downloadId": mixed})
+        rows.append({"movie": {**movie, "remotePoster": "https://images.test/one.jpg?token=secret"},
+                     "downloadId": unsafe})
+        matches = {}
+        client = JsonClient(Session(Response({"records": rows}), Response({"records": []})),
+                            {"url": "http://radarr.test"}, "radarr")
+        await activity(client, torrent_media=matches)
+        torrents = [{"hash": key} for key in ("invalid", mixed, both, unsafe)]
+        attach_torrent_media(torrents, {"radarr": matches, "sonarr": {both: {"service": "sonarr"}}}, [])
+        for row in torrents[:3]:
+            self.assertNotIn("media", row)
+        self.assertIsNone(torrents[-1]["media"]["poster"])
+        self.assertNotIn("secret", json.dumps(torrents))
+
     async def test_new_radarr_download_appears_before_queue_scan_then_uses_live_torrent_progress(self):
         key = "aB" * 20
         movie = {"id": 42, "tmdbId": 321, "title": "New movie"}

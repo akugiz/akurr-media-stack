@@ -130,6 +130,7 @@ const paths={
   arrow:'<path d="M5 12h14m-5-5 5 5-5 5"/>',
   edit:'<path d="m15 5 4 4M4 20l4.5-1 12-12a2.83 2.83 0 0 0-4-4l-12 12L4 20Z"/>',
   check:'<path d="m5 12 4 4L19 6"/>',
+  select:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/>',
   stop:'<rect x="4" y="4" width="16" height="16" rx="2.5" fill="currentColor" stroke="none"/>',
   pause:'<path d="M8 5v14M16 5v14"/>',
   play:'<path d="m8 4 12 8-12 8Z"/>',

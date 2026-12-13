@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.50
+
+- Add Radarr and Sonarr cover art to qBittorrent transfers in Downloads and Overview, with a fallback icon for unmatched torrents.
+- Group the filter and selection controls, simplify transfer names and show time remaining only during downloads.
+- Keep pause and resume beside each title. Expand a transfer for the full filename, detailed stats and Delete torrent.
+
 ## 0.1.49
 
 - Group movie and series actions under the overview. On phones, give Play on TV its own row and align Edit and Find releases side by side.

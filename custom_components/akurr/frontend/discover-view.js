@@ -1,5 +1,5 @@
-import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.49";
-import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.49";
+import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.50";
+import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.50";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {

@@ -102,7 +102,10 @@ const demoTorrents=[
   torrent(5,"Parasite.2019.1080p.BluRay",.23,0,"paused"),
   torrent(6,"The.Simpsons.S38E10.1080p.WEB",1,0,"seeding","tv"),
   torrent(7,"The.Dark.Knight.2008.1080p.BluRay",1,0,"seeding"),
-];
+].map((row, i) => {
+  const {title, year, poster} = [movies[0], shows[1], movies[2], movies[1], movies[3], shows[2], movies[6]][i];
+  return {...row, media: {service: row.category === "tv" ? "sonarr" : "radarr", title, year, poster}};
+});
 const history=[
   {...movies[3],media_id:4,state:"downloadFolderImported",date:ago(8),quality:"Bluray-1080p"},
   {...shows[2],media_id:3,state:"downloadFolderImported",date:ago(19),episode:"S38E10",quality:"WEB-1080p"},

@@ -23,6 +23,48 @@ def _torrent_key(value):
     return None
 
 
+def _torrent_media(records, service, *, history=None):
+    """Keep only public artwork and title metadata, keyed privately by download ID."""
+    matches = dict(history or {})
+    field = "movie" if service == "radarr" else "series"
+    for record in records:
+        key = _torrent_key(record.get("downloadId"))
+        item = record.get(field)
+        if not key or not isinstance(item, dict) or not isinstance(item.get("title"), str):
+            continue
+        title = item["title"].strip()
+        if not title:
+            continue
+        year = item.get("year")
+        media = {"service": service, "title": title, "year": year if type(year) is int and year > 0 else None,
+                 "poster": poster_url(item)}
+        if key not in matches:
+            matches[key] = media
+        elif previous := matches[key]:
+            # A Sonarr season pack can appear once per episode. A collection with
+            # several different titles has no single reliable cover.
+            if previous["title"] != title or (previous["year"] and media["year"] and previous["year"] != media["year"]):
+                matches[key] = None
+            elif media["poster"] and not previous["poster"]:
+                matches[key] = media
+    return matches
+
+
+def attach_torrent_media(torrents, sources, previous):
+    """Keep an exact match while the torrent remains, even after history rolls over."""
+    known = {_torrent_key(row.get("hash")): row["media"] for row in previous if row.get("media")}
+    for row in torrents:
+        key = _torrent_key(row.get("hash"))
+        if not key:
+            continue
+        matches = [items[key] for items in sources.values() if key in items]
+        if len(matches) > 1:
+            continue
+        media = matches[0] if matches else known.get(key)
+        if media and media["service"] in sources:
+            row["media"] = media
+
+
 def live_transfers(torrents):
     """Match only verified torrent hashes and usable progress from the current poll."""
     transfers = {}
@@ -56,10 +98,14 @@ def _include(client):
     return {"includeMovie": "true"} if client.service == "radarr" else {"includeSeries": "true", "includeEpisode": "true"}
 
 
-async def _history(client):
-    params = {"page": 1, "pageSize": 20, "sortKey": "date", "sortDirection": "descending", **_include(client)}
+async def _history(client, page_size):
+    # Look further back for seeding torrents in the same request. The Activity
+    # tab and early-grab detection continue to use only the latest 20 records.
+    params = {"page": 1, "pageSize": page_size,
+              "sortKey": "date", "sortDirection": "descending", **_include(client)}
     data = await client.request("GET", "history", params=params)
-    records = data.get("records", [])
+    history = data.get("records", [])
+    records = history[:20]
     rows = [activity_row(record, "history") for record in records]
     grabs = {}
     if client.service == "radarr":
@@ -73,7 +119,8 @@ async def _history(client):
             if (record.get("eventType") in ("grabbed", 1)
                     and type(row["media_id"]) is int and row["media_id"] > 0):
                 grabs[key] = (row, (record.get("movie") or {}).get("tmdbId"))
-    return {"total": data.get("totalRecords", 0), "rows": rows}, grabs
+    covers = _torrent_media(history, client.service)
+    return {"total": data.get("totalRecords", 0), "rows": rows}, grabs, covers
 
 
 async def _queue(client, with_movie_progress):
@@ -101,7 +148,8 @@ def _apply_transfer(row, torrent):
     row["eta"] = str(timedelta(seconds=seconds)) if type(seconds) is int and 0 < seconds < 8640000 else None
 
 
-async def activity(client, *, with_movie_progress=False, downloads=None, cached=None):
+async def activity(client, *, with_movie_progress=False, downloads=None, cached=None, torrent_media=None,
+                   history_size=20):
     """Combine the current queue with recent history and this poll's qBittorrent snapshot."""
     total, page, records = await _queue(client, with_movie_progress)
     transfers = await downloads if downloads is not None else {}
@@ -112,9 +160,12 @@ async def activity(client, *, with_movie_progress=False, downloads=None, cached=
         pending = {key: torrent for key, torrent in transfers.items()
                    if key not in queued and torrent["group"] == "downloading" and torrent["progress"] < 1}
     if cached:
-        recent, grabs = await cached(f"{client.service}/history", 0 if pending else 30, lambda: _history(client))
+        recent, grabs, covers = await cached(f"{client.service}/history", 0 if pending else 30,
+                                            lambda: _history(client, history_size))
     else:
-        recent, grabs = await _history(client)
+        recent, grabs, covers = await _history(client, history_size)
+    if torrent_media is not None:
+        torrent_media.update(_torrent_media(records, client.service, history=covers))
 
     rows = []
     for record in page:

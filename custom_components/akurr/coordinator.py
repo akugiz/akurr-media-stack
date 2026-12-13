@@ -49,7 +49,7 @@ class AkurrCoordinator(DataUpdateCoordinator):
             if key.startswith(service + "/"):
                 self._cache.pop(key, None)
 
-    async def _read_service(self, name, *, downloads=None):
+    async def _read_service(self, name, *, downloads=None, torrent_media=None):
         client = self.client(name)
         if name == "qbittorrent":
             data = await client.snapshot()
@@ -61,8 +61,11 @@ class AkurrCoordinator(DataUpdateCoordinator):
             return data
         if name in ("radarr", "sonarr"):
             with_movie_progress = name == "radarr" and "seerr" in self.clients
+            # Backfill existing seeders on the first read without increasing normal polling traffic.
+            backfill = torrent_media is not None and f"{name}/history" not in self._cache
             data = await manager.activity(
                 client, with_movie_progress=with_movie_progress, downloads=downloads, cached=self.cached,
+                torrent_media=torrent_media, history_size=100 if backfill else 20,
             )
             if with_movie_progress:
                 downloaded_ids = await self._downloaded_movies(data["queue"]["movie_progress"])
@@ -167,6 +170,7 @@ class AkurrCoordinator(DataUpdateCoordinator):
 
         async with asyncio.TaskGroup() as group:
             jobs = {}
+            torrent_media = {}
             downloads = None
             if "qbittorrent" in self.clients:
                 jobs["qbittorrent"] = group.create_task(read("qbittorrent"))
@@ -176,10 +180,15 @@ class AkurrCoordinator(DataUpdateCoordinator):
                 if name in jobs:
                     continue
                 if downloads is not None and name in ("radarr", "sonarr"):
-                    jobs[name] = group.create_task(read(name, downloads=downloads))
+                    torrent_media[name] = {}
+                    jobs[name] = group.create_task(read(name, downloads=downloads, torrent_media=torrent_media[name]))
                 else:
                     jobs[name] = group.create_task(read(name))
         services = {name: jobs[name].result() for name in self.clients}
+        if torrent_media and services["qbittorrent"]["connected"]:
+            previous_qb = previous.get("qbittorrent", {}).get("data") or {}
+            manager.attach_torrent_media(services["qbittorrent"]["data"]["torrents"], torrent_media,
+                                         previous_qb.get("torrents", []))
         return {"entry_id": self.entry.entry_id, "title": self.entry.title, "services": services}
 
     async def _downloaded_movies(self, movie_progress):

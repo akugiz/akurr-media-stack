@@ -1169,6 +1169,119 @@ test("Recently added applies to Radarr and Sonarr and restores the chosen sort",
   } finally { card.disconnectedCallback(); }
 });
 
+test("Downloads shows matched covers, readable names and useful timing without losing the original torrent", async () => {
+  const card = await connectedCard();
+  try {
+    const [movie, episode, , seed, paused] = card._serviceData("qbittorrent").torrents;
+    assert.ok(card._downloadRow(movie).includes(movie.media.poster));
+    assert.doesNotMatch(card._downloadRow(movie), /review-torrent-delete/);
+    card._nav("qbittorrent");
+    const markup = card._downloadRow(movie, true);
+    assert.match(markup, /<strong>Dune: Part Two<\/strong>/);
+    assert.match(markup, /2024 · 2160p/);
+    assert.match(markup, /loading="lazy" referrerpolicy="no-referrer"/);
+    assert.match(markup, /class="transfer-time">.* left/);
+    assert.match(markup, /data-control="pause"/);
+    assert.match(markup, /<details class="transfer" data-preserve-open>/);
+    assert.ok(markup.includes(`<strong>${movie.name}</strong>`));
+    assert.ok(markup.indexOf("review-torrent-delete") > markup.indexOf("</summary>"));
+    const series = card._downloadRow(episode, true);
+    assert.match(series, /The Last of Us/);
+    assert.match(series, /S02E03 · 1080p/);
+    assert.ok(series.includes(episode.media.poster));
+    const completed = card._downloadRow({...seed, state: "stalledUP", eta: 431000}, true);
+    assert.match(completed, /Seeding/);
+    assert.match(completed, /100%/);
+    assert.doesNotMatch(completed, /transfer-time|4d 23h| left/);
+    assert.match(card._downloadRow(paused, true), /data-control="resume"/);
+    for (const search of ["dune: part two", "DDP5.1.HEVC"]) {
+      card._torrentQuery = search;
+      assert.deepEqual(card._matchingTorrents(), [movie]);
+    }
+    card.setConfig({tab_visibility: {radarr: {mode: "hidden"}}});
+    assert.doesNotMatch(card._downloadRow(movie, true), /<img|Dune: Part Two/);
+    assert.ok(card._downloadRow(episode, true).includes(episode.media.poster));
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Downloads handles missing or unsafe artwork, offline actions and arbitrary filenames", async () => {
+  const card = await connectedCard();
+  try {
+    const row = {hash: "a".repeat(40), name: "Hope.2026.1080p.WEBRip.Korean.10Bit.mkv",
+      group: "downloading", state: "stalledDL", progress: .9999, eta: 8640000};
+    const plain = card._downloadRow(row, true);
+    assert.match(plain, /<strong>Hope<\/strong>/);
+    assert.match(plain, /2026 · 1080p/);
+    assert.match(plain, /Stalled/);
+    assert.match(plain, />99%/);
+    assert.doesNotMatch(plain, /<img| left|NaN|undefined/);
+    const raw = card._downloadRow({...row, name: "Archive & <download>.zip"}, true);
+    assert.match(raw, /Archive &amp; &lt;download&gt;\.zip/);
+    assert.doesNotMatch(raw, /<download>/);
+    card._data.services.qbittorrent.connected = false;
+    const offline = card._downloadRow({...row, media: {service: "radarr", title: "Movie & <title>",
+      poster: "https://images.test/poster?apikey=private"}}, true);
+    assert.match(offline, /Movie &amp; &lt;title&gt;/);
+    assert.doesNotMatch(offline, /<img|private/);
+    assert.match(offline, /data-control="pause"[^>]+disabled/);
+    assert.match(offline, /data-action="review-torrent-delete"[^>]+disabled/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Downloads layout keeps covers, progress, filters and controls aligned on phones and desktops", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const card = new AkurrCard();
+  const torrent = {name: "Release".repeat(20) + ".1080p.mkv", hash: "a".repeat(40), group: "downloading",
+    category: "Series".repeat(15), size: 2 ** 32, downloaded: 2 ** 31, state: "downloading", progress: .5,
+    dlspeed: 102400000, upspeed: 250000, eta: 7500,
+    media: {service: "radarr", title: "The 12 Dates of Christmas", year: 2026}};
+  card._data = {permissions: {manage: true}, services: {qbittorrent: {connected: true, data: {torrents: [torrent],
+    counts: {all: 123, downloading: 3, seeding: 120}, stats: {dl_info_speed: 102400000, up_info_speed: 978548}}}}};
+  const downloads = card._downloads([{id: "radarr", label: "Radarr"}]);
+  card._torrentSelection = new Set([torrent.hash]);
+  const selection = card._torrentSelectionToolbar([torrent]) + card._downloadRow(torrent, true);
+  const markup = `<style>${styles}</style>${downloads}<section class="downloads" id="selection">${selection}</section>`;
+  const page = `<!doctype html><div id="host"></div><script>
+    const host = document.getElementById("host");
+    const root = host.attachShadow({mode: "open"});
+    root.innerHTML = ${JSON.stringify(markup)};
+    const get = selector => root.querySelector(selector);
+    const rect = selector => get(selector).getBoundingClientRect();
+    const results = [248, 280, 310, 340, 390, 520, 600, 720, 880, 1200].map(width => {
+      host.style.width = width + "px";
+      const cover = rect(".transfer-cover"), title = rect(".transfer-heading"), pause = rect(".transfer-toggle");
+      const rates = rect(".transfer-live"), bar = rect(".transfer-progress");
+      const summary = get("summary"), info = get("details"), trash = get(".torrent-delete");
+      const aligned = cover.width >= 40 && cover.height >= cover.width * 1.45 && cover.right < title.left &&
+        title.right <= pause.left && (title.right <= rates.left || title.bottom <= rates.top) &&
+        (rates.right <= pause.left || pause.bottom <= rates.top) && bar.top >= rates.bottom &&
+        bar.top >= title.bottom && rect(".track").width > 30;
+      const collapsed = !info.open && !trash.checkVisibility() && info.clientHeight === summary.offsetHeight;
+      summary.click();
+      const expanded = info.open && trash.checkVisibility() && rect(".torrent-delete").top >= rect("summary").bottom;
+      const buttons = [...root.querySelectorAll("button,.torrent-check")].filter(el => el.checkVisibility());
+      const fits = buttons.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
+        [...root.querySelectorAll(".downloads,.transfer-row,.transfer-head,.transfer-search,.transfer-details,.stat")]
+          .every(el => el.scrollWidth <= el.clientWidth + 1);
+      const controls = rect(".filter-input").right < rect(".torrent-select").left &&
+        rect(".filter-input").top === rect(".torrent-select").top && pause.width >= 44 &&
+        rect("#selection .transfer-heading").right <= rect(".torrent-check").left;
+      info.open = false;
+      return {width, aligned, collapsed, expanded, fits, controls};
+    });
+    document.body.textContent = JSON.stringify(results);
+  </script>`;
+  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  const sizes = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
+  assert.equal(sizes?.length, 10);
+  assert.deepEqual(sizes.filter(s => !s.aligned || !s.collapsed || !s.expanded || !s.fits || !s.controls), []);
+});
+
 test("the production card hides write controls for viewers",async()=>{
   const card=await connectedCard();
   try{

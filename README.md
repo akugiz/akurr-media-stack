@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.49
+    - url: /akurr/akurr-card.js?v=0.1.50
       type: module
 ```
 
@@ -119,7 +119,7 @@ Expand the phone notification to see the movie or series cover when it is availa
 | Page | What you can do |
 | --- | --- |
 | Overview | Transfer statistics, free space on the qBittorrent download drive, combined queue count, active transfers, recent imports and popular movies |
-| qBittorrent | Status filters, name filtering, individual speeds, progress, ETA, ratios, pause/resume, torrent deletion and lifetime traffic totals |
+| qBittorrent | Movie and TV covers, title and filename filters, speeds, progress, ETA, ratios, pause/resume, torrent deletion and lifetime traffic totals |
 | Radarr | Activity, movie library, downloaded file paths and formats, individual file deletion, and manual release search |
 | Sonarr | Activity, series library, missing/unmonitored/upcoming views and manual release search for whole seasons or individual episodes |
 | Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
@@ -183,7 +183,11 @@ Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **
 
 Only Home Assistant administrators can pause, resume or delete torrents, grab releases, edit movie and series settings, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
 
-In **Downloads**, use **Select torrents** to pick several. **Select all shown** selects the torrents that match your current filters. Use **Pause selected** and **Resume selected** to control the group. Your selections stay checked when you change filters or pause and resume. **Delete selected** lists every selected torrent for review, and each torrent also has its own trash button. The confirmation keeps downloaded files on disk by default. Select **Also delete downloaded files** to delete them through qBittorrent.
+**Downloads** and **Downloading now** show movie and series covers when a torrent hash matches a Radarr or Sonarr queue entry or recent history record. Akurr checks up to 100 history records on the first read and keeps matches while the torrent stays listed. Unmatched torrents and unavailable images show a placeholder. No extra API key is needed.
+
+In **Downloads**, filter by title or original filename. Use the round button to pause or resume a transfer. Tap the cover or title to expand the full filename, speeds, ratio, seeds, peers and **Delete torrent**. Time remaining appears only for incomplete downloads with a known estimate.
+
+Use **Select** to pick several torrents. **Select all shown** selects the torrents that match your current filters. Choose **Pause**, **Resume** or **Delete** for the group. Your selections stay checked when you change filters or pause and resume. Review the selected names before confirming deletion. Downloaded files stay on disk unless you choose **Also delete downloaded files**.
 
 Addresses and API keys stay in the integration configuration on the Home Assistant server. Browser messages contain display data and short-lived release selection tokens. Authenticated requests do not forward credentials through HTTP redirects. Public cover images are loaded from their image providers.
 
