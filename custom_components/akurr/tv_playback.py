@@ -11,6 +11,7 @@ from .api import MediaError
 from .playback import TICKS_PER_SECOND
 
 TV_STANDBY_STATES = ("off", "standby", "unavailable", "unknown")
+TV_TURN_OFF = 256  # MediaPlayerEntityFeature.TURN_OFF
 TV_STARTUP_TIMEOUT = 30
 JELLYFIN_CONNECT_TIMEOUT = 20
 PLAYSTATE_COMMANDS = {"pause": "Pause", "resume": "Unpause", "stop": "Stop"}
@@ -194,6 +195,24 @@ async def _active_playback(client, device_id, item_id, session_id, required_prof
     if playback is None or (required_profile and playback.get("jellyfin_user_id") != required_profile):
         raise MediaError("This title is no longer playing in the selected TV session.")
     return playback
+
+
+async def turn_off_tv(hass, client, context, *, entity_id, device_id, item_id, session_id,
+                      required_profile=None, check_access=None):
+    """Recheck the active Jellyfin session and the paired TV after confirmation."""
+    await _active_playback(client, device_id, item_id, session_id, required_profile, check_access)
+    tv = _paired_tv(hass, entity_id)
+    if tv is None or tv.state in TV_STANDBY_STATES:
+        raise MediaError("The paired TV is already off or unavailable.")
+    if not (tv.attributes.get("supported_features", 0) & TV_TURN_OFF):
+        raise MediaError("This TV does not support turning off from Home Assistant.")
+    try:
+        async with asyncio.timeout(10):
+            await hass.services.async_call(
+                "media_player", "turn_off", {"entity_id": entity_id}, blocking=True, context=context,
+            )
+    except (TimeoutError, HomeAssistantError) as err:
+        raise MediaError("Home Assistant could not confirm the power command. Check your TV.") from err
 
 
 async def _adjacent_episodes(client, playback):

@@ -1,15 +1,15 @@
-import {styles} from "./styles.js?v=0.1.63";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.63";
-import {PAGES,esc,bytes,age,mediaStatus,percent,isLithuanian,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.63";
-import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.63";
-import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.63";
-import {updateLiveView} from "./live-view.js?v=0.1.63";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.63";
-import {canSaveTitle, groupEpisodeFiles, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.63";
-import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.63";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.63";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.63";
-import "./editor.js?v=0.1.63";
+import {styles} from "./styles.js?v=0.1.64";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.64";
+import {PAGES,esc,bytes,age,mediaStatus,percent,isLithuanian,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.64";
+import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.64";
+import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.64";
+import {updateLiveView} from "./live-view.js?v=0.1.64";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.64";
+import {canSaveTitle, groupEpisodeFiles, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.64";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.64";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.64";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.64";
+import "./editor.js?v=0.1.64";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -18,6 +18,8 @@ const PLAYBACK_RETRY_MS = 5000;
 const TV_PLAYBACK_REFRESH_MS = 2000;
 const TV_PLAYBACK_START_MS = 20000;
 const TV_STOP_TIMEOUT_MS = 10000;
+const TV_CONFIRM_MS = 30000;
+const TV_TURN_OFF = 256;
 const TV_TRACK_TIMEOUT_MS = 15000;
 const TV_EPISODE_REFRESH_MS = 60000;
 const TV_POSTER_REFRESH_MS = 55 * 60000;
@@ -70,10 +72,18 @@ export class AkurrCard extends HTMLElement {
     this._playbackRefresh = null;
     this._livePlayback = null;
     this._tvPlaybackRefresh = null;
+    this._dialog = null;
     this._onPlaybackVisibility = () => this._render({live: true});
     this.shadowRoot.addEventListener("click",e=>this._click(e));
     this.shadowRoot.addEventListener("input",e=>this._input(e));
     this.shadowRoot.addEventListener("change",e=>this._change(e));
+    this.shadowRoot.addEventListener("keydown", event => {
+      if (event.key === "Escape" && this._currentTvPlayback()?.powerPrompt) {
+        event.preventDefault();
+        event.stopPropagation();
+        this._showTvPowerPrompt(false);
+      }
+    });
     this.shadowRoot.addEventListener("pointerdown", event => this._previewTvRange(event.target));
     for (const type of ["pointerup", "pointercancel", "focusout"]) {
       this.shadowRoot.addEventListener(type, event => this._clearTvRange(event.target));
@@ -90,6 +100,7 @@ export class AkurrCard extends HTMLElement {
     if(config.accent&&!isCardColor(config.accent))throw new Error("Use a six-digit hex accent colour, for example #b2edc6.");
     if(config.default_page&&!PAGES.some(p=>p.id===config.default_page))throw new Error("Choose a valid default page.");
     const old=this._config;
+    if (this._tvPlaybackRefresh) this._tvPlaybackRefresh.powerPrompt = null;
     this._config={title:"Akurr",default_page:"overview",show_popular:true,show_service_status:true,...config};
     const previousExplore = explorePagination(old);
     const nextExplore = explorePagination(this._config);
@@ -107,13 +118,15 @@ export class AkurrCard extends HTMLElement {
     const previousUser = this._hass?.user;
     const volumeEntity = this._tvVolumeEntity();
     const volumeChanged = this._hass?.states?.[volumeEntity] !== value.states?.[volumeEntity];
+    const tvEntity = this._tvPowerEntity();
+    const tvChanged = this._hass?.states?.[tvEntity] !== value.states?.[tvEntity];
     const userChanged = previousUser?.id !== value.user?.id || previousUser?.is_admin !== value.user?.is_admin;
     this._hass=value;
     if (userChanged) this._jellyfinResume = {};
     if (!previousUser && value.user && this._config) this._page = this._config.default_page;
     if(this.isConnected&&this._config&&(changed||userChanged||(!this._unsubscribe&&!this._connecting&&!this._error)))this._connect();
     else if (userChanged) this._render({live: true});
-    else if (volumeChanged && this._currentTvPlayback()?.session) this._updateTvPlaybackPanels();
+    else if ((volumeChanged || tvChanged) && this._currentTvPlayback()?.session) this._updateTvPlaybackPanels();
   }
   connectedCallback(){
     this.ownerDocument?.addEventListener("visibilitychange", this._onPlaybackVisibility);
@@ -171,7 +184,8 @@ export class AkurrCard extends HTMLElement {
         this._data = data;
         const newTV = data.assigned_tv || {};
         if (renderOptions.live && (wasAdmin !== this._manage() || oldTV.jellyfin_device_id !== newTV.jellyfin_device_id ||
-            oldTV.jellyfin_resume_profile !== newTV.jellyfin_resume_profile || oldTV.tv_volume_entity !== newTV.tv_volume_entity)) {
+            oldTV.jellyfin_resume_profile !== newTV.jellyfin_resume_profile || oldTV.tv_volume_entity !== newTV.tv_volume_entity ||
+            oldTV.tv_power_entity !== newTV.tv_power_entity)) {
           this._resetJellyfin();
         }
         this._error = null;
@@ -213,6 +227,7 @@ export class AkurrCard extends HTMLElement {
   }
   _nav(page){
     if (!this._canSeeTab(page)) return;
+    if (this._tvPlaybackRefresh) this._tvPlaybackRefresh.powerPrompt = null;
     this._page=page;this._libraryQuery="";this._render();
     if (Object.hasOwn(this._managerTabs, page)) this._loadLibrary(page);
   }
@@ -254,7 +269,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.63</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.64</span></div></div>
       </aside><main class="main" data-page-view="${esc(page.id)}">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head">
@@ -327,7 +342,10 @@ export class AkurrCard extends HTMLElement {
     const launch = this._tvLaunch(dialog);
     const preview = playback?.range;
     const volume = this._tvVolume();
+    const power = this._tvPowerTarget();
+    const confirmOff = Boolean(playback?.powerPrompt && this._validTvPowerPrompt(playback, power, dialog));
     return renderTvPlayback(this._tvSession(dialog), {
+      power, confirmOff, turningOff: Boolean(playback?.powerOffUntil),
       showCover: !dialog,
       skipBack: tvSkipSetting(this._config, "jellyfin_skip_back_seconds"),
       skipForward: tvSkipSetting(this._config, "jellyfin_skip_forward_seconds"),
@@ -344,7 +362,7 @@ export class AkurrCard extends HTMLElement {
       seekPosition: preview?.kind === "tv-seek" ? preview.value : playback?.seekPosition,
       volume: volume && {...volume,
         level: preview?.kind === "tv-volume" ? preview.value : playback?.volumeLevel ?? volume.level,
-        pending: playback?.volumePending, error: playback?.volumeError,
+        pending: playback?.volumePending || confirmOff || playback?.powerOffUntil, error: playback?.volumeError,
       },
     });
   }
@@ -396,13 +414,20 @@ export class AkurrCard extends HTMLElement {
       launch.until = 0;
       dialog.tvMessage = "Playback is taking longer than expected. Try Play on TV again.";
     }
-    const stopped = playback.stopUntil && !session && !readError;
+    const stopped = (playback.stopUntil || playback.powerOffUntil) && !session && !readError;
+    if (playback.powerPrompt && (readError || !this._validTvPowerPrompt(playback, this._tvPowerTarget(), dialog, session))) {
+      playback.powerPrompt = null;
+    }
     if (previous?.id !== session?.id || previous?.item_id !== session?.item_id) {
       playback.stopUntil = null;
+      playback.powerOffUntil = null;
       playback.range = null;
       playback.seekPosition = null;
       playback.controlError = null;
       playback.episodeNavigation = null;
+    } else if (playback.powerOffUntil && !playback.pending && !readError && Date.now() >= playback.powerOffUntil) {
+      playback.powerOffUntil = null;
+      if (this._tvPowerTarget()) playback.controlError = "Home Assistant still shows the TV on. Check your TV.";
     } else if (playback.stopUntil && !playback.pending && !readError && Date.now() >= playback.stopUntil) {
       playback.stopUntil = null;
       playback.controlError = "The TV is still playing this title. Try Stop again.";
@@ -458,11 +483,20 @@ export class AkurrCard extends HTMLElement {
   async _controlTvPlayback(control, value, revision) {
     const playback = this._currentTvPlayback();
     const session = this._tvSession(this._dialog);
-    if (!session || playback.pending || playback.readError || playback.episodeSwitch || playback.stopUntil || this._pending.has("play-on-tv")) return;
+    if (!session || playback.pending || playback.readError || playback.episodeSwitch || playback.stopUntil ||
+        playback.powerOffUntil || this._pending.has("play-on-tv")) return;
     const direction = {previous_episode: "previous", next_episode: "next"}[control];
     const args = {};
     const kind = {set_audio: "audio", set_subtitle: "subtitle"}[control];
-    if (kind) {
+    if (control === "turn_off") {
+      const target = this._tvPowerTarget();
+      const confirmed = this._validTvPowerPrompt(playback, target, this._dialog);
+      playback.powerPrompt = null;
+      if (!confirmed) return this._updateTvPlaybackPanels();
+      args.confirmed_tv = target.entity;
+      playback.powerOffUntil = Date.now() + TV_STOP_TIMEOUT_MS;
+    } else if (playback.powerPrompt) return;
+    else if (kind) {
       const off = kind === "subtitle" && value === -1;
       if (playback[`${kind}Switch`] || !revision || session[`${kind}_revision`] !== revision ||
           !Number.isInteger(value) || value === session[`${kind}_index`] ||
@@ -498,6 +532,10 @@ export class AkurrCard extends HTMLElement {
         playback[`${kind}Switch`] = null;
         if (playback.session?.[`${kind}_revision`] !== revision) return;
       }
+      if (control === "turn_off") {
+        if (!playback.powerOffUntil) return;
+        playback.powerOffUntil = null;
+      }
       if (control === "stop" && !playback.stopUntil) return;
       playback.stopUntil = null;
       playback.seekPosition = null;
@@ -511,6 +549,44 @@ export class AkurrCard extends HTMLElement {
     // The card's configured TV and profile belong to administrators only.
     if (this._manage() && this._hass?.user?.is_admin !== false) return this._config || {};
     return this._data?.assigned_tv || {};
+  }
+  _tvPowerEntity() {
+    // A separate volume device may be a soundbar. Only the paired TV can be powered off.
+    const settings = this._tvSettings();
+    return settings === this._config ? settings.webos_tv_entity : settings.tv_power_entity;
+  }
+  _tvPowerTarget() {
+    const entity = this._tvPowerEntity();
+    if (!/^media_player\.[a-z0-9_]+$/.test(entity || "")) return null;
+    const state = this._hass?.states?.[entity];
+    if (!state || ["unavailable", "unknown", "off", "standby"].includes(state.state) ||
+        !(state.attributes?.supported_features & TV_TURN_OFF)) return null;
+    return {entity, name: state.attributes.friendly_name || entity};
+  }
+  _validTvPowerPrompt(playback, target, dialog, session = playback.session) {
+    const prompt = playback.powerPrompt;
+    return prompt && target && session && prompt.dialog === dialog && prompt.dialog === this._dialog &&
+      prompt.entity === target.entity && prompt.name === target.name && Date.now() < prompt.expires &&
+      prompt.sessionId === session.id && prompt.itemId === session.item_id;
+  }
+  _showTvPowerPrompt(show) {
+    const playback = this._currentTvPlayback();
+    if (!playback) return;
+    if (show) {
+      const session = this._tvSession(this._dialog);
+      const target = this._tvPowerTarget();
+      if (!target || !session || playback.pending || playback.readError || playback.stopUntil ||
+          playback.powerOffUntil || playback.episodeSwitch || this._pending.has("play-on-tv")) return;
+      playback.powerPrompt = {...target, dialog: this._dialog, sessionId: session.id, itemId: session.item_id,
+        expires: Date.now() + TV_CONFIRM_MS};
+      playback.controlError = null;
+    } else {
+      playback.powerPrompt = null;
+    }
+    this._updateTvPlaybackPanels();
+    const panel = this._dialog ? "tv-playback" : "tv-library-playback";
+    const action = show ? "tv-power-cancel" : "tv-power";
+    this.shadowRoot.querySelector(`[data-live-key="${panel}"] [data-action="${action}"]`)?.focus();
   }
   _tvVolumeEntity() {
     const config = this._tvSettings();
@@ -1529,6 +1605,7 @@ export class AkurrCard extends HTMLElement {
     const torrentDelete = this._dialog?.kind === "torrent-delete";
     const fromFeed = this._dialog?.kind === "feed-search" || Boolean(this._dialog?.feedSearch);
     if ((torrentDelete && this._dialog.deleting) || this._dialog?.saving) return;
+    if (this._tvPlaybackRefresh) this._tvPlaybackRefresh.powerPrompt = null;
     this._dialogSeq++;
     this._dialog = null;
     this._render({live: torrentDelete || fromFeed});
@@ -2201,6 +2278,9 @@ export class AkurrCard extends HTMLElement {
     else if (a === "send-request") return this._sendRequest();
     else if (a === "retry-request-options") return this._loadOptions4k(this._dialog?.is4k);
     else if(a==="play-on-tv")return this._playOnTv();
+    else if(a==="tv-power")return this._showTvPowerPrompt(true);
+    else if(a==="tv-power-cancel")return this._showTvPowerPrompt(false);
+    else if(a==="tv-power-confirm")return this._controlTvPlayback("turn_off");
     else if(a==="tv-playback-control")return this._controlTvPlayback(el.dataset.control);
     else if(a==="tv-volume")return this._controlTvVolume(el.dataset.control);
     else if(a==="find-library-releases")return this._findLibraryReleases();

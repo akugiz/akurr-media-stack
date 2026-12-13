@@ -91,7 +91,7 @@ def snapshot(coordinator, user):
     if tv:
         result["assigned_tv"] = {
             "jellyfin_device_id": tv.get("device_id"), "jellyfin_resume_profile": tv["jellyfin_profile"],
-            "tv_volume_entity": tv.get("tv_entity"),
+            "tv_power_entity": tv.get("tv_entity"), "tv_volume_entity": tv.get("tv_entity"),
             "open_app_manually": bool(tv.get("device_id") and not (tv.get("app_source") or tv.get("wake_automation"))),
         }
     return result
@@ -466,7 +466,8 @@ async def ws_data(hass, connection, msg):
     vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("playback_session"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("playback_control"): vol.In((*tv_playback.PLAYSTATE_COMMANDS, *tv_playback.SKIP_SECONDS,
-                                              *tv_playback.EPISODE_CONTROLS, "seek", "set_audio", "set_subtitle")),
+                                              *tv_playback.EPISODE_CONTROLS, "seek", "set_audio", "set_subtitle", "turn_off")),
+    vol.Optional("confirmed_tv"): vol.Match(r"^media_player\.[a-z0-9_]+$"),
     vol.Optional("audio_index"): vol.All(int, vol.Range(min=0, max=2**31 - 1)),
     vol.Optional("audio_revision"): vol.Match(r"^[a-f0-9]{64}$"),
     vol.Optional("subtitle_index"): vol.All(int, vol.Range(min=-1, max=2**31 - 1)),
@@ -508,6 +509,17 @@ async def ws_action(hass, connection, msg):
                 tv_entity=target.get("tv_entity"), app_source=target.get("app_source"),
                 wake_tv=target.get("wake_tv", True), wake_automation=target.get("wake_automation"),
                 media_type=msg.get("media_type", "movie"), resume_profile=msg.get("jellyfin_profile"), **guard,
+            )
+            connection.send_result(msg["id"], result)
+            return
+        if action == "tv_playback_control" and msg["playback_control"] == "turn_off":
+            # Members can acknowledge the displayed TV but cannot override their assignment.
+            entity_id = tv.get("tv_entity") if tv else msg.get("confirmed_tv")
+            if not entity_id or msg.get("confirmed_tv") != entity_id:
+                raise MediaError("Confirm the paired TV before turning it off.")
+            await tv_playback.turn_off_tv(
+                hass, coordinator.client("jellyfin"), connection.context(msg), entity_id=entity_id,
+                device_id=msg["device_id"], item_id=msg["jellyfin_item"], session_id=msg["playback_session"], **guard,
             )
             connection.send_result(msg["id"], result)
             return

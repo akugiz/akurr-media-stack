@@ -1389,6 +1389,7 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         first = COMMANDS.snapshot(self.coordinator, self.viewer)
         second = COMMANDS.snapshot(self.coordinator, family)
         self.assertEqual(first["assigned_tv"], {"jellyfin_device_id": "bedroom", "jellyfin_resume_profile": "a" * 32,
+                                                "tv_power_entity": "media_player.samsung",
                                                 "tv_volume_entity": "media_player.samsung", "open_app_manually": False})
         self.assertEqual(second["assigned_tv"]["jellyfin_device_id"], "lounge")
         self.assertTrue(second["assigned_tv"]["open_app_manually"])
@@ -1606,6 +1607,76 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         await COMMANDS.ws_data(self.hass, self.conn, {**target, "kind": "tv_episode_neighbors"})
         self.assertEqual(len(self.errors), 2)
         self.assertEqual(sum(call[0] == "POST" for call in session.calls), 1)
+
+    async def test_turn_off_rechecks_assigned_tv_and_current_session_before_sending_only_power(self):
+        entity = "media_player.samsung"
+        await self.assign_tv(tv_entity=entity)
+        tv = SimpleNamespace(state="on", attributes={"supported_features": 256})
+        self.hass.entity_registry = SimpleNamespace(async_get=lambda key: SimpleNamespace(platform="samsungtv"))
+        self.hass.states = SimpleNamespace(get={entity: tv}.get)
+        self.hass.services = SimpleNamespace(async_call=AsyncMock())
+        playing = {"Id": "bed", "DeviceId": "bedroom", "UserId": "a" * 32, "SupportsMediaControl": True,
+                   "NowPlayingItem": {"Id": "c" * 32, "Name": "Film", "Type": "Movie"}}
+        session = Session()
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        self.coordinator.client = lambda name: client
+        command = {"id": 1, "entry_id": "home", "device_id": "bedroom", "jellyfin_item": "c" * 32,
+                   "playback_session": "bed", "action": "tv_playback_control", "playback_control": "turn_off"}
+        for extra in ({}, {"confirmed_tv": "media_player.lounge"}, {"confirmed_tv": entity, "device_id": "lounge"},
+                      {"confirmed_tv": entity, "tv_entity": "media_player.lounge"}):
+            await COMMANDS.ws_action(self.hass, self.conn, {**command, **extra})
+        self.assertEqual(len(self.errors), 4)
+        self.assertFalse(session.calls)
+        command["confirmed_tv"] = entity
+        for change in ({"UserId": "b" * 32}, {"Id": "other"}, {"NowPlayingItem": {"Id": "e" * 32}}):
+            session.responses.append(Response([{**playing, **change}]))
+            await COMMANDS.ws_action(self.hass, self.conn, command)
+        self.assertEqual(len(self.errors), 7)
+        self.hass.services.async_call.assert_not_awaited()
+        self.errors.clear()
+        session.responses.append(Response([playing]))
+        await COMMANDS.ws_action(self.hass, self.conn, command)
+        self.assertFalse(self.errors)
+        self.assertEqual(self.results, [{"ok": True}])
+        self.assertTrue(all(call[0] == "GET" for call in session.calls))
+        self.hass.services.async_call.assert_awaited_once_with(
+            "media_player", "turn_off", {"entity_id": entity}, blocking=True, context="viewer")
+
+    async def test_tv_power_rejects_reassignment_unavailable_or_unsupported_devices_and_reports_errors(self):
+        entity = "media_player.lg_tv"
+        await self.assign_tv(tv_entity=entity)
+        tv = SimpleNamespace(state="on", attributes={"supported_features": 256})
+        entry = SimpleNamespace(platform="webostv")
+        self.hass.entity_registry = SimpleNamespace(async_get=lambda key: entry)
+        self.hass.states = SimpleNamespace(get={entity: tv}.get)
+        self.hass.services = SimpleNamespace(async_call=AsyncMock())
+        playing = {"jellyfin_user_id": "a" * 32}
+        client = SimpleNamespace(now_playing=AsyncMock(return_value=playing))
+        self.coordinator.client = lambda name: client
+        command = {"id": 1, "entry_id": "home", "device_id": "bedroom", "jellyfin_item": "c" * 32,
+                   "playback_session": "bed", "action": "tv_playback_control", "playback_control": "turn_off",
+                   "confirmed_tv": entity}
+        for tv.state, entry.platform, features in (("off", "webostv", 256), ("unavailable", "webostv", 256),
+                                                   ("on", "other", 256), ("on", "webostv", 4)):
+            tv.attributes["supported_features"] = features
+            await COMMANDS.ws_action(self.hass, self.conn, command)
+        self.assertEqual(len(self.errors), 4)
+        tv.attributes["supported_features"] = 256
+        def reassign(*_):
+            self.coordinator.entry.data["tv_assignments"].pop("viewer")
+            return playing
+        client.now_playing.side_effect = reassign
+        await COMMANDS.ws_action(self.hass, self.conn, command)
+        self.assertIn("permissions changed", self.errors[-1][2])
+        self.hass.services.async_call.assert_not_awaited()
+        self.conn.user = self.admin
+        self.conn.context = lambda msg: self.admin.id
+        client.now_playing.side_effect = None
+        self.hass.services.async_call.side_effect = COMMANDS.tv_playback.HomeAssistantError("denied")
+        await COMMANDS.ws_action(self.hass, self.conn, command)
+        self.assertIn("power command", self.errors[-1][2])
+        self.hass.services.async_call.assert_awaited_once_with(
+            "media_player", "turn_off", {"entity_id": entity}, blocking=True, context=self.admin.id)
 
     async def test_tv_audio_tracks_use_active_version_and_native_jellyfin_command(self):
         await self.assign_tv()

@@ -128,9 +128,14 @@ When the assigned app is playing, look for **Now playing** above **Continue Watc
 | Speaker, slider or − / + | Mute or change volume when supported. Members use their paired TV. An admin can choose a soundbar under **TV volume device**. |
 | Audio & subtitles | Open the track menus to change the sound, turn on subtitles or switch them off. |
 | Stop ■ | End the video and leave the TV on. |
+| Power ⏻ | Tap the button next to **Stop**. Check the TV name, then choose **Turn off** or **Cancel**. |
 | TV name or playback method | Expand **Stream details** to see how the file is playing. |
 
 If volume controls fail, check whether that Home Assistant user can control the paired media player.
+
+The power button appears during playback when the paired LG or Samsung TV is on and supports **Turn off** in Home Assistant. For your own TV, select **LG webOS or Samsung TV** in the card settings. For each household member, choose **TV in Home Assistant** under their TV assignment. The button always uses this TV, even if you have selected a separate volume device.
+
+If you change your mind, choose **Cancel** or press **Escape**. The question also closes after 30 seconds. Akurr checks the TV and the playing title again before sending the command.
 
 ### Change the language while watching
 

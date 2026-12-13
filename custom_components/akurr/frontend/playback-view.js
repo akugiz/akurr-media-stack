@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.63";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.64";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -218,21 +218,33 @@ function renderTvDetails(row) {
   </details>`;
 }
 
-function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, skipBack, skipForward, pending, readError, stopping, audioSwitch, subtitleSwitch}) {
-  const disabled = pending || stopping || Boolean(readError);
+function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, skipBack, skipForward, pending, readError,
+                               stopping, audioSwitch, subtitleSwitch, power, confirmOff, turningOff}) {
+  const busy = pending || stopping || turningOff || Boolean(readError);
+  const disabled = busy || confirmOff;
+  const status = turningOff ? "Turning off TV…" : stopping ? "Stopping…" : "";
   const transport = renderTvTransport(row, disabled, episodeChoices,
     skipBack ?? TV_SKIP_SETTINGS.jellyfin_skip_back_seconds, skipForward ?? TV_SKIP_SETTINGS.jellyfin_skip_forward_seconds);
   return `<article class="tv-player" aria-label="Now playing on TV"${playbackKey(row)}>
     <div class="tv-header">
       ${showCover ? renderPlaybackCover(row) : ""}
       <div class="tv-title">
-        <span class="tv-state" role="status">${stopping ? "Stopping…" : `${icon(row.paused ? "pause" : "equalizer")}${row.paused ? "Paused" : "Now playing"}`}</span>
+        <span class="tv-state" role="status">${status || `${icon(row.paused ? "pause" : "equalizer")}${row.paused ? "Paused" : "Now playing"}`}</span>
         <h2>${esc(row.title)}</h2>
         ${row.episode ? `<div>${esc(row.episode)}</div>` : ""}
       </div>
     </div>
-    <button type="button" class="tv-stop" data-action="tv-playback-control" data-control="stop"
-      aria-label="Stop playback" title="Stop playback" ${disabled ? "disabled" : ""}>${icon("stop")}<span>Stop</span></button>
+    <div class="tv-end-actions">
+      <button type="button" class="tv-stop" data-action="tv-playback-control" data-control="stop"
+        aria-label="Stop playback" title="Stop playback" ${disabled ? "disabled" : ""}>${icon("stop")}<span>Stop</span></button>
+      ${power ? `<button type="button" class="tv-power" data-action="tv-power" aria-label="Turn off TV"
+        title="Turn off TV" aria-expanded="${Boolean(confirmOff)}" ${disabled ? "disabled" : ""}>${icon("power")}</button>` : ""}
+    </div>
+    ${power && confirmOff ? `<div class="tv-power-confirm" data-live-key="tv-power-confirm" role="group" aria-label="Turn off ${esc(power.name)}?">
+      <div role="alert"><strong>Turn off ${esc(power.name)}?</strong><span>This will stop playback and turn off the TV.</span></div>
+      <button type="button" data-action="tv-power-cancel">Cancel</button>
+      <button type="button" class="tv-off-yes" data-action="tv-power-confirm" ${busy ? "disabled" : ""}>${icon("power")}Turn off</button>
+    </div>` : ""}
     ${renderPlaybackPosition(row, {position: seekPosition, disabled})}
     ${transport}
     ${renderTvVolume(volume)}

@@ -264,7 +264,7 @@ export function createDemoHass(){
     const tv = assignedTv();
     return structuredClone({...state,services,permissions:{manage:role==="admin",request:hasAccess("seerr")},
       ...(tv ? {assigned_tv: {jellyfin_device_id: tv.device_id, jellyfin_resume_profile: tv.jellyfin_profile,
-        tv_volume_entity: tv.tv_entity}} : {})});
+        tv_power_entity: tv.tv_entity, tv_volume_entity: tv.tv_entity}} : {})});
   };
   let tvPlayback = null;
   let tvUpdated = 0;
@@ -275,6 +275,7 @@ export function createDemoHass(){
     return {previous: index > 0 ? episodes[index - 1] : null, next: index >= 0 ? episodes[index + 1] || null : null};
   };
   const setTvPlayback = (item, position = 0) => {
+    tvState.state = "on";
     const sample = state.services.jellystat.data.sessions[1];
     tvPlayback = {
       ...sample, id: "demo-tv-session", item_id: item.id, title: item.series || item.title, series_id: item.series_id,
@@ -288,11 +289,12 @@ export function createDemoHass(){
   const tvPosition = () => tvPlayback.paused ? tvPlayback.position :
     Math.min(tvPlayback.duration, tvPlayback.position + (Date.now() - tvUpdated) / 1000);
   const tvEntity = "media_player.demo_tv";
-  const tvAttributes = {friendly_name: "Living room TV", supported_features: 4 | 8 | 1024, volume_level: 0.24, is_volume_muted: false};
+  const tvAttributes = {friendly_name: "Living room TV", supported_features: 4 | 8 | 256 | 1024, volume_level: 0.24, is_volume_muted: false};
+  const tvState = {entity_id: tvEntity, state: "on", attributes: tvAttributes};
   const update=()=>{for(const callback of subscribers)callback(snapshot());};
   return {
     get user() { return accounts.find(account => account.id === role); },
-    states: {[tvEntity]: {entity_id: tvEntity, state: "on", attributes: tvAttributes}},
+    states: {[tvEntity]: tvState},
     async callService(domain, service, data) {
       if ((role !== "admin" && assignedTv()?.tv_entity !== tvEntity) || domain !== "media_player" || data.entity_id !== tvEntity) throw new Error("This device is unavailable in the preview.");
       switch (service) {
@@ -582,6 +584,14 @@ export function createDemoHass(){
           }
           const start = tvPosition();
           switch (message.playback_control) {
+            case "turn_off":
+              if (message.confirmed_tv !== tvEntity || (role !== "admin" && assignedTv()?.tv_entity !== tvEntity)) {
+                throw new Error("Confirm the paired TV before turning it off.");
+              }
+              tvState.state = "off";
+              tvPlayback = null;
+              update();
+              break;
             case "stop": tvPlayback = null; break;
             case "pause": tvPlayback.paused = true; tvPlayback.position = start; break;
             case "resume": tvPlayback.paused = false; tvPlayback.position = start; break;

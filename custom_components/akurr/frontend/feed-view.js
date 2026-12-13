@@ -1,4 +1,4 @@
-import {TRACKER_GROUPS,esc,safeUrl,bytes,age,isLithuanian,feedMediaTitle,icon,poster,empty} from "./helpers.js?v=0.1.63";
+import {TRACKER_GROUPS,esc,safeUrl,bytes,age,isLithuanian,feedMediaTitle,icon,poster,empty} from "./helpers.js?v=0.1.64";
 
 const FEED_CATEGORIES = {movies: "Movies", tv: "TV shows", animation: "Animacija"};
 

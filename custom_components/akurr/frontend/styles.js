@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.63";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.64";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -468,12 +468,29 @@ input:placeholder-shown+.clear-input{display:none}
   transition:background-color .15s,transform .15s
 }
 .tv-player button:disabled{opacity:.32}
-.tv-player .tv-stop{
-  grid-column:-2;grid-row:1;min-width:44px;margin-inline-start:10px;padding-inline:12px;
+.tv-end-actions{display:flex;align-items:center;gap:8px;grid-column:-2;grid-row:1;margin-inline-start:10px}
+.tv-player .tv-stop,.tv-player .tv-power,.tv-player .tv-off-yes{
+  min-width:44px;flex:auto;padding-inline:12px;
   font-size:12px;font-weight:600;gap:5px;border-radius:12px;
   color:var(--om-danger-text);background:var(--om-danger-bg);border:1px solid var(--om-danger-border)
 }
 .tv-stop .icon{width:17px;height:17px}
+.tv-player .tv-power{width:44px;padding:0;background:transparent}
+.tv-power .icon{width:20px;height:20px;stroke-width:2}
+.tv-power-confirm{
+  grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:10px;
+  margin:12px 0 4px;padding:12px;background:var(--om-toolbar);border:1px solid var(--om-line);border-radius:12px
+}
+.tv-player .tv-power-confirm [role="alert"]{grid-column:1/-1;min-width:0;font-size:14px;color:var(--om-text)}
+.tv-power-confirm span{display:block;color:var(--om-muted);font-size:12px;margin-top:3px}
+.tv-power-confirm button{font-size:13px;font-weight:600;border-radius:9px}
+.tv-power-confirm [data-action="tv-power-cancel"]{border:1px solid var(--om-line);background:var(--om-raised)}
+.tv-power-confirm .tv-off-yes{padding:0 4px;font-size:13px;border-radius:9px}
+.tv-off-yes .icon{width:16px;height:16px}
+@container tv-remote (max-width:359px){
+  .tv-end-actions:has(.tv-power) .tv-stop{padding:0}
+  .tv-end-actions:has(.tv-power) .tv-stop span{display:none}
+}
 @media(hover:hover){
   .tv-player button:not(:disabled):not(.tv-play):hover{background:color-mix(in srgb,var(--om-text) 8%,transparent)}
   .tv-player .tv-play:not(:disabled):hover{transform:scale(1.05)}
@@ -543,7 +560,9 @@ summary.tv-status::-webkit-details-marker{display:none}
 }
 @container tv-remote (min-width:600px){
   .tv-player{grid-template-columns:minmax(0,1fr) auto auto;column-gap:14px;padding:18px 22px 0}
-  .tv-player .tv-stop{margin-inline-start:0}
+  .tv-end-actions{margin-inline-start:0}
+  .tv-power-confirm{grid-template-columns:minmax(0,1fr) 92px 108px}
+  .tv-player .tv-power-confirm [role="alert"]{grid-column:1}
   .tv-title h2{font-size:20px}
   .tv-title{font-size:13px}
   .tv-header .playback-cover{width:54px}

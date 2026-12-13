@@ -628,6 +628,112 @@ test("episode controls flank the skips and play button, including with missing T
   assert.match(sparse, /Bedroom TV/);
 });
 
+test("TV power requires a fresh confirmation for the paired screen, with cancel and double-click protection", async () => {
+  const card = await connectedCard();
+  const entity = "media_player.demo_tv";
+  const config = {jellyfin_device_id: "demo-tv", webos_tv_entity: entity, tv_volume_entity: "media_player.soundbar"};
+  const callWS = card._hass.callWS;
+  const actions = [];
+  let session = {id: "tv-session", item_id: "a".repeat(32), title: "Movie", can_seek: false, paused: true};
+  let fail = false;
+  card._hass.callWS = async message => {
+    if (message.kind === "tv_playback_status") return session;
+    if (message.action === "tv_playback_control") {
+      actions.push(message);
+      if (fail) throw new Error("TV permission denied");
+      return {ok: true};
+    }
+    return callWS(message);
+  };
+  const click = action => card._click({target: {closest: () => ({dataset: {action}})}});
+  try {
+    card.setConfig(config);
+    card.isConnected = true;
+    card._nav("jellyfin");
+    const state = card._tvPlaybackRefresh;
+    const refresh = () => {clearTimeout(state.timer); return card._refreshTvPlayback(state);};
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(card.shadowRoot.innerHTML, /aria-label="Turn off TV"/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="tv-power-confirm"/);
+    await click("tv-power-confirm");
+    await click("tv-power");
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /Turn off Living room TV\?[\s\S]*>Cancel<[\s\S]*data-action="tv-power-confirm"/);
+    await click("tv-power-cancel");
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Turn off Living room TV\?/);
+    await click("tv-power-confirm");
+    await click("tv-power");
+    state.powerPrompt.expires = Date.now() - 1;
+    await click("tv-power-confirm");
+    await click("tv-power");
+    session = {...session, item_id: "b".repeat(32)};
+    await refresh();
+    assert.equal(state.powerPrompt, null);
+    await click("tv-power-confirm");
+    await click("tv-power");
+    card._hass.states[entity].state = "off";
+    await click("tv-power-confirm");
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="tv-power"/);
+    card._hass.states[entity].state = "on";
+    await click("tv-power");
+    card.setConfig({...config, webos_tv_entity: undefined});
+    await click("tv-power-confirm");
+    assert.equal(actions.length, 0);
+    card.setConfig(config);
+    fail = true;
+    await click("tv-power");
+    await click("tv-power-confirm");
+    assert.match(card.shadowRoot.innerHTML, /TV permission denied/);
+    await click("tv-power-confirm");
+    assert.equal(actions.length, 1);
+    fail = false;
+    await click("tv-power");
+    await Promise.all([click("tv-power-confirm"), click("tv-power-confirm")]);
+    assert.equal(actions.length, 2);
+    assert.deepEqual(actions[1], {type: "akurr/action", entry_id: "akurr-demo", device_id: "demo-tv",
+      action: "tv_playback_control", jellyfin_item: session.item_id, playback_session: session.id,
+      playback_control: "turn_off", confirmed_tv: entity});
+    assert.match(card.shadowRoot.innerHTML, /Turning off TV/);
+    session = null;
+    await refresh();
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="tv-power"|Turning off TV/);
+  } finally {
+    card.isConnected = false;
+    card.disconnectedCallback();
+  }
+});
+
+test("power uses the paired television only and hides for unsupported, unpaired and unavailable screens", async () => {
+  const card = await connectedCard();
+  const entity = "media_player.demo_tv";
+  const screen = card._hass.states[entity];
+  try {
+    card.setConfig({jellyfin_device_id: "demo-tv", tv_volume_entity: entity});
+    assert.equal(card._tvPowerTarget(), null);
+    card.setConfig({jellyfin_device_id: "demo-tv", webos_tv_entity: entity});
+    for (const state of ["off", "unavailable", "unknown", "standby"]) {
+      screen.state = state;
+      assert.equal(card._tvPowerTarget(), null);
+    }
+    screen.state = "on";
+    screen.attributes.supported_features = 4;
+    assert.equal(card._tvPowerTarget(), null);
+    screen.attributes.supported_features = 256;
+    assert.equal(card._tvPowerTarget().entity, entity);
+    card._data.permissions.manage = false;
+    assert.equal(card._tvPowerTarget(), null);
+    const assigned = "media_player.bedroom";
+    card._data.assigned_tv = {jellyfin_device_id: "member-tv", tv_power_entity: assigned};
+    card._hass.states[assigned] = {state: "on", attributes: {supported_features: 256, friendly_name: "Bedroom <TV>"}};
+    assert.equal(card._tvPowerTarget().entity, assigned);
+    const markup = renderTvPlayback({title: "Film"}, {power: card._tvPowerTarget(), confirmOff: true});
+    assert.match(markup, /Turn off Bedroom &lt;TV&gt;\?/);
+    assert.doesNotMatch(markup, /Bedroom <TV>|Living room TV/);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("the TV remote fits narrow cards and keeps play centred with volume on either layout", async t => {
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
@@ -642,7 +748,8 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
     subtitle_revision: "b".repeat(64), subtitle_index: 8,
     subtitle_tracks: [{index: 8, label: "A long subtitle label".repeat(8)}],
     video: {mode: "direct", source: {codec: "hevc", height: 1080}},
-  }, {showCover: true, volume: {level: 4, muted: false, set: true}});
+  }, {showCover: true, volume: {level: 4, muted: false, set: true},
+    power: {name: "Living room TV".repeat(6)}, confirmOff: true});
   // Measure the production HTML and container queries in an isolated shadow root.
   const page = `<!doctype html><div id="host"></div><script>
     const host = document.getElementById("host");
@@ -655,6 +762,9 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
       const panel = rect(".tv-player");
       const play = rect(".tv-play");
       const stop = rect(".tv-stop");
+      const power = rect(".tv-power");
+      const cancel = rect('[data-action="tv-power-cancel"]');
+      const turnOff = rect('[data-action="tv-power-confirm"]');
       const volume = rect(".tv-volume");
       const buttons = [...root.querySelectorAll(".tv-transport button")].map(b => b.getBoundingClientRect());
       const tracks = get(".tv-tracks");
@@ -670,6 +780,8 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
           return menu.height >= 44 && menu.left >= panel.left && menu.right <= panel.right;
         }) &&
         stop.width >= 44 && stop.height >= 44 && stop.bottom <= rect(".tv-timeline").top &&
+        power.width >= 44 && power.height >= 44 && power.left >= stop.right && power.right <= panel.right &&
+        cancel.height >= 44 && turnOff.height >= 44 && cancel.right <= turnOff.left && turnOff.right <= panel.right &&
         stop.left >= rect(".tv-header").right && (width < 600 || stop.left >= volume.right) &&
         buttons.every((b, i) =>
           b.width >= 40 && b.height >= 44 && (!i || b.left >= buttons[i-1].right));

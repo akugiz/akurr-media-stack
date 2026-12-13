@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.64
+
+- Turn off a paired TV from **Jellyfin → Now playing**. Tap the power button next to **Stop**, check the TV name, then choose **Cancel** or **Turn off**.
+- The power button uses the paired TV for the current household member. **Stop** still ends playback and leaves the TV on.
+
 ## 0.1.63
 
 - Tap **Audio & subtitles** below the volume controls to change audio, choose subtitles or turn them off. Close the row to keep the player compact.
