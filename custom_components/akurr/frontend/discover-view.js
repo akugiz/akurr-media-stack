@@ -1,5 +1,5 @@
-import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.50";
-import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.50";
+import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.51";
+import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.51";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {
@@ -162,6 +162,64 @@ function renderDiscoverTrailer({row, details, detailsLoading}) {
     aria-label="${label} for ${esc(title)} on YouTube, opens in a new tab" title="${label} on YouTube">
     ${icon(direct ? "play" : "search")} ${label} <span aria-hidden="true">↗</span>
   </a>`;
+}
+
+export function seerrRequestState(dialog, status) {
+  const tv = dialog.row.media_type === "tv";
+  const seasons = dialog.options?.seasons || [];
+  const selected = seasons.filter(number => dialog.seasons?.has(number));
+  const more = tv && (dialog.options?.has_requested_seasons || status.availability !== "not-requested");
+  // The series badge describes the whole show. Only the season choices decide
+  // which additional seasons can be submitted for this version.
+  const disabled = dialog.loading || dialog.sending || dialog.sent ||
+    (tv ? !selected.length : status.blocked);
+  return {tv, seasons, selected, more, disabled};
+}
+
+function renderSeasonChoices(dialog, {seasons}) {
+  if (!seasons.length) return '<p class="discover-label">No unrequested seasons available.</p>';
+  return `<fieldset class="request-seasons">
+    <legend>Requestable seasons</legend>
+    <div class="season-list">${seasons.map(number => `<label class="season-choice">
+      <input type="checkbox" data-change="season" value="${number}" ${dialog.seasons.has(number) ? "checked" : ""} ${dialog.sending ? "disabled" : ""}>
+      Season ${number}</label>`).join("")}</div>
+  </fieldset>`;
+}
+
+export function renderSeerrRequest(dialog, status) {
+  const state = seerrRequestState(dialog, status);
+  const {tv, selected, more, seasons, disabled} = state;
+  const options = dialog.options || {};
+  const lock = dialog.sending ? "disabled" : "";
+  const summary = selected.length === 1 ? `Season ${selected[0]} selected` :
+    selected.length ? `${selected.length} seasons selected` : "Select a season";
+  const action = dialog.sending ? "Sending…" : dialog.sent && !seasons.length ? "Request sent" :
+    !tv && status.blocked ? esc(status.label) : tv && !seasons.length ? "No seasons left" :
+    icon("check") + (more ? " Request more" : " Send request");
+  const error = dialog.error ? `<div class="inline-error" role="alert">${esc(dialog.error)}</div>` : "";
+  const controls = `<div class="form-grid">
+    <label class="field">Quality profile<select data-change="profile" ${lock}>
+      <option value="">Seerr default</option>
+      ${(options.profiles || []).map(p => `<option value="${esc(p.id)}" ${String(dialog.profile) === String(p.id) ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+    </select></label>
+    <label class="field">Root folder<select data-change="folder" ${lock}>
+      <option value="">Seerr default</option>
+      ${(options.folders || []).map(f => `<option value="${esc(f)}" ${dialog.folder === f ? "selected" : ""}>${esc(f)}</option>`).join("")}
+    </select></label>
+  </div>`;
+  return `<div class="request-form seerr-request">
+    <label class="toggle"><input type="checkbox" data-change="request-4k" ${dialog.is4k ? "checked" : ""} ${lock}>Request 4K version</label>
+    ${dialog.loading ? empty("Loading request options…", "", "refresh") : !dialog.options ?
+      `${error}<button class="button" data-action="retry-request-options">Retry</button>` :
+      `${options.warning ? `<p class="discover-label">${esc(options.warning)}</p>` : ""}
+      ${controls}
+      ${tv ? renderSeasonChoices(dialog, state) : ""}
+      ${error}
+      <div class="form-footer">
+        <small aria-live="polite">${tv && seasons.length ? summary : "Sent through your configured Seerr account."}</small>
+        <button class="button primary" data-action="send-request" ${disabled ? "disabled" : ""}>${action}</button>
+      </div>`}
+  </div>`;
 }
 
 export function renderDiscoverDetails(dialog, {label, tone}) {

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.51
+
+- Fix Seerr TV requests when an earlier season is pending or processing. **Request more** starts with only the next unrequested season selected.
+- Keep standard and 4K season choices separate. Remove submitted seasons from the open dialog and keep the remaining choices available.
+
 ## 0.1.50
 
 - Add Radarr and Sonarr cover art to qBittorrent transfers in Downloads and Overview, with a fallback icon for unmatched torrents.

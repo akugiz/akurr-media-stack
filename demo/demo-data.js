@@ -157,6 +157,8 @@ export function createDemoHass(){
     {id: "viewer", name: "Viewer", is_admin: false, is_active: true},
   ];
   const subscribers=new Set();
+  const series = structuredClone(shows);
+  const requestedSeasons = new Map([[`${series[2].id}:false`, new Set([1])]]);
   let torrents = structuredClone(demoTorrents);
   const libraries = structuredClone(demoLibraries);
   const demoTitleProfiles = new Map();
@@ -196,7 +198,7 @@ export function createDemoHass(){
       {...movies[3],media_id:4,percent:100,state:"importPending",quality:"Bluray-1080p",can_import:true},
     ]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
     sonarr:{connected:true,error:null,data:{queue:{total:1,rows:[{...shows[1],percent:42,state:"downloading",episode:"S02E03",quality:"WEB-1080p",eta:"00:09:00"}]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
-    seerr:{connected:true,error:null,data:{movies,tv:shows,requests:[]}},
+    seerr:{connected:true,error:null,data:{movies,tv:series,requests:[]}},
     jellyfin:{connected:true,error:null,data:{}},
     prowlarr:{connected:true,error:null,data:{movies:feedMovies,tv:feedTv,animation:[feedMovies[2]]}},
     jellystat:{connected:true,error:null,data:{
@@ -336,18 +338,21 @@ export function createDemoHass(){
           return structuredClone({root_folders: demoManagerFolders[message.service], genres});
         }
         if(message.kind==="movie_files")return structuredClone(demoMovieFiles.get(message.media_id) || []);
-        if(message.kind==="search")return {page:1,total_pages:1,results:structuredClone([...movies,...shows].filter(m=>m.title.toLowerCase().includes(message.query.toLowerCase())))};
+        if(message.kind==="search")return {page:1,total_pages:1,results:structuredClone([...movies,...series].filter(m=>m.title.toLowerCase().includes(message.query.toLowerCase())))};
         if (message.kind === "seerr_explore") return structuredClone(
-          (message.media_type === "movie" ? movies : shows).slice(0, message.explore_limit),
+          (message.media_type === "movie" ? movies : series).slice(0, message.explore_limit),
         );
         if(message.kind === "request_options") {
           const tv = message.media_type === "tv";
-          if (message.is_4k) return {server_id: 1, profiles: [{id: 5, name: "Ultra HD"}], folders: [tv ? "/data/media/tv-4k" : "/data/media/movies-4k"], seasons: tv ? [1, 2, 3] : []};
+          const submitted = requestedSeasons.get(`${message.media_id}:${Boolean(message.is_4k)}`);
+          const available = !message.is_4k && series.some(row => row.id === message.media_id && row.media_status === 5);
+          const seasons = tv && message.media_id && !available ? [1, 2, 3].filter(n => !submitted?.has(n)) : [];
+          if (message.is_4k) return {server_id: 1, profiles: [{id: 5, name: "Ultra HD"}], folders: [tv ? "/data/media/tv-4k" : "/data/media/movies-4k"], seasons};
           return {
             server_id: 0,
             profiles: [{id: 1, name: "HD-1080p"}, {id: tv ? 3 : 2, name: tv ? "TV Lithuanian" : "English + Lithuanian"}],
             folders: [tv ? "/data/media/tv" : "/data/media/movies", "/data/media/animation"],
-            seasons: tv && message.media_id ? [1, 2, 3] : [],
+            seasons,
           };
         }
         if (message.kind === "seerr_details") return structuredClone(demoDiscoverDetails.get(message.media_id) || {});
@@ -442,9 +447,15 @@ export function createDemoHass(){
           update();
         }
         if(message.action==="request"){
-          const row=[...movies,...shows].find(m=>m.id===message.media_id);
+          const row=(message.media_type === "tv" ? series : movies).find(m=>m.id===message.media_id);
+          if (message.media_type === "tv") {
+            const key = `${message.media_id}:${Boolean(message.is_4k)}`;
+            const submitted = requestedSeasons.get(key) || new Set();
+            for (const number of message.seasons) submitted.add(number);
+            requestedSeasons.set(key, submitted);
+          }
           if(row)row[message.is_4k?"media_status_4k":"media_status"]=2;
-          state.services.seerr.data.movies=movies;state.services.seerr.data.tv=shows;update();
+          update();
         }
         if (message.action === "update_title") {
           const {service, media_id, root_id, profile_id, move_files} = message;

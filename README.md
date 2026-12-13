@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.50
+    - url: /akurr/akurr-card.js?v=0.1.51
       type: module
 ```
 
@@ -160,6 +160,8 @@ Open **Edit card → Radarr library categories** or **Sonarr library categories*
 Choose a folder from the category row. Use **Filters** beside the library search to narrow that category by download status, monitoring, year, or genre. Sort by title, release year, or recently added. **Reset filters** keeps your category selected. Choose **All movies** or **All TV shows** to browse across folders. Akurr remembers your selections separately for movies and TV while you use the card.
 
 In **Discover**, movie posters and details show **Downloaded** when Radarr has imported a file or Seerr reports the movie available. **In progress** follows the movie's queue percentage, including matching qBittorrent updates. The badges update with the card's live Radarr data.
+
+To request another TV season, open the series in **Seerr** and check **Requestable seasons**. Even if the series says **Processing**, you can choose another season and tap **Request more**. For example, when Season 1 is processing, Akurr selects Season 2 alone if it is next. You can change the selection before sending. Standard and 4K requests have separate season lists.
 
 Open any title in **Discover** for genres, runtime, age rating, director or creators, and up to six cast members with their roles and portraits where available. TV shows can include episode length and the number of seasons and episodes. The details label TMDB, Rotten Tomatoes critics and audience, and IMDb movie scores separately when Seerr provides them.
 

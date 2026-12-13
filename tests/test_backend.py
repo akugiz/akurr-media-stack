@@ -299,6 +299,34 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertNotIn("secret", result)
 
+    async def test_seerr_processing_series_can_request_just_the_next_season(self):
+        show = {"seasons": [{"seasonNumber": n, "episodeCount": 10} for n in range(6)],
+                "mediaInfo": {"status": 3, "seasons": [{"seasonNumber": 1, "status": 3}],
+                              "requests": [{"status": 2, "is4k": False, "seasons": [{"seasonNumber": 1}]}]}}
+        session = Session(Response(show), Response([]), Response({"id": 123, "status": 1}))
+        client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})
+        options = await client.request_options("tv", 42)
+        self.assertTrue(options["has_requested_seasons"])
+        self.assertEqual(options["seasons"], [2, 3, 4, 5])
+        await client.create_request("tv", 42, seasons=[2])
+        self.assertEqual(session.calls[-1][2]["json"], {
+            "mediaType": "tv", "mediaId": 42, "is4k": False, "seasons": [2],
+        })
+
+    async def test_seerr_remaining_seasons_exclude_existing_requests_for_the_same_version(self):
+        show = {"seasons": [{"seasonNumber": n, "episodeCount": 10} for n in range(5)] +
+                           [{"seasonNumber": 5, "episodeCount": 0}],
+                "mediaInfo": {"status": 2, "status4k": 4,
+                              "seasons": [{"seasonNumber": 1, "status": 5}, {"seasonNumber": 3, "status4k": 4}],
+                              "requests": [{"status": 1, "seasons": [{"seasonNumber": 2}]},
+                                           {"status": 2, "is4k": True, "seasons": [{"seasonNumber": 4}]}]}}
+        session = Session(Response(show), Response([]), Response(show), Response([]),
+                          Response({**show, "mediaInfo": {"status": 5, "requests": None}}), Response([]))
+        client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret"})
+        self.assertEqual((await client.request_options("tv", 42))["seasons"], [3, 4])
+        self.assertEqual((await client.request_options("tv", 42, True))["seasons"], [1, 2])
+        self.assertEqual((await client.request_options("tv", 42))["seasons"], [])
+
     async def test_seerr_movie_ratings_support_combined_scores_and_older_servers(self):
         session = Session(
             Response({"rt": {"criticsScore": 82, "audienceScore": 0,

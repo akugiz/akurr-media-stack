@@ -1491,6 +1491,156 @@ test("media details load choices and send selected seasons through the card API"
   }finally{card.disconnectedCallback();}
 });
 
+test("Seerr Request more sends only Season 2 while Season 1 is processing", async () => {
+  const card = await connectedCard();
+  const row = {id: 42, title: "American Housewife", media_type: "tv", media_status: 3};
+  const callWS = card._hass.callWS, requests = [];
+  const response = Promise.withResolvers();
+  card._hass.callWS = message => {
+    if (message.kind === "request_options") return {seasons: [2, 3, 4, 5], server_id: 0,
+      profiles: [{id: 3, name: "TV Lithuanian"}], folders: ["/data/tv lietuviski"]};
+    if (message.action === "request") {
+      requests.push(message);
+      return response.promise;
+    }
+    return callWS(message);
+  };
+  const send = () => card._click({target: {closest: () => ({dataset: {action: "send-request"}})}});
+  const change = (n, checked) => card._change({target: {dataset: {change: "season"}, value: String(n), checked}});
+  const html = () => card.shadowRoot.innerHTML;
+  try {
+    card._hass.setRole("requester");
+    card.setConfig({tv_quality_profile: "TV Lithuanian", tv_root_folder: "/data/tv lietuviski"});
+    await card._openMedia(row);
+    assert.match(html(), />Processing<\/span>/);
+    assert.match(html(), /Season 2 selected/);
+    assert.match(html(), /data-action="send-request" >[^]*?Request more<\/button>/);
+    assert.deepEqual([...card._dialog.seasons], [2]);
+    change(2, false);
+    change(1, true);
+    assert.match(html(), /data-action="send-request" disabled/);
+    await send();
+    assert.equal(requests.length, 0);
+    change(2, true);
+    const pending = send();
+    await send();
+    assert.match(html(), /data-action="send-request" disabled>Sending/);
+    assert.deepEqual(requests, [{type: "akurr/action", entry_id: "akurr-demo", action: "request",
+      media_type: "tv", media_id: 42, is_4k: false, seasons: [2],
+      server_id: 0, profile_id: 3, root_folder: "/data/tv lietuviski"}]);
+    response.resolve({id: 123});
+    await pending;
+    assert.deepEqual(card._dialog.options.seasons, [3, 4, 5]);
+    assert.equal(card._dialog.seasons.size, 0);
+    assert.equal(row.media_status, 3);
+    await send();
+    assert.equal(requests.length, 1);
+    change(5, true);
+    change(3, true);
+    assert.match(html(), /2 seasons selected/);
+    await send();
+    assert.deepEqual(requests[1].seasons, [3, 5]);
+    assert.deepEqual(card._dialog.options.seasons, [4]);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Seerr follow-ups keep standard and 4K requests separate and discard stale choices", async () => {
+  const card = await connectedCard();
+  const callWS = card._hass.callWS, requests = [];
+  let fail = false;
+  card._hass.callWS = message => {
+    if (message.kind === "request_options") {
+      if (fail) throw new Error("Seerr offline");
+      return {seasons: message.is_4k ? [1, 2] : [2, 3]};
+    }
+    if (message.action === "request") { requests.push(message); return {id: 123}; }
+    return callWS(message);
+  };
+  try {
+    await card._openMedia({id: 42, media_type: "tv", title: "Show", media_status: 2, media_status_4k: 4});
+    await card._sendRequest();
+    assert.deepEqual(requests[0].seasons, [2]);
+    fail = true;
+    await card._loadOptions4k(true);
+    assert.match(card.shadowRoot.innerHTML, /retry-request-options/);
+    await card._sendRequest();
+    assert.equal(requests.length, 1);
+    fail = false;
+    await card._loadOptions4k(true);
+    assert.deepEqual([...card._dialog.seasons], [1]);
+    await card._sendRequest();
+    assert.equal(requests[1].is_4k, true);
+    assert.deepEqual(requests[1].seasons, [1]);
+    await card._loadOptions4k(false);
+    assert.deepEqual(card._dialog.options.seasons, [3]);
+    await card._sendRequest();
+    assert.deepEqual(requests[2].seasons, [3]);
+    assert.match(card.shadowRoot.innerHTML, /No unrequested seasons/);
+    assert.match(card.shadowRoot.innerHTML, /data-action="send-request" disabled/);
+    await card._sendRequest();
+    assert.equal(requests.length, 3);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Seerr leaves blocked movies, empty seasons and users without request permission protected", async () => {
+  const card = await connectedCard();
+  const callWS = card._hass.callWS, requests = [];
+  card._hass.callWS = message => {
+    if (message.action === "request") requests.push(message);
+    if (message.kind === "request_options") return {seasons: []};
+    return callWS(message);
+  };
+  try {
+    for (const media_type of ["tv", "movie"]) {
+      await card._openMedia({id: 42, title: "Example", media_type, media_status: 3});
+      assert.match(card.shadowRoot.innerHTML, /data-action="send-request" disabled/);
+      await card._sendRequest();
+    }
+    card._hass.setRole("viewer");
+    await card._openMedia({id: 42, title: "Example", media_type: "tv", media_status: 3});
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="send-request"/);
+    await card._sendRequest();
+    assert.deepEqual(requests, []);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Seerr season choices and Request more fit phones and desktops", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const {renderSeerrRequest} = await import("../custom_components/akurr/frontend/discover-view.js");
+  const card = new AkurrCard();
+  card.setConfig({title: "Akurr"});
+  const d = {row: {media_type: "tv", media_status: 3}, seasons: new Set(), is4k: false};
+  card._setRequestOptions(d, {seasons: [2, 3, 4, 5], profiles: [{id: 1, name: "Any 1080p/720p - Lietuviska"}],
+    folders: ["/data/tv lietuviski/" + "Series".repeat(15)]});
+  const form = renderSeerrRequest(d, card._discoverStatus(d.row));
+  const page = `<!doctype html><div id="host"></div><script>
+    const host = document.getElementById("host");
+    const root = host.attachShadow({mode: "open"});
+    root.innerHTML = ${JSON.stringify(`<style>${styles}</style><div class="dialog-body">${form}</div>`)};
+    const get = selector => root.querySelector(selector);
+    const results = [280, 320, 360, 390, 480, 760].map(width => {
+      host.style.width = width + "px";
+      const choices = [...root.querySelectorAll(".season-choice")];
+      const button = get('[data-action="send-request"]');
+      const checked = [...root.querySelectorAll(".season-choice input:checked")];
+      const body = get(".dialog-body");
+      return !button.disabled && button.textContent.trim() === "Request more" && button.offsetHeight >= 44 &&
+        choices.length === 4 && checked.length === 1 && checked[0].value === "2" &&
+        choices.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth) &&
+        button.getBoundingClientRect().top > choices.at(-1).getBoundingClientRect().bottom &&
+        body.scrollWidth <= body.clientWidth;
+    });
+    document.body.textContent = JSON.stringify(results);
+  </script>`;
+  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), Array(6).fill(true));
+});
+
 test("Discover loads movie and TV metadata independently of request options", async () => {
   const card = await connectedCard();
   const movie = card._serviceData("seerr").movies[0];

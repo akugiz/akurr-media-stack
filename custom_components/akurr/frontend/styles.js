@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.50";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.51";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -123,6 +123,20 @@ dialog.title-edit-dialog{width:min(610px,calc(100vw - 20px))}
 .discover-rating-score strong{font-size:15px;font-weight:650}
 .discover-rating-score>span{font-size:12px;color:var(--om-muted)}
 .discover-rating-status{margin:8px 0 0;font-size:11px;color:var(--om-muted)}
+.seerr-request .field,.seerr-request select{min-width:0;max-width:100%}
+.seerr-request select{width:100%;text-overflow:ellipsis}
+.request-seasons{margin:0;padding:0;min-width:0;border:0}
+.request-seasons legend{padding:0;font-size:12px;color:var(--om-muted)}
+.request-seasons .season-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(103px,100%),1fr));gap:8px;margin:9px 0 0}
+.request-seasons .season-choice{justify-content:center;min-height:44px;font-size:12px;cursor:pointer;background:var(--om-panel)}
+.request-seasons .season-choice:has(:checked){background:var(--om-selected);border-color:var(--om-selected-border);color:var(--om-selected-text)}
+.seerr-request .form-footer small{font-size:12px}
+.seerr-request .button{min-height:44px}
+@container(max-width:480px){
+  .seerr-request .form-footer{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+  .seerr-request .form-footer small{max-width:none;text-align:center}
+  .seerr-request .form-footer .button{width:100%}
+}
 .discover-cast{margin-top:16px}
 .discover-cast h4,.jellyfin-files h4{margin:0 0 8px;font-size:13px;font-weight:650}
 .jellyfin-files{margin-top:16px}

@@ -271,18 +271,24 @@ class SeerrClient(JsonClient):
             return ratings
 
     async def request_options(self, media_type: str, media_id: int | None = None, is_4k=False):
-        seasons = []
+        options = {"seasons": []}
         if media_type == "tv" and media_id is not None:
             show = await self._title_data("tv", media_id)
             info = show.get("mediaInfo") or {}
             key = "status4k" if is_4k else "status"
-            blocked = {s["seasonNumber"] for s in info.get("seasons", []) if s.get(key) in (2, 3, 4, 5)}
-            for req in info.get("requests", []):
+            blocked = {s.get("seasonNumber") for s in info.get("seasons") or [] if s.get(key) in (2, 3, 4, 5)}
+            for req in info.get("requests") or []:
                 if bool(req.get("is4k")) == is_4k and req.get("status") in (1, 2):
-                    blocked.update(s["seasonNumber"] for s in req.get("seasons", []))
-            seasons = sorted(s["seasonNumber"] for s in show.get("seasons", [])
-                if s.get("seasonNumber", 0) > 0 and s.get("episodeCount") != 0 and s["seasonNumber"] not in blocked)
-        return {**await self.request_destinations(media_type, is_4k), "seasons": seasons}
+                    blocked.update(s.get("seasonNumber") for s in req.get("seasons") or [])
+            regular = {s["seasonNumber"] for s in show.get("seasons") or []
+                       if type(s.get("seasonNumber")) is int and s["seasonNumber"] > 0 and s.get("episodeCount") != 0}
+            # A series can be processing while only one of its seasons is requested.
+            # Keep a fully available series protected even when season metadata is absent.
+            if info.get(key) == 5 and not info.get("seasons"):
+                blocked.update(regular)
+            options["seasons"] = sorted(regular - blocked)
+            options["has_requested_seasons"] = bool(regular & blocked)
+        return {**await self.request_destinations(media_type, is_4k), **options}
 
     async def request_destinations(self, media_type: str, is_4k=False):
         service = "Sonarr" if media_type == "tv" else "Radarr"
