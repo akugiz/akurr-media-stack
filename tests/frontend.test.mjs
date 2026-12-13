@@ -2140,14 +2140,17 @@ test("library dialog keeps phone controls aligned and file details accessible at
       const [play, edit, find] = [...get(".library-actions").children].map(el => el.getBoundingClientRect());
       const file = get(".file-more");
       const remove = get('[data-action="select-file-delete"]');
-      const closed = !file.open && !remove.getClientRects().length && rect("summary").height >= 44;
+      // Chrome can calculate geometry for hidden descendants of a closed details element.
+      const closed = !file.open && !remove.checkVisibility() &&
+        file.clientHeight === get("summary").offsetHeight && rect("summary").height >= 44;
       const aligned = edit.top === find.top && edit.right < find.left && Math.abs(edit.width - find.width) < 1 &&
         (width < 500 ? play.bottom < edit.top && play.left === edit.left && play.right === find.right &&
           rect(".library-overview").left === rect(".poster").left : play.top === edit.top && play.right < edit.left);
       const size = rect(".movie-file-info div:nth-child(2)");
       const stats = size.top === rect(".movie-file-info div").top && size.bottom < rect("summary").top;
       get("summary").click();
-      const expanded = file.open && remove.getBoundingClientRect().height >= 44 && rect("code").height > 0;
+      const expanded = file.open && remove.checkVisibility() && remove.getBoundingClientRect().height >= 44 &&
+        rect("code").height > 0 && file.clientHeight > get("summary").offsetHeight;
       const fits = modal.scrollWidth <= modal.clientWidth && [...modal.querySelectorAll("button")].every(el =>
         el.getBoundingClientRect().height >= 44 && el.scrollWidth <= el.clientWidth + 1);
       file.open = false;
