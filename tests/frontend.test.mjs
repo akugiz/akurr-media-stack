@@ -2823,6 +2823,7 @@ test("Radarr Activity keeps replacement scoped to the selected movie and blocks 
 });
 
 test("Radarr queue controls and movie replacement fit phone and desktop layouts", async t => {
+  const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
   const {execFileSync} = await import("node:child_process");
