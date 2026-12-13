@@ -159,6 +159,11 @@ export function createDemoHass(){
   const subscribers=new Set();
   const series = structuredClone(shows);
   const requestedSeasons = new Map([[`${series[2].id}:false`, new Set([1])]]);
+  const requests = [
+    {...series[2], request_id: 3, request_status: 2, is_4k: false, seasons: [1], profile: "HD-1080p", requested_at: ago(45), updated_at: ago(20)},
+    {...movies[1], request_id: 2, request_status: 2, is_4k: false, seasons: [], profile: "Any", requested_at: ago(60), updated_at: ago(15)},
+    {...movies[3], request_id: 1, request_status: 5, is_4k: false, seasons: [], profile: "HD-1080p", requested_at: ago(1450), updated_at: ago(1300)},
+  ];
   let torrents = structuredClone(demoTorrents);
   const libraries = structuredClone(demoLibraries);
   const demoTitleProfiles = new Map();
@@ -198,7 +203,7 @@ export function createDemoHass(){
       {...movies[3],media_id:4,percent:100,state:"importPending",quality:"Bluray-1080p",can_import:true},
     ]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
     sonarr:{connected:true,error:null,data:{queue:{total:1,rows:[{...shows[1],percent:42,state:"downloading",episode:"S02E03",quality:"WEB-1080p",eta:"00:09:00"}]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
-    seerr:{connected:true,error:null,data:{movies,tv:series,requests:[]}},
+    seerr:{connected:true,error:null,data:{movies,tv:series}},
     jellyfin:{connected:true,error:null,data:{}},
     prowlarr:{connected:true,error:null,data:{movies:feedMovies,tv:feedTv,animation:[feedMovies[2]]}},
     jellystat:{connected:true,error:null,data:{
@@ -342,6 +347,18 @@ export function createDemoHass(){
         if (message.kind === "seerr_explore") return structuredClone(
           (message.media_type === "movie" ? movies : series).slice(0, message.explore_limit),
         );
+        if (message.kind === "seerr_requests") {
+          if (role === "viewer") throw new Error("You do not have permission for this action.");
+          if (!state.services.seerr.connected) throw new Error("Cannot reach Seerr.");
+          const status = {pending: 1, approved: 2, failed: 4, completed: 5}[message.request_status];
+          const rows = requests.filter(r => (!message.media_type || r.media_type === message.media_type) &&
+            (!status || r.request_status === status));
+          if (message.request_sort === "oldest") rows.reverse();
+          if (message.request_sort === "modified") rows.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+          const page = message.page || 1;
+          return {page, total_pages: Math.max(1, Math.ceil(rows.length / 10)),
+            results: structuredClone(rows.slice((page - 1) * 10, page * 10))};
+        }
         if(message.kind === "request_options") {
           const tv = message.media_type === "tv";
           const submitted = requestedSeasons.get(`${message.media_id}:${Boolean(message.is_4k)}`);
@@ -454,7 +471,13 @@ export function createDemoHass(){
             for (const number of message.seasons) submitted.add(number);
             requestedSeasons.set(key, submitted);
           }
-          if(row)row[message.is_4k?"media_status_4k":"media_status"]=2;
+          if (row) {
+            row[message.is_4k ? "media_status_4k" : "media_status"] = 2;
+            const date = new Date().toISOString();
+            requests.unshift({...row, request_id: requests.length + 1, request_status: 1,
+              seasons: message.seasons || [], is_4k: Boolean(message.is_4k), requested_at: date, updated_at: date,
+              profile: {1: "HD-1080p", 2: "English + Lithuanian", 3: "TV Lithuanian", 5: "Ultra HD"}[message.profile_id]});
+          }
           update();
         }
         if (message.action === "update_title") {

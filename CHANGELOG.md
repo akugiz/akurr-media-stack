@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.52
+
+- Add **Discover → Requests** with Seerr request history, posters, seasons, profiles, status filters and sorting.
+- Open **Request more** directly from a show, review the next season and send without searching again. Refresh the list after sending.
+
 ## 0.1.51
 
 - Fix Seerr TV requests when an earlier season is pending or processing. **Request more** starts with only the next unrequested season selected.

@@ -1491,6 +1491,169 @@ test("media details load choices and send selected seasons through the card API"
   }finally{card.disconnectedCallback();}
 });
 
+test("Seerr Requests reopens a show without searching and refreshes after sending only Season 2", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const filter = (filter, value) => card._change({target: {dataset: {change: "requests-filter", filter}, value}});
+  const html = () => card.shadowRoot.innerHTML;
+  const callWS = card._hass.callWS, calls = [];
+  let latestPage;
+  card._hass.callWS = message => {
+    calls.push(message);
+    const result = callWS(message);
+    if (message.kind === "seerr_requests") latestPage = result;
+    return result;
+  };
+  try {
+    card._hass.setRole("requester");
+    card._nav("seerr");
+    assert.match(html(), /data-action="seerr-requests"/);
+    assert.equal(calls.length, 0);
+    await click("seerr-requests");
+    assert.match(html(), /The Simpsons/);
+    assert.match(html(), /Season 1</);
+    assert.match(html(), /HD-1080p/);
+    assert.match(html(), /Interstellar/);
+    await click("request-details", {index: 1});
+    assert.equal(card._dialog.row.title, "Interstellar");
+    assert.match(html(), /A closer look/);
+    card._closeDialog();
+    await filter("type", "tv");
+    assert.doesNotMatch(html(), /Interstellar/);
+    await click("request-more", {index: 0});
+    assert.equal(card._dialog.row.id, 456);
+    assert.deepEqual([...card._dialog.seasons], [2]);
+    assert.match(html(), /Season 2 selected/);
+    assert.doesNotMatch(html(), /class="discover-details"/);
+    assert.equal(calls.filter(m => m.action === "request").length, 0);
+    await click("send-request");
+    await latestPage;
+    card._closeDialog();
+    assert.equal(calls.some(m => m.kind === "search"), false);
+    assert.deepEqual(calls.filter(m => m.action === "request").map(m => [m.media_id, m.seasons]), [[456, [2]]]);
+    assert.equal(card._requests.type, "tv");
+    assert.deepEqual(card._requests.rows.map(row => row.seasons), [[2], [1]]);
+    assert.match(html(), /Season 2</);
+    await click("request-more", {index: 1});
+    assert.deepEqual([...card._dialog.seasons], [3]);
+    card._closeDialog();
+    await filter("status", "completed");
+    assert.match(html(), /No matching requests/);
+    click("seerr-discover");
+    assert.match(html(), /Popular TV shows/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Seerr Requests finds an earlier season after reconnecting and lets global search return to Discover", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  try {
+    card._nav("seerr");
+    const show = card._serviceData("seerr").tv.find(row => row.title === "Modern Family");
+    await card._openMedia(show);
+    card._dialog.seasons = new Set([1]);
+    await click("send-request");
+    card._closeDialog();
+    await card._connect();
+    await click("seerr-requests");
+    assert.equal(card._requests.rows[0].title, "Modern Family");
+    await click("request-more", {index: 0});
+    assert.deepEqual([...card._dialog.seasons], [2]);
+    card._closeDialog();
+    card._setQuery("Dune");
+    await card._runSearch();
+    assert.equal(card._requests, null);
+    assert.match(card.shadowRoot.innerHTML, /data-source="search"/);
+    await click("seerr-requests");
+    assert.equal(card._query, "");
+    assert.match(card.shadowRoot.innerHTML, /Modern Family/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Seerr Requests keeps pending versions separate, filters the entire list and ignores late replies", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const filter = (filter, value) => card._change({target: {dataset: {change: "requests-filter", filter}, value}});
+  const row = {request_id: 3, media_type: "tv", id: 42, title: "American Housewife", request_status: 2,
+    is_4k: true, seasons: [1], profile: "<img onerror=bad>", media_status_4k: 3};
+  const stale = Promise.withResolvers(), messages = [];
+  let fail = true;
+  card._hass.callWS = async message => {
+    messages.push(message);
+    if (message.kind === "request_options") return {seasons: [1, 2, 3]};
+    if (message.kind !== "seerr_requests") throw new Error("Unexpected request");
+    if (fail) throw new Error("Seerr unavailable");
+    if (message.media_type === "movie") return stale.promise;
+    return {results: [row, {...row, request_id: 2, is_4k: false, seasons: [2]}], total_pages: 5};
+  };
+  try {
+    card._nav("seerr");
+    await click("seerr-requests");
+    assert.match(card.shadowRoot.innerHTML, /Seerr unavailable[^]*?Retry/);
+    fail = false;
+    await click("requests-refresh");
+    await click("requests-page", {page: "2"});
+    assert.equal(messages.at(-1).page, 2);
+    const first = filter("type", "movie");
+    await filter("type", "tv");
+    await filter("sort", "oldest");
+    await filter("status", "approved");
+    assert.deepEqual(messages.at(-1), {type: "akurr/data", entry_id: "akurr-demo", kind: "seerr_requests",
+      page: 1, media_type: "tv", request_sort: "oldest", request_status: "approved"});
+    stale.resolve({results: [], total_pages: 1});
+    await first;
+    assert.match(card.shadowRoot.innerHTML, /American Housewife/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /<img onerror/);
+    await click("request-more", {index: 0});
+    assert.equal(messages.at(-1).is_4k, true);
+    assert.deepEqual(card._dialog.options.seasons, [2, 3]);
+    assert.deepEqual([...card._dialog.seasons], [2]);
+    await card._loadOptions4k(false);
+    assert.deepEqual(card._dialog.options.seasons, [1, 3]);
+    assert.deepEqual([...card._dialog.seasons], [1]);
+    card._hass.setRole("viewer");
+    assert.equal(card._dialog, null);
+    assert.equal(card._requests, null);
+    const count = messages.length;
+    await click("seerr-requests");
+    assert.equal(messages.length, count);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /American Housewife|data-action="seerr-requests"/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Seerr Requests layout keeps filters and season actions accessible at phone and desktop widths", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const {renderSeerrBrowse} = await import("../custom_components/akurr/frontend/discover-view.js");
+  const view = renderSeerrBrowse({type: "all", status: "all", sort: "newest", page: 1, pages: 9, rows: [
+    {id: 42, request_id: 100, title: "American Housewife", year: "2016", request_status: 2, media_type: "tv",
+      seasons: [1, 3, 5], profile: "HD".repeat(36), requested_at: "2026-03-01T10:00:00Z"},
+    {id: 43, request_id: 99, title: "Movie".repeat(18), media_type: "movie", request_status: 5, profile: "Any"},
+  ]});
+  const page = `<!doctype html><div id="host"></div><script>
+    const host = document.getElementById("host");
+    const root = host.attachShadow({mode: "open"});
+    root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${view}</main>`)};
+    const results = [280, 320, 360, 390, 480, 760, 1100].map(width => {
+      host.style.width = width + "px";
+      const card = root.querySelector(".request-card");
+      const action = card.querySelector(".request-more");
+      const controls = [...root.querySelectorAll("button,select")];
+      return controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
+        [...root.querySelectorAll("main,.request-card,.request-info,.request-history")].every(el => el.scrollWidth <= el.clientWidth + 1) &&
+        root.querySelectorAll(".request-more").length === 1 &&
+        (width > 400 || action.offsetWidth >= card.clientWidth - 26);
+    });
+    document.body.textContent = JSON.stringify(results);
+  </script>`;
+  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), Array(7).fill(true));
+});
+
 test("Seerr Request more sends only Season 2 while Season 1 is processing", async () => {
   const card = await connectedCard();
   const row = {id: 42, title: "American Housewife", media_type: "tv", media_status: 3};

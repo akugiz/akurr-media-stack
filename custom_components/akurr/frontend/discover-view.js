@@ -1,5 +1,5 @@
-import {empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.51";
-import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.51";
+import {age, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.52";
+import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.52";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {
@@ -35,6 +35,81 @@ export function renderDiscoverTypeTabs(action, selected) {
   return `<div class="tabs" role="group" aria-label="Media type">${Object.entries(DISCOVER_TYPES).map(([type, label]) =>
     `<button type="button" class="tab ${type === selected ? "active" : ""}" data-action="${action}"
       data-kind="${type}" aria-pressed="${type === selected}">${label}</button>`).join("")}</div>`;
+}
+
+const REQUEST_STATUSES = {1: "Pending", 2: "Requested", 3: "Declined", 4: "Failed", 5: "Completed"};
+
+function requestSelect(key, label, options, value) {
+  return `<select data-change="requests-filter" data-filter="${key}" aria-label="${label}">
+    ${Object.entries(options).map(([id, name]) =>
+      `<option value="${id}" ${value === id ? "selected" : ""}>${name}</option>`).join("")}
+  </select>`;
+}
+
+function requestSummary(row) {
+  const tv = row.media_type === "tv";
+  const numbers = row.seasons || [];
+  const seasons = numbers.length ? `${numbers.length === 1 ? "Season" : "Seasons"} ${numbers.join(", ")}` : "";
+  const meta = [row.year, tv ? "TV series" : "Movie", row.is_4k && "4K"].filter(Boolean).join(" · ");
+  const tone = row.request_status === 5 ? "good" : [1, 3, 4].includes(row.request_status) ? "warn" : "";
+  return `${poster(row)}<span class="request-copy">
+    <span class="request-meta">${esc(meta)} <span class="tag ${tone}">${REQUEST_STATUSES[row.request_status] || "Unknown"}</span></span>
+    <strong>${esc(row.title)}</strong>
+    ${seasons ? `<span class="request-numbers">${esc(seasons)}</span>` : ""}
+  </span>`;
+}
+
+function requestCard(row, index) {
+  const tv = row.media_type === "tv";
+  const backdrop = safeUrl(row.backdrop);
+  const available = (row.is_4k ? row.media_status_4k : row.media_status) === 5;
+  const action = available || [3, 4].includes(row.request_status) ? "Select seasons" : "Request more";
+  const requested = age(row.requested_at);
+  const updated = age(row.updated_at);
+  return `<article class="request-card" data-live-key="seerr-request-${esc(row.request_id)}">
+    ${backdrop ? `<img class="request-backdrop" alt="" src="${esc(backdrop)}" loading="lazy" referrerpolicy="no-referrer">` : ""}
+    <button type="button" class="request-summary" data-action="request-details" data-index="${index}"
+      aria-label="View details for ${esc(row.title)}">${requestSummary(row)}</button>
+    <div class="request-info">
+      ${requested ? `<span>Requested <time datetime="${esc(row.requested_at)}">${esc(requested)}</time></span>` : ""}
+      ${updated && updated !== requested ? `<span>Updated <time datetime="${esc(row.updated_at)}">${esc(updated)}</time></span>` : ""}
+      ${row.profile ? `<span>Profile <b>${esc(row.profile)}</b></span>` : ""}
+    </div>
+    ${tv ? `<button type="button" class="button request-more" data-action="request-more" data-index="${index}"
+      aria-label="${action} for ${esc(row.title)}">${action} ${icon("arrow")}</button>` : ""}
+  </article>`;
+}
+
+export function renderSeerrBrowse(history) {
+  const tabs = `<div class="toolbar seerr-tabs">
+    <div class="tabs" role="group" aria-label="Seerr views">
+      <button type="button" class="tab ${history ? "" : "active"}" data-action="seerr-discover" aria-pressed="${!history}">Discover</button>
+      <button type="button" class="tab ${history ? "active" : ""}" data-action="seerr-requests" aria-pressed="${Boolean(history)}">Requests</button>
+    </div>
+    ${history ? `<button type="button" class="icon-button" data-action="requests-refresh" title="Refresh requests"
+      aria-label="Refresh requests" ${history.loading ? "disabled" : ""}>${icon("refresh", history.loading ? "spin" : "")}</button>` : ""}
+  </div>`;
+  if (!history) return tabs;
+  const {type, status, sort, rows, page, pages, loading, error} = history;
+  const filtered = type !== "all" || status !== "all";
+  const content = loading && !rows.length ? empty("Loading requests…", "", "refresh") :
+    rows.length ? rows.map(requestCard).join("") : error ? "" :
+      filtered ? empty("No matching requests", "Try another type or status.", "search") :
+        empty("No requests yet", "Your Seerr requests will appear here.", "tv");
+  return tabs + `<section class="request-history" aria-label="Seerr requests" aria-busy="${loading}" tabindex="-1">
+    <div class="request-filters">
+      ${requestSelect("type", "Media type", {...DISCOVER_TYPES, all: "All types"}, type)}
+      ${requestSelect("status", "Request status", {all: "All statuses", pending: "Pending", approved: "Requested", completed: "Completed", failed: "Failed"}, status)}
+      ${requestSelect("sort", "Sort requests", {newest: "Newest", oldest: "Oldest", modified: "Updated"}, sort)}
+    </div>
+    ${error ? `<div class="inline-error" role="alert">${esc(error)} <button type="button" class="button" data-action="requests-refresh">Retry</button></div>` : ""}
+    ${content}
+    ${pages > 1 ? `<nav class="pagination" aria-label="Request pages">
+      <button type="button" class="button" data-action="requests-page" data-page="${page - 1}" ${loading || page <= 1 ? "disabled" : ""}>Previous</button>
+      <span>${page} / ${pages}</span>
+      <button type="button" class="button" data-action="requests-page" data-page="${page + 1}" ${loading || page >= pages ? "disabled" : ""}>Next</button>
+    </nav>` : ""}
+  </section>`;
 }
 
 function exploreEntries(catalogues, type) {
@@ -168,7 +243,8 @@ export function seerrRequestState(dialog, status) {
   const tv = dialog.row.media_type === "tv";
   const seasons = dialog.options?.seasons || [];
   const selected = seasons.filter(number => dialog.seasons?.has(number));
-  const more = tv && (dialog.options?.has_requested_seasons || status.availability !== "not-requested");
+  const more = tv && (dialog.seasonPicker || dialog.requestedSeasons?.get(dialog.is4k)?.size > 0 ||
+    dialog.options?.has_requested_seasons || status.availability !== "not-requested");
   // The series badge describes the whole show. Only the season choices decide
   // which additional seasons can be submitted for this version.
   const disabled = dialog.loading || dialog.sending || dialog.sent ||
@@ -207,7 +283,8 @@ export function renderSeerrRequest(dialog, status) {
       ${(options.folders || []).map(f => `<option value="${esc(f)}" ${dialog.folder === f ? "selected" : ""}>${esc(f)}</option>`).join("")}
     </select></label>
   </div>`;
-  return `<div class="request-form seerr-request">
+  return `${dialog.seasonPicker ? `<div class="request-summary">${requestSummary(dialog.row)}</div>` : ""}
+  <div class="request-form seerr-request">
     <label class="toggle"><input type="checkbox" data-change="request-4k" ${dialog.is4k ? "checked" : ""} ${lock}>Request 4K version</label>
     ${dialog.loading ? empty("Loading request options…", "", "refresh") : !dialog.options ?
       `${error}<button class="button" data-action="retry-request-options">Retry</button>` :

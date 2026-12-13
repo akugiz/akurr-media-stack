@@ -6,6 +6,7 @@ import asyncio
 from base64 import b64encode
 import json
 import re
+from time import monotonic
 from typing import Any
 from urllib.parse import quote, urlsplit
 from uuid import UUID
@@ -14,7 +15,7 @@ from aiohttp import ClientError
 
 from . import jellyfin_library
 from .const import TORRENT_HASH_PATTERN, VERSION
-from .models import media_result, seerr_details, seerr_ratings
+from .models import media_result, seerr_details, seerr_ratings, seerr_request_row, seerr_request_title
 from .playback import HISTORY_LIMIT, history_rows, session_row
 
 # Seerr's Admin, Manage Requests and Advanced Requests permission bits.
@@ -226,9 +227,54 @@ class SeerrClient(JsonClient):
 
     def __init__(self, session, config):
         super().__init__(session, config, "seerr")
+        self._request_titles = {}
+        self._title_slots = asyncio.Semaphore(4)
 
     async def search(self, query: str, page=1):
         return await self.request("GET", f"search?query={quote(query, safe='')}&page={page}")
+
+    async def _request_title(self, kind, media_id):
+        # Seerr's request list contains IDs, but usually no title or artwork.
+        key = (kind, media_id)
+        async with self._title_slots:
+            stamp, title = self._request_titles.get(key, (0, None))
+            if title and monotonic() - stamp < 3600:
+                return title
+            try:
+                item = await self.request("GET", f"{kind}/{media_id}", timeout=5)
+            except MediaError:
+                item = None
+            if isinstance(item, dict):
+                result = seerr_request_title(item, kind)
+                if result["title"]:
+                    if len(self._request_titles) >= 128:
+                        self._request_titles.pop(next(iter(self._request_titles)))
+                    self._request_titles[key] = (monotonic(), result)
+                    return result
+            label = "TV series" if kind == "tv" else "Movie"
+            return title or {"title": f"{label} #{media_id}"}
+
+    async def request_history(self, page, media_type="all", status="all", sort="newest"):
+        """Page the configured account's requests on demand, with fresh statuses."""
+        size = 10
+        data = await self.request("GET", "request", params={
+            "take": size, "skip": (page - 1) * size, "mediaType": media_type, "filter": status,
+            "sort": "modified" if sort == "modified" else "added",
+            "sortDirection": "asc" if sort == "oldest" else "desc",
+        })
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            raise MediaError("Seerr returned an invalid request list.")
+        rows = [row for item in data["results"][:size]
+                if isinstance(item, dict) and (row := seerr_request_row(item))]
+        keys = dict.fromkeys((row["media_type"], row["id"]) for row in rows)
+        titles = await asyncio.gather(*(self._request_title(*key) for key in keys))
+        by_title = dict(zip(keys, titles))
+        for row in rows:
+            row.update(by_title[row["media_type"], row["id"]])
+        info = data.get("pageInfo")
+        pages = info.get("pages") if isinstance(info, dict) else None
+        return {"results": rows, "page": page,
+                "total_pages": max(1, min(pages, 500)) if type(pages) is int else page}
 
     async def popular_page(self, media_type: str, page: int):
         section = "movies" if media_type == "movie" else "tv"

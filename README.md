@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.51
+    - url: /akurr/akurr-card.js?v=0.1.52
       type: module
 ```
 
@@ -161,7 +161,9 @@ Choose a folder from the category row. Use **Filters** beside the library search
 
 In **Discover**, movie posters and details show **Downloaded** when Radarr has imported a file or Seerr reports the movie available. **In progress** follows the movie's queue percentage, including matching qBittorrent updates. The badges update with the card's live Radarr data.
 
-To request another TV season, open the series in **Seerr** and check **Requestable seasons**. Even if the series says **Processing**, you can choose another season and tap **Request more**. For example, when Season 1 is processing, Akurr selects Season 2 alone if it is next. You can change the selection before sending. Standard and 4K requests have separate season lists.
+Open **Discover → Requests** (desktop **Seerr → Requests**) to find earlier requests from the configured Seerr account. Switch to **TV shows** or **Movies**, filter by status, or sort by newest, oldest or recently updated. Tap a title for details. Use the refresh button to check changes made in Seerr.
+
+To get another season without searching again, tap **Request more** on a show. When Season 1 is processing, Akurr selects just Season 2 if it is next. Review the seasons, quality profile and folder, then tap **Request more** in the dialog to send. Standard and 4K have separate season lists. The request list refreshes after submission.
 
 Open any title in **Discover** for genres, runtime, age rating, director or creators, and up to six cast members with their roles and portraits where available. TV shows can include episode length and the number of seasons and episodes. The details label TMDB, Rotten Tomatoes critics and audience, and IMDb movie scores separately when Seerr provides them.
 
@@ -183,7 +185,7 @@ To add **Playback**, open **Akurr → Reconfigure** and select **Jellystat (Play
 
 Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **Selected users**, or **Hidden** for each tab. Use the account checkboxes to choose individual Home Assistant users. The rules apply to this card's tabs, shortcuts and Overview panels. Akurr's integration settings control who can request or manage downloads.
 
-Only Home Assistant administrators can pause, resume or delete torrents, grab releases, edit movie and series settings, delete Radarr files and force a refresh. Administrators and the selected **Allowed requesters** can send Seerr requests. Other signed-in Home Assistant users can browse. Requests use the Seerr account configured in Akurr.
+Only Home Assistant administrators can pause, resume or delete torrents, grab releases, edit movie and series settings, delete Radarr files and force a refresh of all services. Administrators and the selected **Allowed requesters** can send requests and view the history visible to the shared Seerr account configured in Akurr. Other signed-in Home Assistant users can browse titles.
 
 **Downloads** and **Downloading now** show movie and series covers when a torrent hash matches a Radarr or Sonarr queue entry or recent history record. Akurr checks up to 100 history records on the first read and keeps matches while the torrent stays listed. Unmatched torrents and unavailable images show a placeholder. No extra API key is needed.
 

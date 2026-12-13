@@ -93,7 +93,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("entry_id"): str,
     vol.Required("kind"): vol.In((
         "library", "library_details", "library_options", "edit_options", "movie_files", "radarr_replacement_imports", "radarr_queue_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
-        "radarr_ratings",
+        "radarr_ratings", "seerr_requests",
         "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "tv_episode_neighbors", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
     )),
@@ -101,6 +101,8 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("query"): vol.All(str, vol.Length(min=2, max=200)),
     vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
     vol.Optional("explore_limit"): vol.All(int, vol.Range(min=1, max=MAX_SEERR_EXPLORE_TITLES)),
+    vol.Optional("request_status"): vol.In(("all", "pending", "approved", "completed", "failed")),
+    vol.Optional("request_sort"): vol.In(("newest", "oldest", "modified")),
     vol.Optional("media_type"): vol.In(("movie", "tv")),
     vol.Optional("media_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
     vol.Optional("series_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
@@ -227,6 +229,14 @@ async def ws_data(hass, connection, msg):
                       "results": [item for raw in data.get("results", []) if (item := media_result(raw))]}
         elif kind == "seerr_explore":
             result = await coordinator.seerr_explore(msg["media_type"], msg["explore_limit"])
+        elif kind == "seerr_requests":
+            if not permissions(coordinator, connection.user)["request"]:
+                connection.send_error(msg["id"], "unauthorized", "Only allowed requesters can view Seerr requests.")
+                return
+            result = await coordinator.client("seerr").request_history(
+                msg.get("page", 1), msg.get("media_type", "all"),
+                msg.get("request_status", "all"), msg.get("request_sort", "newest"),
+            )
         elif kind == "seerr_details":
             country = getattr(getattr(hass, "config", None), "country", None)
             result = await coordinator.client("seerr").title_details(msg["media_type"], msg["media_id"], country)

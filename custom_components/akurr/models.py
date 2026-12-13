@@ -92,6 +92,46 @@ def _positive_int(value):
     return value if type(value) is int and value > 0 else None
 
 
+def seerr_request_row(request):
+    """Keep request IDs distinct from the TMDB IDs used to open a title."""
+    media = request.get("media")
+    if not isinstance(media, dict):
+        return None
+    kind = request.get("type") or media.get("mediaType")
+    media_id = _positive_int(media.get("tmdbId"))
+    request_id = _positive_int(request.get("id"))
+    if kind not in ("movie", "tv") or not media_id or not request_id:
+        return None
+    seasons = sorted({n for season in _detail_records(request.get("seasons"))
+                      if (n := _positive_int(season.get("seasonNumber")))}) if kind == "tv" else []
+    return {
+        "id": media_id, "media_type": kind, "request_id": request_id,
+        "is_4k": request.get("is4k") is True, "seasons": seasons,
+        "request_status": _positive_int(request.get("status")),
+        "media_status": _positive_int(media.get("status")),
+        "media_status_4k": _positive_int(media.get("status4k")),
+        "requested_at": _detail_text(request.get("createdAt")),
+        "updated_at": _detail_text(request.get("updatedAt")),
+        "profile": _detail_text(request.get("profileName")),
+    }
+
+
+def seerr_request_title(item, kind):
+    """Only public, stable metadata is reusable across requests for one title."""
+    def artwork(key, size):
+        path = _detail_text(item.get(key))
+        if re.fullmatch(r"/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)", path, re.I):
+            return f"https://image.tmdb.org/t/p/{size}{path}"
+        return None
+
+    date = _detail_text(item.get("firstAirDate" if kind == "tv" else "releaseDate"))
+    return {
+        "title": _detail_text(item.get("title")) or _detail_text(item.get("name")),
+        "year": date[:4] if date[:4].isdigit() else "",
+        "poster": artwork("posterPath", "w342"), "backdrop": artwork("backdropPath", "w780"),
+    }
+
+
 def _media_score(value, maximum):
     return value if type(value) in (float, int) and 0 <= value <= maximum else None
 

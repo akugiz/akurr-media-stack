@@ -299,6 +299,67 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertNotIn("secret", result)
 
+    async def test_seerr_requests_page_uses_tmdb_ids_and_only_reuses_public_artwork(self):
+        request = {
+            "id": 91, "type": "tv", "status": 2, "profileName": "HD TV", "createdAt": "2026-12-13T10:00:00Z",
+            "media": {"id": 72, "tmdbId": 42, "status": 3, "status4k": 2, "serviceUrl": "private"},
+            "requestedBy": {"email": "private"}, "rootFolder": "/private", "modifiedBy": {"id": 500},
+            "seasons": [{"seasonNumber": n} for n in (1, 0, 1, None, False, "3")],
+        }
+        session = Session(
+            Response({"pageInfo": {"pages": 7}, "results": [request, {**request, "id": 90, "is4k": True},
+                      None, {"id": 29, "type": "tv", "media": {"id": 42}}]}),
+            Response({"name": "American Housewife", "firstAirDate": "2016-10-11", "posterPath": "/poster.jpg",
+                      "backdropPath": "/wide.jpg", "mediaInfo": {"status": 5, "secret": "private"}}),
+            Response({"pageInfo": {"pages": 1}, "results": [{**request, "status": 5}]}),
+        )
+        client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret", "user_id": 8})
+        page = await client.request_history(2, "tv", "approved", "oldest")
+        self.assertEqual((page["page"], page["total_pages"]), (2, 7))
+        first, second = page["results"]
+        self.assertEqual((first["id"], first["request_id"], first["seasons"]), (42, 91, [1]))
+        self.assertEqual((first["title"], first["year"], first["profile"]), ("American Housewife", "2016", "HD TV"))
+        self.assertEqual((first["media_status"], second["media_status_4k"]), (3, 2))
+        self.assertFalse(first["is_4k"])
+        self.assertTrue(second["is_4k"])
+        self.assertEqual(first["poster"], "https://image.tmdb.org/t/p/w342/poster.jpg")
+        self.assertEqual(first["backdrop"], "https://image.tmdb.org/t/p/w780/wide.jpg")
+        self.assertNotIn("private", json.dumps(page))
+        self.assertNotIn("modifiedBy", first)
+        self.assertEqual(session.calls[0][2]["params"], {
+            "mediaType": "tv", "take": 10, "skip": 10, "filter": "approved", "sort": "added", "sortDirection": "asc",
+        })
+        latest = await client.request_history(1)
+        self.assertEqual(latest["results"][0]["request_status"], 5)
+        self.assertEqual([url for _, url, _ in session.calls], [
+            "http://seerr.test/api/v1/request", "http://seerr.test/api/v1/tv/42", "http://seerr.test/api/v1/request",
+        ])
+        self.assertTrue(all(method == "GET" and args["headers"]["X-API-User"] == "8"
+                            for method, _, args in session.calls))
+
+    async def test_seerr_requests_keep_other_titles_when_metadata_is_missing(self):
+        session = Session(
+            Response({"results": [{"id": 1, "media": {"mediaType": "tv", "tmdbId": 42}},
+                                  {"id": 2, "type": "movie", "media": {"tmdbId": 42}}]}),
+            Response(status=404),
+            Response({"title": "The Matrix", "releaseDate": "1999-03-31", "posterPath": "//private",
+                      "backdropPath": "/image.jpg?api_key=private"}),
+            Response({"results": [], "pageInfo": {"pages": 0}}), Response({"results": None}), Response(status=403),
+        )
+        client = SeerrClient(session, {"url": "http://seerr.test"})
+        page = await client.request_history(1, sort="modified")
+        self.assertEqual(session.calls[0][2]["params"]["sort"], "modified")
+        show, movie = page["results"]
+        self.assertEqual(show["title"], "TV series #42")
+        self.assertEqual((movie["title"], movie["year"]), ("The Matrix", "1999"))
+        self.assertIsNone(movie["backdrop"])
+        self.assertIsNone(movie["poster"])
+        self.assertEqual(await client.request_history(1), {"results": [], "page": 1, "total_pages": 1})
+        with self.assertRaisesRegex(MediaError, "invalid request list"):
+            await client.request_history(1)
+        with self.assertRaisesRegex(MediaError, "403"):
+            await client.request_history(1)
+
     async def test_seerr_processing_series_can_request_just_the_next_season(self):
         show = {"seasons": [{"seasonNumber": n, "episodeCount": 10} for n in range(6)],
                 "mediaInfo": {"status": 3, "seasons": [{"seasonNumber": 1, "status": 3}],
@@ -1494,6 +1555,27 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([url for _, url, _ in session.calls], ["http://radarr.test/api/v3/movie/lookup/tmdb"] * 5)
         self.assertEqual([params["params"]["tmdbId"] for _, _, params in session.calls], [42, 42, 43, 44, 45])
         self.assertTrue(all(method == "GET" for method, _, _ in session.calls))
+
+    async def test_seerr_requests_require_request_permission_before_contacting_seerr(self):
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = SimpleNamespace(data={"allowed_requesters": ["requester"]})
+        read = AsyncMock(return_value={"page": 3, "total_pages": 4, "results": []})
+        coordinator.clients = {"seerr": SimpleNamespace(request_history=read)}
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        errors, results = [], []
+        connection = SimpleNamespace(
+            user=SimpleNamespace(id="viewer", is_admin=False, is_active=True),
+            send_error=lambda *args: errors.append(args), send_result=lambda *args: results.append(args),
+        )
+        msg = {"id": 1, "kind": "seerr_requests", "entry_id": "entry-1", "media_type": "tv", "page": 3,
+               "request_status": "pending", "request_sort": "modified"}
+        await COMMANDS.ws_data(hass, connection, msg)
+        self.assertEqual(errors[0][1], "unauthorized")
+        read.assert_not_awaited()
+        connection.user.id = "requester"
+        await COMMANDS.ws_data(hass, connection, msg)
+        read.assert_awaited_once_with(3, "tv", "pending", "modified")
+        self.assertEqual(results, [(1, read.return_value)])
 
     async def test_seerr_explore_reuses_cached_pages_and_reads_past_the_shelf(self):
         def film(media_id):

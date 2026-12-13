@@ -1,14 +1,14 @@
-import {styles} from "./styles.js?v=0.1.51";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.51";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.51";
-import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.51";
-import {updateLiveView} from "./live-view.js?v=0.1.51";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.51";
-import {canSaveTitle, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.51";
-import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.51";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.51";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.51";
-import "./editor.js?v=0.1.51";
+import {styles} from "./styles.js?v=0.1.52";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.52";
+import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.52";
+import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.52";
+import {updateLiveView} from "./live-view.js?v=0.1.52";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.52";
+import {canSaveTitle, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.52";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.52";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.52";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.52";
+import "./editor.js?v=0.1.52";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -46,6 +46,7 @@ export class AkurrCard extends HTMLElement {
     this._expandedLibraryFilters = new Set();
     this._query="";this._searchType="all";this._searchData=null;this._searching=false;this._searchSeq=0;
     this._explore = null;
+    this._requests = null;
     this._feedCategory="movies";this._ltOnly=false;this._trackerIds=new Set();this._animationManager="radarr";
     this._pending=new Set();this._sent=new Set();this._generation=0;this._dialogSeq=0;
     this._playbackPosters = new Map();
@@ -119,6 +120,7 @@ export class AkurrCard extends HTMLElement {
     this._jellyfinLibraries = {movie: newJellyfinLibrary(), tv: newJellyfinLibrary("tv")};
     this._jellyfinResume = {};
     this._explore = null;
+    this._requests = null;
     this._libraries = {};
     this._libraryRootFolders = {};
     this._loadingLibraries = new Map();
@@ -191,7 +193,9 @@ export class AkurrCard extends HTMLElement {
     const canSearch = pages.some(item => item.id === "seerr");
     if (!canSearch && (this._query || this._searching || this._searchData || this._searchError)) this._resetSearch();
     if (!canSearch) this._explore = null;
+    if (this._page !== "seerr" || !this._canRequest() || !this._service("seerr")) this._requests = null;
     if (this._dialog && (!this._canSeeTab(this._dialog.kind === "media" ? "seerr" : this._dialog.service) ||
+        (this._dialog.kind === "media" && this._dialog.row.request_id && !this._requests) ||
         (["torrent-delete", "replacement-import", "library-edit"].includes(this._dialog.kind) && !this._manage()) ||
         (this._dialog.resumeProfile && (!this._canContinueWatching() || this._dialog.resumeProfile !== this._config.jellyfin_resume_profile)))) {
       this._dialogSeq++;
@@ -203,10 +207,14 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.51</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.52</span></div></div>
       </aside><main class="main" data-page-view="${esc(page.id)}">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
-      <header class="page-head"><div><div class="eyebrow">${esc(page.sub)}</div><h1>${esc(TITLES[page.id])}</h1><p>${esc(SUBTITLES[page.id])}</p></div><div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}${this._manage()?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div></header>
+      <header class="page-head">
+        <div><div class="eyebrow">${esc(page.sub)}</div><h1>${this._requests ? "Requests" : esc(TITLES[page.id])}</h1><p>${this._requests ? "Review Seerr requests and choose more seasons." : esc(SUBTITLES[page.id])}</p></div>
+        <div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}
+        ${this._manage() && !this._requests ?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div>
+      </header>
       ${this._data?this._renderPage(pages):this._setup()}
       ${total&&this._config.show_service_status?`<div class="service-strip">${services.map(p=>`<span title="${esc(this._service(p.id).error||"Connected")}"><i class="dot ${this._service(p.id).connected?"online":"offline"}"></i>${esc(p.label)}${this._service(p.id).connected?"":" · offline"}</span>`).join("")}</div>`:""}
       </main></div>` : `<div class="setup">${empty("No Akurr tabs are visible for this account", "", "grid")}</div>`;
@@ -1007,7 +1015,9 @@ export class AkurrCard extends HTMLElement {
   }
   _discover(){
     const explore = this._explore;
-    let html = explore ? `<button type="button" class="button explore-back" data-action="discover-back">${icon("arrow")} Back to Discover</button>` : "";
+    let html = explore ? `<button type="button" class="button explore-back" data-action="discover-back">${icon("arrow")} Back to Discover</button>` :
+      this._canRequest() ? renderSeerrBrowse(this._requests) : "";
+    if (this._requests) return html;
     html += `<form class="search-hero" role="search">${icon("search")}<input data-focus="discover-query" data-input="query" aria-label="Find a movie or TV show" placeholder="What would you like to watch?" value="${esc(this._query)}">${clearInputButton()}<button class="button primary" type="submit">Search</button></form>`;
     if(this._searching)html+=empty("Searching Seerr…","", "search");
     else if(this._searchError)html+=`<div class="inline-error">${esc(this._searchError)}</div>`;
@@ -1027,8 +1037,36 @@ export class AkurrCard extends HTMLElement {
     }
     return html;
   }
+  async _loadRequests(changes = {}) {
+    if (this._page !== "seerr" || !this._canSeeTab("seerr") || !this._canRequest() || !this._service("seerr")) return;
+    const previous = this._requests;
+    const generation = this._generation;
+    const refresh = previous && !Object.keys(changes).length;
+    const history = this._requests = {
+      type: previous?.type || "all", status: previous?.status || "all", sort: previous?.sort || "newest",
+      page: previous?.page || 1, pages: previous?.pages || 1, ...changes,
+      loading: true, rows: refresh ? previous.rows : [],
+    };
+    this._render({live: true});
+    try {
+      const data = await this._ws("data", {
+        kind: "seerr_requests", page: history.page, request_status: history.status, request_sort: history.sort,
+        ...(history.type === "all" ? {} : {media_type: history.type}),
+      });
+      if (this._requests !== history || generation !== this._generation) return;
+      if (!Array.isArray(data?.results)) throw new Error("Seerr returned an invalid request list.");
+      history.pages = data.total_pages || 1;
+      if (history.page > history.pages) return this._loadRequests({page: history.pages});
+      history.rows = data.results;
+    } catch (error) {
+      history.error = error?.message || "Could not load requests from Seerr.";
+    }
+    history.loading = false;
+    if (this._requests === history && generation === this._generation) this._render({live: true});
+  }
   _openExplore(type) {
     if (!this._canSeeTab("seerr") || !Object.hasOwn(DISCOVER_TYPES, type)) return;
+    this._requests = null;
     this._resetSearch();
     this._explore = {type, startType: type, filters: {}, filtersOpen: false, page: 1, catalogues: {}};
     this._nav("seerr");
@@ -1120,6 +1158,7 @@ export class AkurrCard extends HTMLElement {
     const query=this._query.trim(),seq=++this._searchSeq;
     if(!live)this._page="seerr";
     if(query.length<2){this._searchData=null;this._searchError=null;this._searching=false;this._render();return;}
+    this._requests = null;
     this._searching=true;this._searchError=null;this._render();
     try{const data=await this._ws("data",{kind:"search",query,page});if(seq===this._searchSeq)this._searchData=data;}
     catch(e){if(seq===this._searchSeq)this._searchError=e.message||"Search failed.";}
@@ -1154,7 +1193,7 @@ export class AkurrCard extends HTMLElement {
     const torrentDelete = d.kind === "torrent-delete";
     const title = torrentDelete ? (d.rows.length === 1 ? "Delete torrent" : `Delete ${d.rows.length} torrents`) :
       d.kind === "jellyfin-movie" ? "Jellyfin movie" : d.kind === "jellyfin-show" ? "Jellyfin series" :
-      d.kind === "jellyfin-resume" ? "Continue Watching" : d.kind === "media" ? "A closer look" :
+      d.kind === "jellyfin-resume" ? "Continue Watching" : d.seasonPicker ? "Select seasons" : d.kind === "media" ? "A closer look" :
       d.kind === "library-edit" ? (d.service === "sonarr" ? "Edit series" : "Edit movie") :
       d.kind === "episodes" ? "Choose a season or episode" : d.kind === "releases" ? "Choose a release" :
       d.kind === "replacement-import" ? (d.queueId ? "Import movie" : "Import replacement") : "In your library";
@@ -1221,6 +1260,7 @@ export class AkurrCard extends HTMLElement {
   }
   _mediaDialog(d) {
     const status = this._discoverStatus(d.row, d.is4k);
+    if (d.seasonPicker && this._canRequest()) return renderSeerrRequest(d, status);
     return `${renderDiscoverDetails(d, status)}
       ${this._tvMovieId(d) ? this._jellyfinMoviePlayback(d) : ""}
       ${this._canRequest() ? renderSeerrRequest(d, status) :
@@ -1259,12 +1299,24 @@ export class AkurrCard extends HTMLElement {
     dialog.profile = profile ? String(profile.id) : "";
     dialog.folder = options.folders?.includes(root) ? root : "";
   }
-  async _openMedia(row){
+  async _openMedia(row, seasonPicker = false){
     if (!this._canSeeTab("seerr")) return;
     ++this._dialogSeq;
-    const dialog = {kind: "media", row, is4k: false, detailsLoading: true, ratingsLoading: true, seasons: new Set()};
+    const dialog = {kind: "media", row, is4k: Boolean(row.is_4k), seasonPicker,
+      detailsLoading: !seasonPicker, ratingsLoading: !seasonPicker, seasons: new Set()};
+    // A just-submitted request can be visible in the list before the series metadata catches up.
+    if (row.request_id && row.media_type === "tv") {
+      dialog.requestedSeasons = new Map();
+      for (const item of this._requests?.rows || []) {
+        if (item.media_type !== "tv" || item.id !== row.id || ![1, 2].includes(item.request_status)) continue;
+        const submitted = dialog.requestedSeasons.get(item.is_4k) || new Set();
+        for (const number of item.seasons) submitted.add(number);
+        dialog.requestedSeasons.set(item.is_4k, submitted);
+      }
+    }
     this._dialog = dialog;
-    const options = this._canRequest() ? this._loadOptions4k(false) : null;
+    const options = this._canRequest() ? this._loadOptions4k(dialog.is4k) : null;
+    if (seasonPicker) return options;
     if (!options) this._render();
     await Promise.all([
       options, this._loadTitleData(dialog, "seerr_details", "details"), this._loadTitleRatings(dialog),
@@ -1332,9 +1384,11 @@ export class AkurrCard extends HTMLElement {
     if ((payload.profile_id != null || payload.root_folder) && d.options.server_id != null) payload.server_id = d.options.server_id;
     d.sending = true;
     d.error = null;
+    const generation = this._generation;
     this._render({live: true});
     try {
       await this._ws("action", payload);
+      if (generation !== this._generation) return;
       d.sent = true;
       const key = d.is4k ? "media_status_4k" : "media_status";
       if (!tv || !(d.row[key] >= 2)) d.row[key] = 2;
@@ -1348,6 +1402,7 @@ export class AkurrCard extends HTMLElement {
       }
       const detail = tv ? ` · ${selected.length === 1 ? "Season" : "Seasons"} ${selected.join(", ")}` : "";
       this._notify(`Requested ${d.row.title}${detail}.`);
+      if (this._requests) this._loadRequests();
     } catch (e) {
       d.error = e.message || "Could not send request.";
     } finally {
@@ -1830,6 +1885,28 @@ export class AkurrCard extends HTMLElement {
         (nextEpisode?.id === el.dataset.itemId && nextEpisodeProfile === this._config.jellyfin_resume_profile ? nextEpisode : null);
       if (episode) return this._playOnTv(episode);
     }
+    else if (a === "seerr-requests" && !this._requests && this._canRequest()) {
+      this._resetSearch();
+      this._explore = null;
+      return this._loadRequests();
+    }
+    else if (a === "seerr-discover" && this._requests) {
+      this._requests = null;
+      this._render({live: true});
+    }
+    else if (a === "requests-refresh" && this._requests && !this._requests.loading) return this._loadRequests();
+    else if (a === "requests-page" && this._requests && !this._requests.loading) {
+      const page = Number(el.dataset.page);
+      if (!Number.isInteger(page) || page < 1 || page > this._requests.pages) return;
+      const history = this.shadowRoot.querySelector(".request-history");
+      history?.scrollIntoView({block: "start", behavior: "instant"});
+      history?.focus({preventScroll: true});
+      return this._loadRequests({page});
+    }
+    else if (["request-details", "request-more"].includes(a) && this._requests && this._canRequest()) {
+      const row = this._requests.rows[Number(el.dataset.index)];
+      if (row) return this._openMedia(row, a === "request-more" && row.media_type === "tv");
+    }
     else if (a === "discover-type") return this._openExplore(el.dataset.kind);
     else if (a === "discover-back" && this._explore) this._closeExplore();
     else if (a === "explore-type" && this._explore && Object.hasOwn(DISCOVER_TYPES, el.dataset.kind)) {
@@ -1973,6 +2050,9 @@ export class AkurrCard extends HTMLElement {
     else if (type === "torrent-delete-files" && this._dialog?.kind === "torrent-delete" && !this._dialog.deleting) {
       this._dialog.deleteFiles = el.checked;
       this._render({live: true});
+    }
+    else if (type === "requests-filter" && this._requests && ["type", "status", "sort"].includes(el.dataset.filter)) {
+      return this._loadRequests({[el.dataset.filter]: el.value, page: 1});
     }
     else if (type === "explore-filter" && this._explore) {
       const {filters} = this._explore;
