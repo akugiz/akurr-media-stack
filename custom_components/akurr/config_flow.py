@@ -71,6 +71,9 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 "allowed_requesters": current.get("allowed_requesters", [])}
         previous = current.get("connections", {})
         linked = current.get("tv_assignments", {})
+        if ("jellyfin" in connections and current.get("admin_players")
+                and connections["jellyfin"].get("url") == previous.get("jellyfin", {}).get("url")):
+            data["admin_players"] = current["admin_players"]
         if "jellyfin" in connections and linked:
             if connections["jellyfin"].get("url") == previous.get("jellyfin", {}).get("url"):
                 data["tv_assignments"] = linked

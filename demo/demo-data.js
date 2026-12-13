@@ -179,6 +179,7 @@ export function createDemoHass(){
   const hasAccess = service => role === "admin" || access[service].includes(role);
   const phones = ["mobile_app_alex_phone", "mobile_app_guest_phone", "mobile_app_shared_tablet"];
   const sharedPhones = new Set(["mobile_app_shared_tablet"]);
+  let ownPlayer = {};
   const tvAssignments = {};
   const assignedTv = () => hasAccess("jellyfin") && tvAssignments[role];
   const canViewPlayback = () => hasAccess("jellystat") && (role === "admin" || Boolean(assignedTv()));
@@ -317,6 +318,7 @@ export function createDemoHass(){
         const selectable = accounts.filter(user => user.is_active && !user.is_admin);
         const nextAccess = structuredClone(access);
         const nextTvs = structuredClone(tvAssignments);
+        let nextOwn = ownPlayer;
         for (const {service, user_id, allowed} of message.changes || []) {
           if (!Object.hasOwn(access, service) || !selectable.some(user => user.id === user_id)) throw new Error("Choose an active user.");
           nextAccess[service] = nextAccess[service].filter(id => id !== user_id);
@@ -324,6 +326,13 @@ export function createDemoHass(){
           else if (service === "jellyfin") delete nextTvs[user_id];
         }
         for (const {user_id, ...tv} of message.tv_changes || []) {
+          if (tv.phone_player && (!tv.device_id || !tv.jellyfin_profile || !["controls","details"].includes(tv.phone_player))) {
+            throw new Error("Select the Jellyfin profile and device for this phone player.");
+          }
+          if (user_id === role) {
+            nextOwn = tv.phone_player ? tv : {};
+            continue;
+          }
           if (tv.notify_phone && (!tv.jellyfin_profile || !nextAccess.jellyfin.includes(user_id) ||
               !phones.includes(tv.notify_phone) || !["both", "movies", "episodes"].includes(tv.notify_for))) {
             throw new Error("Select a Jellyfin profile, a sample phone and an alert type.");
@@ -337,10 +346,11 @@ export function createDemoHass(){
           Object.assign(access, nextAccess);
           for (const key of Object.keys(tvAssignments)) delete tvAssignments[key];
           Object.assign(tvAssignments, nextTvs);
+          ownPlayer = nextOwn;
           for (const phone of used) sharedPhones.delete(phone);
           update();
         }
-        return structuredClone({accounts: selectable, access, tv_assignments: tvAssignments, phones, shared_phones: [...sharedPhones]});
+        return structuredClone({accounts: selectable, access, tv_assignments: tvAssignments, own_player: ownPlayer, phones, shared_phones: [...sharedPhones]});
       }
       if(message.type==="akurr/data"){
         if (message.kind === "tv_playback_status") {

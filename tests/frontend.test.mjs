@@ -2910,6 +2910,76 @@ test("admins save Seerr, library and Playback permissions separately from card s
   stop();
 });
 
+test("Android players use the admin card defaults and keep member controls separate from alerts", async () => {
+  const hass = createDemoHass();
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig({jellyfin_device_id: "demo-tv", jellyfin_resume_profile: "c".repeat(32), webos_tv_entity: "media_player.demo_tv"});
+  editor.hass = hass;
+  await editor._load();
+  const original = structuredClone(editor._config);
+  const choose = (householdTv, value) => editor._change({target: {dataset: {householdTv}, value}});
+  const markup = () => editor._renderPermissions();
+  choose("member", "admin");
+  assert.match(markup(), /Your phone player starts with this card/);
+  assert.match(markup(), /Android media controls/);
+  assert.doesNotMatch(markup(), /data-household-tv="notify_phone"/);
+  choose("phone_player", "details");
+  assert.match(markup(), /They can also see the title and artwork/);
+  assert.match(markup(), /Companion app → Media controls → Add media player/);
+  assert.match(markup(), /Akurr – Admin TV/);
+  await editor._loadPermissions(true);
+  assert.deepEqual(editor._permissions.ownPlayer, {
+    device_id: "demo-tv", jellyfin_profile: "c".repeat(32), phone_player: "details", tv_entity: "media_player.demo_tv",
+  });
+  assert.equal(editor._permissions.tvs.admin, undefined);
+  editor._change({target: {dataset: {accessService: "jellyfin"}, value: "viewer", checked: true}});
+  choose("jellyfin_profile", "c".repeat(32));
+  choose("notify_phone", "mobile_app_guest_phone");
+  assert.doesNotMatch(markup(), /data-household-tv="phone_player"/);
+  choose("device_id", "bedroom");
+  choose("phone_player", "controls");
+  assert.match(markup(), /Akurr – Viewer TV/);
+  await editor._loadPermissions(true);
+  await editor._loadPermissions();
+  choose("member", "viewer");
+  assert.match(markup(), /value="controls" selected>Controls only/);
+  assert.equal(editor._permissions.tvs.viewer.notify_phone, "mobile_app_guest_phone");
+  choose("device_id", "");
+  await editor._loadPermissions(true);
+  assert.equal(editor._permissions.tvs.viewer.phone_player, undefined);
+  assert.equal(editor._permissions.tvs.viewer.notify_phone, "mobile_app_guest_phone");
+  choose("member", "admin");
+  assert.match(markup(), /value="details" selected>Title and poster/);
+  choose("phone_player", "");
+  await editor._loadPermissions(true);
+  assert.deepEqual(editor._permissions.ownPlayer, {});
+  assert.deepEqual(editor._config, original);
+});
+
+test("An admin without other household members can select a phone player independently", async () => {
+  const hass = createDemoHass(), ws = hass.callWS.bind(hass);
+  hass.callWS = async msg => {
+    const data = await ws(msg);
+    if (msg.type === "akurr/permissions") data.accounts = [];
+    return data;
+  };
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig({});
+  editor.hass = hass;
+  await editor._load();
+  const choose = (field, value) => editor._changeHouseholdTv(field, value);
+  choose("member", "admin");
+  assert.match(editor._renderPermissions(), /Choose your profile and device/);
+  choose("device_id", "demo-tv");
+  choose("jellyfin_profile", "c".repeat(32));
+  choose("tv_entity", "media_player.demo_tv");
+  choose("phone_player", "controls");
+  await editor._loadPermissions(true);
+  assert.equal(editor._permissions.ownPlayer.phone_player, "controls");
+  assert.equal(editor._permissions.ownPlayer.app_source, undefined);
+  assert.equal(editor._config.jellyfin_device_id, undefined);
+});
+
 test("Personal phone notifications follow the linked profile and stay outside card YAML", async () => {
   const hass = createDemoHass();
   const editor = AkurrCard.getConfigElement();
@@ -3216,6 +3286,7 @@ test("permission controls fit phones and desktops with long account names", asyn
   editor._change({target: {dataset: {householdTv: "jellyfin_profile"}, value: "c".repeat(32)}});
   editor._change({target: {dataset: {householdTv: "tv_entity"}, value: "media_player.demo_tv"}});
   editor._change({target: {dataset: {householdTv: "notify_phone"}, value: "mobile_app_shared_tablet"}});
+  editor._change({target: {dataset: {householdTv: "phone_player"}, value: "details"}});
   const markup = editor.shadowRoot.innerHTML.match(/<style>[\s\S]*?<\/style>/)[0] + editor._renderPermissions();
   const page = `<!doctype html><meta charset="utf-8"><div id="host"></div><script>
     const host = document.getElementById("host"), root = host.attachShadow({mode: "open"});
@@ -3224,9 +3295,10 @@ test("permission controls fit phones and desktops with long account names", asyn
       host.style.width = width + "px";
       const inputs = [...root.querySelectorAll("input")];
       const selects = [...root.querySelectorAll("select[data-household-tv]")];
-      return selects.length === 7 && selects.every(el => el.offsetHeight >= 44) &&
+      return selects.length === 8 && selects.every(el => el.offsetHeight >= 44) &&
         root.querySelector('[data-household-tv="notify_phone"]').value === "mobile_app_shared_tablet" &&
         root.querySelector('[data-household-tv="notify_for"]').value === "both" &&
+        root.querySelector('[data-household-tv="phone_player"]').value === "details" &&
         inputs.length === 6 && inputs.every(el => el.closest("label").offsetHeight >= 44) &&
         !root.querySelector('[data-permissions="save"]').disabled &&
         [...root.querySelectorAll("details,fieldset,.visibility-users,.category-controls,label")].every(el =>

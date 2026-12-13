@@ -653,25 +653,52 @@ class JellyfinClient(JsonClient):
                 player["user_id"] = None
         return list(players.values())
 
+    @staticmethod
+    def _current_video(row):
+        item = row.get("NowPlayingItem")
+        playing_id = jellyfin_library.item_id(item.get("Id")) if isinstance(item, dict) else None
+        if not playing_id:
+            return None
+        playback = session_row(row, tv_remote=True)
+        playback["item_id"] = playing_id
+        playback["jellyfin_user_id"] = jellyfin_library.item_id(row.get("UserId"))
+        if item.get("Type") == "Episode":
+            playback["series_id"] = jellyfin_library.item_id(item.get("SeriesId"))
+        state = row.get("PlayState") or {}
+        playback["can_seek"] = (
+            isinstance(state, dict) and state.get("CanSeek") is True
+            and playback["position"] is not None and playback["duration"] is not None
+        )
+        return playback
+
+    async def phone_sessions(self, devices):
+        """One private snapshot for all configured TVs, never the card's shared snapshot."""
+        selected = {}
+        for row in await self._video_sessions():
+            device = row["DeviceId"]
+            if device not in devices:
+                continue
+            # Do not present an ambiguous device or stale login as someone else's player.
+            if device in selected:
+                selected[device] = None
+                continue
+            selected[device] = None
+            item = row.get("NowPlayingItem")
+            if not isinstance(item, dict) or item.get("Type") not in ("Movie", "Episode"):
+                continue
+            if playback := self._current_video(row):
+                playback["checked_in"] = row.get("LastPlaybackCheckIn")
+                playback["kind"] = item["Type"]
+                selected[device] = playback
+        return selected
+
     async def now_playing(self, device_id, item_id=None, session_id=None):
         for row in await self._video_sessions(device_id):
             if session_id is not None and row["Id"] != session_id:
                 continue
-            item = row.get("NowPlayingItem")
-            playing_id = jellyfin_library.item_id(item.get("Id")) if isinstance(item, dict) else None
-            if not playing_id or (item_id is not None and playing_id != item_id):
-                continue
-            playback = session_row(row, tv_remote=True)
-            playback["item_id"] = playing_id
-            playback["jellyfin_user_id"] = jellyfin_library.item_id(row.get("UserId"))
-            if item.get("Type") == "Episode":
-                playback["series_id"] = jellyfin_library.item_id(item.get("SeriesId"))
-            state = row.get("PlayState") or {}
-            playback["can_seek"] = (
-                isinstance(state, dict) and state.get("CanSeek") is True
-                and playback["position"] is not None and playback["duration"] is not None
-            )
-            return playback
+            playback = self._current_video(row)
+            if playback and (item_id is None or playback["item_id"] == item_id):
+                return playback
         return None
 
     async def movies(self, tmdb_id, item_id=None, *, user_id=None):

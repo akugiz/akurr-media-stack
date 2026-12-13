@@ -8,7 +8,7 @@
 | --- | --- |
 | **Settings → Devices & services → Akurr → ⋮ → Reconfigure** | Name, services, addresses, sign-in details and download refresh interval for one connection. |
 | **Settings → Devices & services → Akurr → Configure** | Shared alerts from Radarr and Sonarr. |
-| **Edit card → Permissions** | Access, profiles, personal phone alerts and TVs on every card using this connection. |
+| **Edit card → Permissions** | Access, profiles, personal phone alerts, TVs and [Android media controls](JELLYFIN.md#android-media-controls) on every card using this connection. |
 | **Edit card** elsewhere | The layout, defaults and administrator's TV on this card. |
 
 If you have two media servers, you can add another Akurr integration entry. Give each a clear name and pick the right one under **General** on each card. Each entry connects to one instance of each service.
@@ -157,7 +157,7 @@ tv_root_folder: /data/media/tv
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.65
+    - url: /akurr/akurr-card.js?v=0.1.66
       type: module
 ```
 

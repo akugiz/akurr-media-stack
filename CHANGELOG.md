@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.66
+
+- 📱 Control Jellyfin on your TV from the [Home Assistant Android app](docs/JELLYFIN.md#android-media-controls). Each person can add their own player. Supported phones also show controls on the lock screen.
+- In **Edit card → Permissions → Household TVs & profiles**, set **Phone player** to **Controls only** or **Title and poster**. Players start off. Only the assigned account can control its player.
+
 ## 0.1.65
 
 - 🔔 Choose a phone for each household member under **Edit card → Permissions → Household TVs & profiles**. Send alerts for new movies, TV episodes or both in their Jellyfin library.

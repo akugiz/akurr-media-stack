@@ -126,6 +126,8 @@ Use **Now playing** to pause, skip or play the next episode.
 
 For power controls, [select your paired LG or Samsung TV](docs/JELLYFIN.md#set-up-the-administrators-tv) in the card settings.
 
+📱 **Want to pause a movie with your phone locked?** [Set up Android media controls](docs/JELLYFIN.md#android-media-controls). Each person can add their own TV in the Home Assistant app. On supported phones the controls also appear on the lock screen.
+
 [🕹️ All remote controls](docs/JELLYFIN.md#use-the-remote) · [📡 My TV is missing](docs/JELLYFIN.md#my-tv-is-missing) · [💤 Wake my TV](docs/JELLYFIN.md#wake-the-tv-and-open-jellyfin)
 
 <a id="permissions"></a>

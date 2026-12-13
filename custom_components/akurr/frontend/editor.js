@@ -1,8 +1,8 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.65";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.65";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.65";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.65";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.65";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.66";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.66";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.66";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.66";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.66";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
@@ -314,6 +314,9 @@ class AkurrEditor extends HTMLElement {
       state.accounts = result.accounts.slice().sort((a, b) => a.name.localeCompare(b.name));
       state.access = result.access;
       state.tvs = result.tv_assignments || {};
+      state.selfId = result.own_player ? this._hass.user.id : null;
+      state.ownPlayer = result.own_player || {};
+      state.ownDraft = state.ownPlayer.phone_player ? {...state.ownPlayer} : null;
       state.phones = result.phones;
       state.sharedPhones = result.shared_phones || [];
       state.tvChanges.clear();
@@ -350,14 +353,14 @@ class AkurrEditor extends HTMLElement {
       return tv?.device_id && !tv.jellyfin_profile;
     });
     const status = busy ? (accounts ? "Saving permissions…" : "Loading permissions…") :
-      saved ? "Permissions saved." : accounts?.length === 0 ? "No other active Home Assistant users." :
+      saved ? "Permissions saved." : accounts?.length === 0 && !state.selfId ? "No other active Home Assistant users." :
       incomplete ? `Choose a Jellyfin profile for ${esc(incomplete.name)}.` :
       dirty ? "Unsaved changes. Save permissions to apply them immediately." : "";
     return this._renderSection("permissions", "Permissions", "users", `<div class="permissions">
       <p>Changes apply to every card using <b>${esc(entry.title)}</b>. Home Assistant admins always have access.
         Leave a group unchecked for admins only.</p>
       ${groups}
-      ${accounts?.length && access.jellyfin ? this._renderHouseholdTvs(state) : ""}
+      ${(accounts?.length || state.selfId) && access.jellyfin ? this._renderHouseholdTvs(state) : ""}
       ${error ? `<p role="alert">${esc(error)}</p>` : `<p role="status">${status}</p>`}
       <div class="category-controls">
         <button type="button" data-permissions="save" ${busy || !dirty || incomplete ? "disabled" : ""}>Save permissions</button>
@@ -395,6 +398,30 @@ class AkurrEditor extends HTMLElement {
     </fieldset>`;
   }
 
+  _ownTv(state) {
+    if (state.ownDraft) return state.ownDraft;
+    const {jellyfin_device_id, jellyfin_resume_profile, webos_tv_entity} = this._config;
+    return {
+      ...(jellyfin_device_id ? {device_id: jellyfin_device_id} : {}),
+      ...(jellyfin_resume_profile ? {jellyfin_profile: jellyfin_resume_profile} : {}),
+      ...(webos_tv_entity ? {tv_entity: webos_tv_entity} : {}),
+    };
+  }
+
+  _renderPhonePlayer(state, tv, name) {
+    if (!state.selfId || !tv.jellyfin_profile || !tv.device_id) return "";
+    const label = `${this._selectedEntry().title || "Akurr"} – ${name || "Household"} TV`;
+    return `<fieldset><legend>Android media controls</legend>
+      ${tvSelect(tv, "phone_player", "Phone player", "Off", [
+        {id: "controls", name: "Controls only"}, {id: "details", name: "Title and poster"},
+      ], true)}
+      <p>Home Assistant users who can see this player can see playback activity and progress.${tv.phone_player === "details" ?
+        " They can also see the title and artwork." : " Choose Controls only to hide titles and posters."}</p>
+      ${tv.phone_player ? `<p>Save permissions, then open <b>Settings → Companion app → Media controls → Add media player</b>
+        on this person’s phone. Choose <b>${esc(label)}</b>. Only their Home Assistant account can control this player.</p>` : ""}
+    </fieldset>`;
+  }
+
   _renderHouseholdTvs(state) {
     const {member, accounts, tvChanges} = state;
     const assigned = id => tvChanges.get(id) || state.tvs[id] || {};
@@ -404,8 +431,11 @@ class AkurrEditor extends HTMLElement {
       const alerts = settings.notify_phone ? " · Alerts on" : "";
       return {id, name: `${name} · ${settings.device_id ? "TV assigned" : "Profile linked"}${alerts}`};
     });
-    const enabled = member && this._libraryAllowed(state, member);
-    const tv = assigned(member);
+    const self = Boolean(state.selfId && member === state.selfId);
+    if (state.selfId) members.unshift({id: state.selfId, name: `${this._hass.user.name || "Admin"} (you)`});
+    const enabled = member && (self || this._libraryAllowed(state, member));
+    const tv = self ? this._ownTv(state) : assigned(member);
+    const name = self ? this._hass.user.name : accounts.find(user => user.id === member)?.name;
     const {players = [], tvs = []} = this._tvOptions || {};
     const profiles = this._jellyfinProfiles || [];
     const devices = players.map(({id, name, profile_id}) => {
@@ -421,20 +451,35 @@ class AkurrEditor extends HTMLElement {
     ];
     const active = players.find(p => p.id === tv.device_id)?.profile_id;
     const mismatch = active && tv.jellyfin_profile && active !== tv.jellyfin_profile;
+    const selector = tvSelect(state, "member", "Home Assistant user", "Choose a person", members, true);
+    const refresh = `<button type="button" class="tv-refresh" data-tv-refresh ${this._tvLoading ? "disabled" : ""}>${this._tvLoading ? "Refreshing…" : "Refresh profiles and devices"}</button>`;
+    const warning = mismatch ? '<p role="alert">This TV is signed in to a different profile. Switch profiles on the TV before playing.</p>' : "";
+    if (self) return `<fieldset ${state.busy ? "disabled" : ""}><legend>Household TVs &amp; profiles</legend>
+      ${selector}
+      <p>Your phone player starts with this card’s TV and profile. Changes here only affect your phone player.</p>
+      ${tvSelect(tv, "jellyfin_profile", "Jellyfin profile", "Choose your profile", profiles, true)}
+      ${refresh}
+      ${tvSelect(tv, "device_id", "Jellyfin device", "Choose the app on your TV", devices, true)}
+      ${warning}
+      ${this._tvError || this._jellyfinProfilesError ? `<p role="alert">${esc(this._tvError || this._jellyfinProfilesError)}</p>` : ""}
+      ${tv.device_id ? tvSelect(tv, "tv_entity", "TV for volume (optional)", "No paired TV", tvs, true) : ""}
+      ${this._renderPhonePlayer(state, tv, name) || "<p>Choose your profile and device for Android media controls. If the device is missing, open Jellyfin on your TV and refresh.</p>"}
+    </fieldset>`;
     return `<fieldset ${state.busy ? "disabled" : ""}><legend>Household TVs &amp; profiles</legend>
       <p>Link a Home Assistant user to their Jellyfin libraries and Continue Watching. A TV is optional.</p>
-      ${tvSelect(state, "member", "Home Assistant user", "Choose a person", members, true)}
+      ${selector}
       ${member && !enabled ? "<p>Enable Jellyfin library above for this person first. Removing library access also removes their profile, TV and personal alerts.</p>" : ""}
       ${enabled ? `${tvSelect(tv, "jellyfin_profile", "Jellyfin profile", "Shared library · all titles", profiles, true)}
         ${this._jellyfinProfilesError ? `<p role="alert">${esc(this._jellyfinProfilesError)}</p>` : ""}
         ${tv.jellyfin_profile ? `<p>Profile ID <code>${esc(tv.jellyfin_profile)}</code></p>` :
           '<p>Without a linked profile, this person can browse the entire shared Jellyfin library.</p>'}
-        <button type="button" class="tv-refresh" data-tv-refresh ${this._tvLoading ? "disabled" : ""}>${this._tvLoading ? "Refreshing…" : "Refresh profiles and devices"}</button>
+        ${refresh}
         ${this._renderPhoneAlerts(state, tv, assigned)}
         ${tvSelect(tv, "device_id", "Jellyfin device (optional)", "No TV access", devices, true)}
         ${this._tvError ? `<p role="alert">${esc(this._tvError)}</p>` : ""}
         ${tv.device_id ? `
-          ${mismatch ? '<p role="alert">This TV is signed in to a different profile. Switch profiles on the TV before playing.</p>' : ""}
+          ${warning}
+          ${this._renderPhonePlayer(state, tv, name)}
           ${tvSelect(tv, "tv_entity", "TV in Home Assistant (optional)", "No paired TV", tvs, true)}
           ${tvSelect({launch}, "launch", "Open Jellyfin", tv.tv_entity ? "Wake TV and open the app manually" : "Open the app manually", launches, true)}
           <p>${tv.wake_automation ? "Choose an automation that turns on this TV and opens Jellyfin. It runs when the app is disconnected." :
@@ -449,15 +494,20 @@ class AkurrEditor extends HTMLElement {
     if (!this._hass?.user?.is_admin || !state?.access?.jellyfin || state.busy ||
         state.entryId !== this._selectedEntry()?.entry_id) return;
     if (field === "member") {
-      state.member = state.accounts.some(user => user.id === value) ? value : "";
+      state.member = value === state.selfId || state.accounts.some(user => user.id === value) ? value : "";
     } else {
       const id = state.member;
-      if (!id || !this._libraryAllowed(state, id)) return;
-      const saved = state.tvs[id] || {};
-      let tv = {...(state.tvChanges.get(id) || saved)};
-      if (field === "device_id") {
+      const self = id === state.selfId;
+      if (!id || (!self && !this._libraryAllowed(state, id))) return;
+      const saved = self ? state.ownPlayer : state.tvs[id] || {};
+      let tv = {...(self ? this._ownTv(state) : state.tvChanges.get(id) || saved)};
+      if (field === "phone_player" && state.selfId && tv.device_id && tv.jellyfin_profile) {
+        if (value === "controls" || value === "details") tv.phone_player = value;
+        else if (!value) delete tv.phone_player;
+        else return;
+      } else if (field === "device_id") {
         if (value !== tv.device_id) {
-          for (const key of ["device_id", "tv_entity", "app_source", "wake_automation"]) delete tv[key];
+          for (const key of ["device_id", "tv_entity", "app_source", "wake_automation", "phone_player"]) delete tv[key];
           if (value) tv.device_id = value;
         }
       } else if (field === "notify_phone" && tv.jellyfin_profile) {
@@ -476,10 +526,11 @@ class AkurrEditor extends HTMLElement {
           delete tv.notify_phone;
           delete tv.notify_for;
         }
-        if (field === "jellyfin_profile" && !value) tv = {};
+        if (field === "jellyfin_profile" && value !== tv.jellyfin_profile) delete tv.phone_player;
+        if (!self && field === "jellyfin_profile" && !value) tv = {};
         if (value) tv[field] = value;
         else delete tv[field];
-        if (field === "tv_entity") {
+        if (!self && field === "tv_entity") {
           delete tv.app_source;
           delete tv.wake_automation;
           const sources = this._tvOptions?.tvs?.find(item => item.id === value)?.sources || [];
@@ -492,6 +543,10 @@ class AkurrEditor extends HTMLElement {
         if (value.startsWith("source:")) tv.app_source = value.slice(7);
         else if (value) tv.wake_automation = value;
       } else return;
+      if (self) {
+        state.ownDraft = tv;
+        if (!tv.phone_player) tv = {};
+      }
       if (Object.keys({...saved, ...tv}).every(key => saved[key] === tv[key])) state.tvChanges.delete(id);
       else state.tvChanges.set(id, tv);
       state.error = null;
@@ -873,7 +928,7 @@ class AkurrEditor extends HTMLElement {
         this._loadTvPlayers();
         this._loadManagerOptions();
       }
-      if (["jellyfin_device_id", "webos_tv_entity", "webos_app_source", "wake_tv_on_play", "theme_mode"].includes(key)) this._render();
+      if (["jellyfin_device_id", "jellyfin_resume_profile", "webos_tv_entity", "webos_app_source", "wake_tv_on_play", "theme_mode"].includes(key)) this._render();
     } else {
       return;
     }

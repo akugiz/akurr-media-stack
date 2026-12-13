@@ -29,4 +29,8 @@ These are checks for the next installation, not claims that live testing has alr
 11. Restart Home Assistant and hard-refresh the browser once. Confirm card resource registration and reconnect behavior.
 12. With test accounts and phones, link two Jellyfin profiles with different library access. Assign personal alerts to each under **Permissions → Household TVs & profiles**. Verify the first scan is silent. Add a movie to one library and an episode to the other. Check the phone, title and episode number. Repeat with the dashboard closed, then restart and check for duplicates. Remove library access and confirm the phone stays off, including for shared imports.
 
+13. Set up [Android media controls](JELLYFIN.md#android-media-controls) for an admin and a member on separate TVs. Pick **Controls only** for one and **Title and poster** for the other. Add each player to its owner's Android app.
+    - Play different videos at the same time. Close the dashboard. Check titles, artwork and progress in the notification shade and on a supported lock screen. Test pause, resume, seeking and paired volume. Only the selected TV should respond.
+    - Try the other person's player and verify the command fails. Switch Jellyfin profiles or stop the movie and check that the old details clear. Restart Home Assistant and check the same assignments. Turn off one player and check that the other TV and both users' library alerts still work.
+
 Record your HA version, qBittorrent version, manager versions and any error text. Remove addresses, keys and private tracker URLs from any logs or screenshots you share.

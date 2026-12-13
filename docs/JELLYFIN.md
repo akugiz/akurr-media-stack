@@ -1,6 +1,6 @@
 # Jellyfin, household profiles and TVs
 
-[Akurr home](../README.md) · [Link a profile](#link-a-household-member) · [Assign a TV](#assign-a-tv) · [Missing TV](#my-tv-is-missing) · [Wake a TV](#wake-the-tv-and-open-jellyfin) · [Watch history](#see-who-is-watching)
+[Akurr home](../README.md) · [Link a profile](#link-a-household-member) · [Assign a TV](#assign-a-tv) · [Android controls](#android-media-controls) · [Missing TV](#my-tv-is-missing) · [Wake a TV](#wake-the-tv-and-open-jellyfin) · [Watch history](#see-who-is-watching)
 
 You can use one dashboard for the whole house. A person can browse their own library and see where they stopped watching even if their TV is off.
 
@@ -63,6 +63,34 @@ Administrators use the TV settings saved on the card. Other members use their ow
 4. In **Edit card → Jellyfin → Continue Watching**, choose the profile you use on that TV. Save the card.
 
 Administrators using this card can see the chosen profile's progress. The admin library remains shared. To check a member's view, sign in with that member's Home Assistant account.
+
+## Android media controls
+
+📱 Pause a movie from your phone while it plays on the TV. You can close the dashboard. Each person picks their own player in the Home Assistant Android app.
+
+**1️⃣ Set up the player once as an admin**
+
+1. Open **Edit card → Permissions → Household TVs & profiles**.
+2. Select your name marked **(you)** or a [household member with Jellyfin access](#link-a-household-member).
+3. Check the **Jellyfin profile** and **Jellyfin device**. Open Jellyfin on the TV and tap **Refresh profiles and devices** if either is missing. For volume, you can also pair the LG or Samsung TV.
+4. Under **Android media controls → Phone player**, choose **Controls only** or **Title and poster**.
+5. Tap **Save permissions**. Repeat for anyone else who wants a player.
+
+> [!IMPORTANT]
+> Only the assigned Home Assistant account can send commands through this player. Anyone with access to the player in Home Assistant can see activity and progress. **Title and poster** also shows what is playing. Use **Controls only** to keep titles and artwork hidden.
+
+**2️⃣ On each person's Android phone**
+
+1. Sign in to the Home Assistant app with that person's account.
+2. Open **Settings → Companion app → Media controls → Add media player**.
+3. Search for **Akurr** and select that person's player, such as **Akurr – Alex TV**. If you named the connection differently, search for that name.
+4. Play a movie or episode on the assigned TV. Swipe down on the phone and try **Pause** and **Play**. The video stays on the TV, even if Android says **This phone**.
+
+You can move through the video when Jellyfin allows it. Episode and volume buttons depend on the TV and phone. For audio tracks, subtitles and power, open the Akurr card.
+
+**Nothing on the lock screen?** Check the [Android media controls](https://companion.home-assistant.io/docs/integrations/android-media-controls/) in the notification shade first. On supported Samsung phones, check **Settings → Lock screen and AOD → Now bar → Media player**. Lock screen options vary by phone.
+
+**Wrong player or no controls?** Make sure the TV is playing a movie or episode under the selected profile. Akurr switches the player off when playback stops or the profile changes. To remove the player, set **Phone player** to **Off** and save. This keeps your library alerts separate.
 
 ## My TV is missing
 
