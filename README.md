@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.55
+    - url: /akurr/akurr-card.js?v=0.1.56
       type: module
 ```
 
@@ -124,10 +124,14 @@ Expand the phone notification to see the movie or series cover when it is availa
 | Sonarr | Activity, series library, missing/unmonitored/upcoming views and manual release search for whole seasons or individual episodes |
 | Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
 | Jellyfin | Movies, TV shows, season and episode browsing, filters, movie category shortcuts, Continue Watching and Play on TV |
-| Torrent.ai | Movie/TV/Animacija feeds, seeder counts, details links, copy title, LT and tracker category filters, send to Radarr/Sonarr |
+| Torrent.ai | Movie/TV/Animacija feeds, Open in Seerr, seeder counts, details links, copy title, LT and tracker category filters, optional exact release grabs |
 | Playback | Current title and device, playback position, cover art, individual audio and video modes, stream bitrate, encoder speed, and recent watch history |
 
-Downloads from the release browser go to **Radarr or Sonarr**, which choose their configured download client and handle imports. First add and monitor the movie or series, for example through Seerr. The manager can reject a release because of monitoring, quality, language or other rules. For animation, choose whether the release belongs to a movie or series.
+In **Torrent.ai → Open in Seerr**, review the matched title, choose a quality profile and root folder, then select **Send request** or **Request more**. For TV, check the seasons before submitting. Akurr preselects only the season in the release name if it is available to request. If the title is unclear, choose a match or edit the search. **Change title** returns to the results. Closing the window keeps your feed filters.
+
+Seerr requests a movie or full seasons. Radarr or Sonarr chooses the file using its settings. The **Lithuanian only** filter applies to the feed. To request Lithuanian audio, choose a profile configured for that language.
+
+For an already monitored title, administrators can choose **Tracker categories & options → Release action → Grab exact release**. This sends the selected release directly to the manager, which may decline it under its monitoring, quality or language rules. For animation, choose Radarr for movies or Sonarr for series. Returning to the tab restores **Open in Seerr**. Installations without Seerr retain direct grabs.
 
 In **Radarr → Library**, open a movie to find **Play on TV** (when available), **Edit movie** and **Find releases** together under the overview. In **Find releases**, sort by seeders or manager order and choose which indexers to show.
 

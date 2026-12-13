@@ -71,25 +71,34 @@ export function mediaStatus(status) {
 export function percent(value) { return Math.max(0,Math.min(100,Number(value)||0)); }
 export function isLithuanian(title) { return /(?:^|[^a-z0-9])(?:\d+x)?(?:lt|ltu|lithuanian|lietuvių)(?=$|[^a-z0-9])/i.test(title); }
 
-const FEED_FORMAT = /[-\s._[(]+(?:\d{3,4}[pi]|4k|uhd|blu[- .]?ray|b[dr]rip|bdr|dvd(?:rip)?|hdrip|hdtv|webrip|web[- .]?dl|remux|[hx][. ]?26[45]|hevc|av1)(?=$|[-\s._([\])])/i;
-const FEED_EPISODE = /[-\s._[(]+(?:s\d{1,2}(?:e\d{1,3})*|\d{1,2}x\d{2,3}|(?:season|episode|ep)[ ._-]*\d{1,3})(?=$|[-\s._([\])])/i;
-const FEED_LANGUAGE = /[-\s._[(]+(?:ltu?|ltsubs|eng?|rus?|pol|pl)(?:[/+_-](?:ltu?|ltsubs|eng?|rus?|pol|pl))*[\s\])]*$/i;
-const FEED_BRACKETED_YEAR = /[-\s._]*(?:\((?:18|19|20)\d{2}\)|\[(?:18|19|20)\d{2}\])$/;
+const FEED_FORMAT = /[-\s._[(]+(?:\d{3,4}[pi]|4k|uhd|blu[- .]?ray|b[dr][- .]?(?:remux|rip)|bdr|dvd(?:rip)?|hdrip|hdtv|web[- .]?(?:rip|dl)|remux|[hx][. ]?26[45]|hevc|av1)(?=$|[-\s._([\])])/i;
+const FEED_EPISODE = /[-\s._[(]+(?:s(\d{1,2})(?:e\d{1,3})*|(\d{1,2})x\d{2,3}|(?:season|sezonas)[ ._-]*(\d{1,2})|(\d{1,2})[ ._-]*sezonas|(?:episode|ep)[ ._-]*\d{1,3})(?=$|[-\s._([\])])/i;
+const FEED_LANGUAGE = /[-\s._[(]+(?:ltu?|ltsubs|eng?|rus?|pol|pl)(?:[-\s./+_]+(?:ltu?|ltsubs|eng?|rus?|pol|pl))*[\s\])]*$/i;
+const FEED_BRACKETED_YEAR = /[-\s._]*[([]((?:18|19|20)\d{2})[)\]]$/;
 const FEED_PLAIN_YEAR = /[-\s._]+((?:18|19|20)\d{2})$/;
 
-export function feedMediaTitle(release, episodic = false) {
+export function feedMediaInfo(release, episodic = false) {
   const title = release.trim();
-  const markers = [title.search(FEED_FORMAT), title.search(FEED_LANGUAGE)];
-  if (episodic) markers.push(title.search(FEED_EPISODE));
+  const episode = episodic && title.match(FEED_EPISODE);
+  const markers = [title.search(FEED_FORMAT), episode ? episode.index : -1];
   const end = Math.min(title.length, ...markers.filter(index => index > 0));
-  const prefix = title.slice(0, end).trimEnd();
-  let name = prefix.replace(FEED_BRACKETED_YEAR, "");
-  if (name === prefix && (end < title.length || !/\s/.test(name))) {
-    const year = name.match(FEED_PLAIN_YEAR);
-    if (year && year.index > 0 && Number(year[1]) <= new Date().getFullYear() + 1) name = name.slice(0, year.index);
+  const prefix = title.slice(0, end).trimEnd().replace(FEED_LANGUAGE, "");
+  let year = prefix.match(FEED_BRACKETED_YEAR);
+  if (!year && (prefix.length < title.length || !/\s/.test(prefix))) {
+    const plain = prefix.match(FEED_PLAIN_YEAR);
+    if (plain && Number(plain[1]) <= new Date().getFullYear() + 1) year = plain;
   }
+  let name = year?.index ? prefix.slice(0, year.index) : prefix;
   if (!/\s/.test(name)) name = name.replaceAll(".", " ");
-  return name.replace(/_+/g, " ").replace(/\s+/g, " ").trim() || title;
+  const season = episode && Number(episode.slice(1).find(Boolean));
+  return {
+    title: name.replace(/_+/g, " ").replace(/\s+/g, " ").trim() || title,
+    year: year?.index ? year[1] : null, season: season || null,
+  };
+}
+
+export function feedMediaTitle(release, episodic = false) {
+  return feedMediaInfo(release, episodic).title;
 }
 
 export async function copyText(root, text) {

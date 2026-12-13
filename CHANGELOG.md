@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.56
+
+- Open a movie or show from **Torrent.ai** in the Seerr request form. Review the title, profile, folder and TV seasons before sending. Use **Change title** to search again without leaving the feed.
+- Keep **Copy title** beside the request button on phones. Administrators can still select **Grab exact release** under **Tracker categories & options** for monitored titles.
+
 ## 0.1.55
 
 - Give **Radarr → Activity → Find another release** the same **Replace…** and **Download separately** choices as Sonarr. Show connected seeders, filter by quality and hide releases already in the movie queue.

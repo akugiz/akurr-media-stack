@@ -1,18 +1,18 @@
-import {styles} from "./styles.js?v=0.1.55";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.55";
-import {PAGES,TRACKER_GROUPS,esc,safeUrl,bytes,age,mediaStatus,percent,isLithuanian,feedMediaTitle,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.55";
-import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.55";
-import {updateLiveView} from "./live-view.js?v=0.1.55";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.55";
-import {canSaveTitle, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.55";
-import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.55";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.55";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.55";
-import "./editor.js?v=0.1.55";
+import {styles} from "./styles.js?v=0.1.56";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.56";
+import {PAGES,esc,bytes,age,mediaStatus,percent,isLithuanian,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.56";
+import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.56";
+import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.56";
+import {updateLiveView} from "./live-view.js?v=0.1.56";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.56";
+import {canSaveTitle, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.56";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.56";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.56";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.56";
+import "./editor.js?v=0.1.56";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
-const CATEGORIES={movies:"Movies",tv:"TV shows",animation:"Animacija"};
 const PLAYBACK_REFRESH_MS = 1000;
 const PLAYBACK_RETRY_MS = 5000;
 const TV_PLAYBACK_REFRESH_MS = 2000;
@@ -60,6 +60,7 @@ export class AkurrCard extends HTMLElement {
     this._explore = null;
     this._requests = null;
     this._feedCategory="movies";this._ltOnly=false;this._trackerIds=new Set();this._animationManager="radarr";
+    this._directFeed = false;
     this._pending=new Set();this._sent=new Set();this._generation=0;this._dialogSeq=0;
     this._playbackPosters = new Map();
     this._loadingPlaybackPosters = new Set();
@@ -74,7 +75,11 @@ export class AkurrCard extends HTMLElement {
     for (const type of ["pointerup", "pointercancel", "focusout"]) {
       this.shadowRoot.addEventListener(type, event => this._clearTvRange(event.target));
     }
-    this.shadowRoot.addEventListener("submit",e=>{e.preventDefault();this._runSearch();});
+    this.shadowRoot.addEventListener("submit", event => {
+      event.preventDefault();
+      if (event.target.hasAttribute("data-feed-search")) return this._searchFeed();
+      this._runSearch();
+    });
     this.shadowRoot.addEventListener("error",e=>{if(e.target instanceof HTMLImageElement)e.target.style.display="none";},true);
     this.shadowRoot.addEventListener("cancel",e=>{e.preventDefault();this._closeDialog();},true);
   }
@@ -194,7 +199,8 @@ export class AkurrCard extends HTMLElement {
     const scrolls=[...this.shadowRoot.querySelectorAll("[data-scroll]")].map(el=>[el.dataset.scroll,el.scrollLeft,el.scrollTop]);
     const previousDialog = this.shadowRoot.querySelector("dialog");
     const switchingLibrary = Boolean(previousDialog?.classList?.contains("library-dialog")) !== (this._dialog?.kind === "library");
-    const dialogScroll = switchingLibrary ? 0 : previousDialog?.scrollTop || 0;
+    const switchingFeed = Boolean(previousDialog?.classList?.contains("feed-search-dialog")) !== (this._dialog?.kind === "feed-search");
+    const dialogScroll = switchingLibrary || switchingFeed ? 0 : previousDialog?.scrollTop || 0;
     const pages = PAGES.filter(item => this._canSeeTab(item.id));
     const page = pages.find(item => item.id === this._page) || pages.find(item => item.id === this._config.default_page) || pages[0];
     if (page?.id !== this._page) {
@@ -202,11 +208,13 @@ export class AkurrCard extends HTMLElement {
       this._libraryQuery = "";
     }
     if (this._page !== "qbittorrent" || !this._manage()) this._torrentSelection = null;
+    if (!this._manage() || !this._canRequestFeed()) this._directFeed = false;
     const canSearch = pages.some(item => item.id === "seerr");
     if (!canSearch && (this._query || this._searching || this._searchData || this._searchError)) this._resetSearch();
     if (!canSearch) this._explore = null;
     if (this._page !== "seerr" || !this._canRequest() || !this._service("seerr")) this._requests = null;
     if (this._dialog && (!this._canSeeTab(this._dialog.kind === "media" ? "seerr" : this._dialog.service) ||
+        ((this._dialog.kind === "feed-search" || this._dialog.feedSearch) && !this._canRequestFeed()) ||
         (this._dialog.kind === "media" && this._dialog.row.request_id && !this._requests) ||
         ((this._dialog.queueId || this._dialog.replacement) && !this._manage()) ||
         (["torrent-delete", "replacement-import", "library-edit"].includes(this._dialog.kind) && !this._manage()) ||
@@ -220,7 +228,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.55</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.56</span></div></div>
       </aside><main class="main" data-page-view="${esc(page.id)}">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head">
@@ -1180,24 +1188,63 @@ export class AkurrCard extends HTMLElement {
     catch(e){if(seq===this._searchSeq)this._searchError=e.message||"Search failed.";}
     finally{if(seq===this._searchSeq){this._searching=false;this._render();}}
   }
-  _feed(){
-    const all=this._serviceData("prowlarr")[this._feedCategory]||[];
-    const rows=all.filter(r=>(!this._ltOnly||isLithuanian(r.title))&&(!this._trackerIds.size||r.tracker_ids?.some(id=>this._trackerIds.has(String(id)))));
-    this._visibleFeed=rows;
-    const selected=[...this._trackerIds];
-    return `<div class="toolbar"><div class="tabs" role="group" aria-label="Release categories">${Object.entries(CATEGORIES).map(([id,label])=>`<button class="tab ${this._feedCategory===id?"active":""}" data-action="feed-category" data-category="${id}">${label}</button>`).join("")}</div><label class="toggle"><input type="checkbox" data-change="lt" ${this._ltOnly?"checked":""}>Lithuanian only</label></div><details class="category-filter" ${this._filterOpen?"open":""}><summary data-action="filter-toggle">Tracker categories · ${selected.length?selected.length+" selected":"All"}</summary><div class="category-options">${Object.entries(TRACKER_GROUPS[this._feedCategory]).map(([group,ids])=>`<div class="category-group"><strong>${group}</strong><div>${Object.entries(ids).map(([id,label])=>`<label class="toggle"><input type="checkbox" data-change="tracker" value="${id}" ${this._trackerIds.has(id)?"checked":""}>${label}</label>`).join("")}</div></div>`).join("")}</div></details>
-    ${this._feedCategory==="animation"?`<label class="field" style="max-width:280px;margin-bottom:16px">Send animation releases to<select data-change="animation-manager"><option value="radarr" ${this._animationManager==="radarr"?"selected":""}>Radarr · movies</option><option value="sonarr" ${this._animationManager==="sonarr"?"selected":""}>Sonarr · series</option></select></label>`:""}<div class="discover-label" style="margin-bottom:13px">${rows.length} releases · Latest 50 per category · Updated every 15 minutes</div><div class="panel">${rows.length?rows.map((r,i)=>{
-      const manager=this._feedCategory==="movies"?"radarr":this._feedCategory==="tv"?"sonarr":this._animationManager,key=`feed:${r.id}`;
-      const link = safeUrl(r.details_url);
-      const title = esc(feedMediaTitle(r.title, this._feedCategory !== "movies"));
-      const grab = this._manage() ? `<button class="button" data-action="feed-grab" data-index="${i}" ${this._pending.has(key)||this._sent.has(key)||!r.id||!this._service(manager)?"disabled":""}>${this._pending.has(key)?"Sending…":this._sent.has(key)?"Sent to "+manager:icon("download")+" "+manager[0].toUpperCase()+manager.slice(1)}</button>` : "";
-      return `<div class="release-row">${poster(r)}<div class="release-content">
-        ${link ? `<a class="release-title" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a>` : `<strong class="release-title">${esc(r.title)}</strong>`}
-        <div class="release-details"><span>${esc(age(r.published))}</span><span>${esc(bytes(r.size))}</span><span class="seeders">↑ ${r.seeders??"—"} seeders</span>${isLithuanian(r.title)?'<span class="tag good">LT</span>':""}</div>
-      </div><div class="release-action feed-actions">${grab}
-        <button type="button" class="button" data-action="feed-copy-title" data-title="${title}" aria-label="Copy title for ${title}">${icon("copy")} Copy title</button>
-      </div></div>`;
-    }).join(""):empty("No matching releases","Try another category or language filter.","spark")}</div><p class="discover-label" style="margin-top:15px">Add and monitor the title in Radarr or Sonarr before grabbing its release.</p>`;
+  _canRequestFeed() {
+    return this._page === "prowlarr" && this._canSeeTab("prowlarr") && Boolean(this._service("prowlarr")) &&
+      this._canSeeTab("seerr") && Boolean(this._service("seerr")) && this._canRequest();
+  }
+  _canGrabFeed() {
+    return this._page === "prowlarr" && this._canSeeTab("prowlarr") && this._manage() &&
+      (!this._service("seerr") || (this._directFeed && this._canRequestFeed()));
+  }
+  _feed() {
+    const category = this._feedCategory;
+    const all = this._serviceData("prowlarr")[category] || [];
+    this._visibleFeed = all.filter(row => (!this._ltOnly || isLithuanian(row.title)) &&
+      (!this._trackerIds.size || row.tracker_ids?.some(id => this._trackerIds.has(String(id)))));
+    const manager = feedManager(category, this._animationManager);
+    const canRequest = this._canRequestFeed();
+    return renderFeed(this._visibleFeed, {
+      category, manager, ltOnly: this._ltOnly, trackerIds: this._trackerIds, filterOpen: this._filterOpen,
+      canRequest, connected: this._service("seerr")?.connected, canSwitch: canRequest && this._manage(),
+      direct: this._canGrabFeed(), managerConnected: this._service(manager)?.connected, pending: this._pending, sent: this._sent,
+    });
+  }
+  _openFeedTitle(index) {
+    const row = this._visibleFeed?.[index];
+    if (!row || this._dialog || !this._canRequestFeed() || this._directFeed || !this._service("seerr").connected) return;
+    const category = this._feedCategory;
+    const {title, year, season} = feedMediaInfo(row.title, category !== "movies");
+    const mediaType = category === "movies" ? "movie" : category === "tv" || season ? "tv" : null;
+    this._dialog = {kind: "feed-search", service: "seerr", release: row.title, mediaType, query: title.slice(0, 200), year, season};
+    return this._searchFeed(1, true);
+  }
+  async _searchFeed(page = 1, initial = false) {
+    const d = this._dialog;
+    if (d?.kind !== "feed-search" || d.loading || !this._canRequestFeed() || !this._service("seerr").connected ||
+        !Number.isInteger(page) || page < 1 || page > (d.pages || 1)) return;
+    const query = d.query.trim();
+    const seq = ++this._dialogSeq;
+    const generation = this._generation;
+    Object.assign(d, {loading: query.length >= 2, rows: null, error: null, page});
+    this._render({live: true});
+    const modal = this.shadowRoot.querySelector("dialog");
+    if (modal) modal.scrollTop = 0;
+    if (!d.loading) return;
+    const current = () => this._dialog === d && this._dialogSeq === seq && this._generation === generation && this._canRequestFeed();
+    try {
+      const data = await this._ws("data", {kind: "search", query, page});
+      if (!current()) return;
+      d.pages = Math.min(500, Math.max(page, Number(data.total_pages) || 1));
+      d.rows = data.results.filter(row => row?.id && ["movie", "tv"].includes(row.media_type) &&
+        (!d.mediaType || row.media_type === d.mediaType));
+    } catch (error) {
+      if (!current()) return;
+      d.error = error.message || "Could not search Seerr. Please try again.";
+    }
+    d.loading = false;
+    const match = initial && d.rows && matchFeedTitle(d);
+    if (match && this._service("seerr").connected) return this._openMedia(match, false, d);
+    this._render({live: true});
   }
   async _copyFeedTitle(title) {
     if (!title) return;
@@ -1208,6 +1255,7 @@ export class AkurrCard extends HTMLElement {
     const d=this._dialog;
     const torrentDelete = d.kind === "torrent-delete";
     const title = torrentDelete ? (d.rows.length === 1 ? "Delete torrent" : `Delete ${d.rows.length} torrents`) :
+      d.kind === "feed-search" ? "Find in Seerr" :
       d.kind === "jellyfin-movie" ? "Jellyfin movie" : d.kind === "jellyfin-show" ? "Jellyfin series" :
       d.kind === "jellyfin-resume" ? "Continue Watching" : d.seasonPicker ? "Select seasons" : d.kind === "media" ? "A closer look" :
       d.kind === "library-edit" ? (d.service === "sonarr" ? "Edit series" : "Edit movie") :
@@ -1226,6 +1274,7 @@ export class AkurrCard extends HTMLElement {
         break;
       }
       case "media": body = this._mediaDialog(d); break;
+      case "feed-search": body = renderFeedSearch(d, this._service("seerr")?.connected, row => this._discoverStatus(row)); break;
       case "library": body = this._libraryDialog(d); break;
       case "library-edit": body = renderTitleEditor(d); break;
       case "torrent-delete": body = this._torrentDeleteDialog(d, title); break;
@@ -1235,6 +1284,7 @@ export class AkurrCard extends HTMLElement {
     }
     const attributes = torrentDelete ? ' class="torrent-delete-dialog" aria-describedby="torrent-delete-note"'
       : d.kind === "library-edit" ? ' class="title-edit-dialog"'
+      : d.kind === "feed-search" ? ' class="feed-search-dialog"'
       : d.kind === "library" ? ' class="library-dialog"' : "";
     return `<dialog aria-labelledby="dialog-title"${attributes}>
       <header class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="icon-button" data-action="close-dialog"
@@ -1277,9 +1327,15 @@ export class AkurrCard extends HTMLElement {
   _mediaDialog(d) {
     const status = this._discoverStatus(d.row, d.is4k);
     if (d.seasonPicker && this._canRequest()) return renderSeerrRequest(d, status);
-    return `${renderDiscoverDetails(d, status)}
+    const fromFeed = d.feedSearch ? `<div class="feed-review">
+      <button type="button" class="back-button" data-action="feed-back" ${d.sending ? "disabled" : ""}>← Change title</button>
+      <span>${d.row.media_type === "tv" ? "Seerr requests full seasons. Sonarr chooses the release." :
+        "Seerr requests the movie. Radarr chooses the release."}</span>
+    </div>` : "";
+    const offline = d.feedSearch && !this._service("seerr")?.connected;
+    return `${fromFeed}${renderDiscoverDetails(d, status)}
       ${this._tvMovieId(d) ? this._jellyfinMoviePlayback(d) : ""}
-      ${this._canRequest() ? renderSeerrRequest(d, status) :
+      ${offline ? '<p class="inline-error" role="alert">Seerr is offline. Try again when it reconnects.</p>' : this._canRequest() ? renderSeerrRequest(d, status) :
         '<p class="discover-label" style="margin-top:22px">Ask an administrator to add you to Akurr\'s allowed requesters to send requests.</p>'}`;
   }
   _libraryDialog(d) {
@@ -1334,14 +1390,15 @@ export class AkurrCard extends HTMLElement {
       .filter(n => Number.isInteger(n) && n > 0 && !submitted?.has(n)).sort((a, b) => a - b);
     dialog.options = {...options, seasons};
     const {more} = seerrRequestState(dialog, this._discoverStatus(dialog.row, dialog.is4k));
-    dialog.seasons = new Set(more ? seasons.slice(0, 1) : seasons);
+    dialog.seasons = new Set(dialog.feedSearch ? seasons.filter(number => number === dialog.feedSearch.season)
+      : more ? seasons.slice(0, 1) : seasons);
     dialog.profile = profile ? String(profile.id) : "";
     dialog.folder = options.folders?.includes(root) ? root : "";
   }
-  async _openMedia(row, seasonPicker = false){
+  async _openMedia(row, seasonPicker = false, feedSearch = null){
     if (!this._canSeeTab("seerr")) return;
     ++this._dialogSeq;
-    const dialog = {kind: "media", row, is4k: Boolean(row.is_4k), seasonPicker,
+    const dialog = {kind: "media", row, is4k: Boolean(row.is_4k), seasonPicker, feedSearch,
       detailsLoading: !seasonPicker, ratingsLoading: !seasonPicker, seasons: new Set()};
     // A just-submitted request can be visible in the list before the series metadata catches up.
     if (row.request_id && row.media_type === "tv") {
@@ -1386,10 +1443,11 @@ export class AkurrCard extends HTMLElement {
   }
   _closeDialog() {
     const torrentDelete = this._dialog?.kind === "torrent-delete";
+    const fromFeed = this._dialog?.kind === "feed-search" || Boolean(this._dialog?.feedSearch);
     if ((torrentDelete && this._dialog.deleting) || this._dialog?.saving) return;
     this._dialogSeq++;
     this._dialog = null;
-    this._render({live: torrentDelete});
+    this._render({live: torrentDelete || fromFeed});
   }
   async _loadOptions4k(checked) {
     const d = this._dialog;
@@ -1414,6 +1472,7 @@ export class AkurrCard extends HTMLElement {
   async _sendRequest() {
     const d = this._dialog;
     if (d?.kind !== "media" || !d.options || !this._canRequest()) return;
+    if (d.feedSearch && (!this._canRequestFeed() || !this._service("seerr").connected)) return;
     const {tv, selected, disabled} = seerrRequestState(d, this._discoverStatus(d.row, d.is4k));
     if (disabled) return;
     const payload = {action: "request", media_type: d.row.media_type, media_id: d.row.id, is_4k: d.is4k};
@@ -2026,9 +2085,22 @@ export class AkurrCard extends HTMLElement {
     else if(a==="feed-category"){this._feedCategory=el.dataset.category;this._trackerIds.clear();this._render();}
     else if(a==="filter-toggle")this._filterOpen=!this._filterOpen;
     else if(a==="feed-copy-title")return this._copyFeedTitle(el.dataset.title);
-    else if(a==="feed-grab"){
-      const row=this._visibleFeed[Number(el.dataset.index)],service=this._feedCategory==="movies"?"radarr":this._feedCategory==="tv"?"sonarr":this._animationManager;
-      if(row)this._action(`feed:${row.id}`,{action:"feed_grab",category:this._feedCategory,release_id:row.id,service},`Release sent to ${service}.`);
+    else if (a === "feed-seerr") return this._openFeedTitle(Number(el.dataset.index));
+    else if (a === "feed-page") return this._searchFeed(Number(el.dataset.page));
+    else if (a === "feed-match" && this._dialog?.kind === "feed-search" && this._canRequestFeed() && this._service("seerr").connected) {
+      const row = this._dialog.rows?.[Number(el.dataset.index)];
+      if (row) return this._openMedia(row, false, this._dialog);
+    }
+    else if (a === "feed-back" && this._dialog?.feedSearch && !this._dialog.sending) {
+      ++this._dialogSeq;
+      this._dialog = this._dialog.feedSearch;
+      this._render({live: true});
+    }
+    else if (a === "feed-grab" && this._canGrabFeed()) {
+      const row = this._visibleFeed?.[Number(el.dataset.index)];
+      const service = feedManager(this._feedCategory, this._animationManager);
+      if (row?.id && this._service(service)?.connected) return this._action(`feed:${row.id}`,
+        {action: "feed_grab", category: this._feedCategory, release_id: row.id, service}, `Release sent to ${service}.`);
     }
     else if(a==="close-dialog")this._closeDialog();
     else if (a === "send-request") return this._sendRequest();
@@ -2095,6 +2167,10 @@ export class AkurrCard extends HTMLElement {
     if(type==="query"){
       this._setQuery(el.value);clearTimeout(this._searchTimer);
       if(this._page==="seerr")this._searchTimer=setTimeout(()=>this._runSearch(1,true),450);
+    } else if (type === "feed-query" && this._dialog?.kind === "feed-search") {
+      ++this._dialogSeq;
+      Object.assign(this._dialog, {query: el.value, loading: false, error: null, rows: null, pages: 1});
+      this._render({live: true});
     }else if(type==="jellyfin-query"){
       const state = this._jellyfinLibrary;
       state.query = el.value;
@@ -2128,6 +2204,10 @@ export class AkurrCard extends HTMLElement {
     if(type==="entry"){this._chosenEntry=el.value;this._connect();}
     else if(type==="lt"){this._ltOnly=el.checked;this._render();}
     else if(type==="tracker"){el.checked?this._trackerIds.add(el.value):this._trackerIds.delete(el.value);this._render();}
+    else if (type === "feed-mode" && this._manage() && this._canRequestFeed()) {
+      this._directFeed = el.value === "direct";
+      this._render({live: true});
+    }
     else if(type==="animation-manager"){this._animationManager=el.value;this._render();}
     else if (type === "select-torrent" && this._torrentSelection && this._manage() && el.dataset.hash) {
       if (el.checked) this._torrentSelection.add(el.dataset.hash);

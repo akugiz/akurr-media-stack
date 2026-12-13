@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {esc,safeUrl,bytes,eta,percent,isLithuanian,feedMediaTitle,copyText,mediaStatus,PAGES} from "../custom_components/akurr/frontend/helpers.js";
+import {esc,safeUrl,bytes,eta,percent,isLithuanian,feedMediaTitle,feedMediaInfo,copyText,mediaStatus,PAGES} from "../custom_components/akurr/frontend/helpers.js";
 import {releaseIndexers, renderReleases, visibleReleases} from "../custom_components/akurr/frontend/library-dialogs.js";
 import {filterLibraryRows} from "../custom_components/akurr/frontend/library-filters.js";
 import {ratingProviderLinks} from "../custom_components/akurr/frontend/rating-providers.js";
@@ -47,6 +47,8 @@ test("Torrent.ai copy titles remove release details and preserve meaningful titl
   for (const [release, title, episodic] of [
     ["Back to the Future (1985) BDRip 1080p", "Back to the Future"],
     ["Before We Go (2014) LT/EN", "Before We Go"],
+    ["Spider-Man: Brand New Day (2026) BD-Remux 1080p LT/RU/EN - LTSubs", "Spider-Man: Brand New Day"],
+    ["The Dog Stars (2026) LT/RU/EN - LTSubs", "The Dog Stars"],
     ["The AI Doc: Or How I Became an Apocaloptimist (2026) WEB-DL 2160p LT/EN", "The AI Doc: Or How I Became an Apocaloptimist"],
     ["2001: A Space Odyssey (1968) BluRay 2160p", "2001: A Space Odyssey"],
     ["Blade Runner 2049 (2017) 1080p", "Blade Runner 2049"],
@@ -57,6 +59,10 @@ test("Torrent.ai copy titles remove release details and preserve meaningful titl
     ["Time [2021] Season 1 1080p", "Time", true],
     ["Star Wars: Episode 1 (1999) 1080p", "Star Wars: Episode 1"],
   ]) assert.equal(feedMediaTitle(release, episodic), title);
+  assert.deepEqual(feedMediaInfo("Modern.Family.2009.S02E03.WEB-DL.1080p.LT", true),
+    {title: "Modern Family", year: "2009", season: 2});
+  assert.deepEqual(feedMediaInfo("Simpsonai (1989) 2 sezonas LT/EN", true),
+    {title: "Simpsonai", year: "1989", season: 2});
 });
 
 test("selection-based clipboard copy works on a local dashboard and restores focus", async () => {
@@ -1291,6 +1297,7 @@ test("the production card hides write controls for viewers",async()=>{
     assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="toggle-torrent-selection"/);
     card._nav("radarr");assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="find-queue-releases"/);
     card._nav("prowlarr");assert.equal(card.shadowRoot.innerHTML.includes('data-action="feed-grab"'),false);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="feed-seerr"|data-change="feed-mode"/);
     assert.match(card.shadowRoot.innerHTML, /data-action="feed-copy-title" data-title="Dune: Part Two"/);
   }finally{card.disconnectedCallback();}
 });
@@ -1431,6 +1438,229 @@ test("Copy title writes the release's clean name and confirms success", async ()
     await card._click({target: {closest: () => ({dataset: {action: "feed-copy-title", title: text}})}});
     assert.deepEqual(copied, ["Dune: Part Two"]);
     assert.match(card.shadowRoot.innerHTML, /Title copied\./);
+  } finally { card.disconnectedCallback(); }
+});
+
+function feedClick(card, action, data = {}) {
+  return card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+}
+
+test("Torrent.ai opens the right Seerr movie and sends only the reviewed request", async () => {
+  const card = await connectedCard();
+  const calls = [];
+  const callWS = card._hass.callWS;
+  const movie = {id: 42, title: "The Dog Stars", year: "2026", media_type: "movie"};
+  card._hass.callWS = async msg => {
+    calls.push(msg);
+    if (msg.kind === "search") return {results: [
+      {...movie, id: 21, year: "1987"}, {...movie, id: 99, media_type: "tv"}, movie,
+    ]};
+    if (msg.action) return {ok: true};
+    return callWS(msg);
+  };
+  try {
+    card._hass.setRole("requester");
+    card._serviceData("prowlarr").movies = [
+      {title: "Other 1080p EN"},
+      {id: "a".repeat(64), title: "The Dog Stars (2026) BD-Remux 1080p LT/RU/EN - LTSubs", tracker_ids: [74]},
+    ];
+    card._nav("prowlarr");
+    card._change({target: {dataset: {change: "lt"}, checked: true}});
+    card._change({target: {dataset: {change: "tracker"}, value: "74", checked: true}});
+    assert.match(card._feed(), /Open in Seerr/);
+    assert.doesNotMatch(card._feed(), /feed-grab|feed-mode|Other 1080p/);
+    assert.equal(calls.length, 0);
+    await feedClick(card, "feed-seerr", {index: "0"});
+    assert.deepEqual(calls[0], {type: "akurr/data", entry_id: "akurr-demo", kind: "search", query: "The Dog Stars", page: 1});
+    assert.equal(card._dialog.kind, "media");
+    assert.equal(card._dialog.row.id, 42);
+    assert.match(card._renderDialog(), /Radarr chooses the release/);
+    assert.match(card._renderDialog(), /Quality profile/);
+    card._change({target: {dataset: {change: "profile"}, value: "2"}});
+    card._change({target: {dataset: {change: "folder"}, value: "/data/media/movies"}});
+    assert.equal(calls.some(msg => msg.action), false);
+    await feedClick(card, "send-request");
+    await feedClick(card, "send-request");
+    assert.deepEqual(calls.filter(msg => msg.action), [{type: "akurr/action", entry_id: "akurr-demo", action: "request",
+      media_type: "movie", media_id: 42, is_4k: false, profile_id: 2, root_folder: "/data/media/movies", server_id: 0}]);
+    card._closeDialog();
+    assert.equal(card._page, "prowlarr");
+    assert.ok(card._ltOnly && card._trackerIds.has("74"));
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Torrent.ai TV and animation preselect only an available season, including after a 4K switch", async () => {
+  const card = await connectedCard();
+  const writes = [];
+  const callWS = card._hass.callWS;
+  card._hass.callWS = async message => {
+    if (message.action) { writes.push(message); return {ok: true}; }
+    return callWS(message);
+  };
+  try {
+    const data = card._serviceData("prowlarr");
+    data.tv = [{title: "Modern.Family.S02E03.WEB-DL.1080p.LT"}];
+    data.animation = [{title: "The Simpsons 2x03 BDRip"}, {title: "The Simpsons S09E03 1080p"}, ...data.animation];
+    card._nav("prowlarr");
+    feedClick(card, "feed-category", {category: "tv"});
+    await feedClick(card, "feed-seerr", {index: 0});
+    assert.equal(card._dialog.row.id, 1421);
+    assert.deepEqual([...card._dialog.seasons], [2]);
+    assert.match(card._renderDialog(), /full seasons/);
+    await card._loadOptions4k(true);
+    assert.deepEqual([...card._dialog.seasons], [2]);
+    await card._sendRequest();
+    assert.deepEqual(writes.map(m => [m.action, m.media_type, m.media_id, m.seasons, m.is_4k]),
+      [["request", "tv", 1421, [2], true]]);
+    card._closeDialog();
+    feedClick(card, "feed-category", {category: "animation"});
+    await feedClick(card, "feed-seerr", {index: 0});
+    assert.equal(card._dialog.row.media_type, "tv");
+    assert.deepEqual([...card._dialog.seasons], [2]);
+    card._closeDialog();
+    await feedClick(card, "feed-seerr", {index: 1});
+    assert.equal(card._dialog.seasons.size, 0);
+    await card._sendRequest();
+    assert.equal(writes.length, 1);
+    card._closeDialog();
+    await feedClick(card, "feed-seerr", {index: 2});
+    assert.equal(card._dialog.row.media_type, "movie");
+    assert.equal(card._dialog.row.title, "The Wild Robot");
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Torrent.ai handles duplicate titles, search errors, manual matches and blocked Seerr requests", async () => {
+  const card = await connectedCard();
+  const calls = [];
+  const callWS = card._hass.callWS;
+  const result = {media_type: "movie", title: "Film", id: 47, year: "2025"};
+  card._hass.callWS = async msg => {
+    calls.push(msg);
+    if (msg.kind !== "search") return callWS(msg);
+    if (msg.query === "Film") return {results: [result, {...result, id: 48}]};
+    if (msg.query === "retry") throw Error("Try once more");
+    return {results: msg.page === 1 ? [] : [{...result, title: 'Film & <script>', media_status: 5}], total_pages: 2};
+  };
+  try {
+    card._serviceData("prowlarr").movies = [{title: "Film (2025) BDRip"}];
+    card._nav("prowlarr");
+    await feedClick(card, "feed-seerr", {index: 0});
+    assert.equal(card._dialog.kind, "feed-search");
+    assert.equal(card._dialog.rows.length, 2);
+    const changeQuery = value => card._input({target: {dataset: {input: "feed-query"}, value}});
+    changeQuery("retry");
+    await card._searchFeed();
+    assert.match(card._renderDialog(), /Try once more/);
+    changeQuery('Other "name"');
+    await card._searchFeed();
+    assert.match(card._renderDialog(), /No matches/);
+    assert.match(card._renderDialog(), /Other &quot;name&quot;/);
+    await feedClick(card, "feed-page", {page: "2"});
+    assert.match(card._renderDialog(), /Film &amp; &lt;script&gt;/);
+    await feedClick(card, "feed-match", {index: "0"});
+    assert.equal(card._dialog.row.id, 47);
+    assert.match(card._renderDialog(), /data-action="send-request" disabled>Downloaded/);
+    await card._sendRequest();
+    feedClick(card, "feed-back");
+    assert.equal(card._dialog.kind, "feed-search");
+    assert.equal(card._dialog.page, 2);
+    assert.equal(card._query, "");
+    assert.equal(calls.some(msg => msg.action), false);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Torrent.ai ignores late Seerr results and does not fall back to a grab when offline or hidden", async () => {
+  const card = await connectedCard();
+  const calls = [];
+  const pending = Promise.withResolvers();
+  card._hass.callWS = msg => { calls.push(msg); return pending.promise; };
+  try {
+    card._nav("prowlarr");
+    const lookup = feedClick(card, "feed-seerr", {index: 0});
+    card._closeDialog();
+    pending.resolve({results: [{media_type: "movie", title: "Dune: Part Two", year: "2024", id: 693134}]});
+    await lookup;
+    assert.equal(card._dialog, null);
+    card._service("seerr").connected = false;
+    assert.match(card._feed(), /Seerr is offline/);
+    assert.doesNotMatch(card._feed(), /data-action="feed-grab"/);
+    await feedClick(card, "feed-seerr", {index: 0});
+    await feedClick(card, "feed-grab", {index: 0});
+    card._service("seerr").connected = true;
+    card.setConfig({tab_visibility: {seerr: {mode: "hidden"}}});
+    assert.doesNotMatch(card._feed(), /data-action="feed-seerr"/);
+    await feedClick(card, "feed-seerr", {index: 0});
+    card._hass.setRole("viewer");
+    await feedClick(card, "feed-grab", {index: 0});
+    assert.equal(calls.length, 1);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Torrent.ai keeps exact grabs separate for admins and resets to Seerr on return", async () => {
+  const card = await connectedCard();
+  const calls = [];
+  card._hass.callWS = async msg => { calls.push(msg); };
+  try {
+    card._nav("prowlarr");
+    assert.match(card._feed(), /data-action="feed-seerr"/);
+    assert.doesNotMatch(card._feed(), /data-action="feed-grab"/);
+    card._change({target: {dataset: {change: "feed-mode"}, value: "direct"}});
+    assert.match(card._feed(), /data-action="feed-grab"/);
+    await feedClick(card, "feed-grab", {index: 0});
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].action, "feed_grab");
+    assert.equal(calls[0].service, "radarr");
+    assert.equal(calls[0].release_id, card._visibleFeed[0].id);
+    card._nav("overview");
+    card._nav("prowlarr");
+    assert.match(card._feed(), /data-action="feed-seerr"/);
+    delete card._data.services.seerr;
+    assert.match(card._feed(), /data-action="feed-grab"/);
+    assert.doesNotMatch(card._feed(), /data-action="feed-seerr"/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Torrent.ai layout keeps Open in Seerr, Copy title and the picker usable at phone and desktop widths", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const card = await connectedCard();
+  try {
+    const title = "Spider-Man: Brand New Day (2026) BD-Remux 1080p LT/RU/EN - LTSubs";
+    card._serviceData("prowlarr").movies = [{title, seeders: 100, size: 2 ** 34}];
+    card._hass.callWS = async () => ({results: [{id: 42, media_type: "movie", title: "LongTitle".repeat(12), year: "2020"}], total_pages: 2});
+    card._nav("prowlarr");
+    const feed = card._feed();
+    await card._openFeedTitle(0);
+    const html = `<style>${styles}</style><main class="main">${feed}</main>${card._renderDialog()}`;
+    const page = `<!doctype html><meta charset="utf-8"><div id="host"></div><script>
+      const host = document.getElementById("host");
+      const root = host.attachShadow({mode: "open"});
+      root.innerHTML = ${JSON.stringify(html)};
+      const dialog = root.querySelector("dialog");
+      dialog.style.width = "95%";
+      dialog.showModal();
+      const results = [280, 320, 360, 390, 540, 760, 1100].map(width => {
+        host.style.width = width + "px";
+        dialog.style.width = Math.min(780, width - 18) + "px";
+        const buttons = [...root.querySelectorAll(".feed-actions button,.feed-match,.feed-search button,.feed-pages button")];
+        const layout = [...root.querySelectorAll(".feed-release,.feed-actions,.feed-search,.feed-match,.feed-pages,.dialog-body")];
+        const release = root.querySelector(".release-content").getBoundingClientRect();
+        const action = root.querySelector('[data-action="feed-seerr"]').getBoundingClientRect();
+        return {width, fits: layout.length === 6 && layout.every(el => el.scrollWidth <= el.clientWidth + 1),
+          touches: buttons.length === 6 && buttons.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1),
+          aligned: width <= 760 ? action.top > release.bottom : action.left > release.right};
+      });
+      dialog.close();
+      document.body.textContent = JSON.stringify(results);
+    </script>`;
+    const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+      `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+    const results = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
+    assert.equal(results?.length, 7);
+    assert.deepEqual(results.filter(item => !item.fits || !item.touches || !item.aligned), []);
   } finally { card.disconnectedCallback(); }
 });
 
