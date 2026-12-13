@@ -19,7 +19,7 @@ The menu moves from the side to the bottom when the card is narrow. Use the firs
 | [Radarr](docs/DOWNLOADS.md#find-a-movie-or-series) | Movies | Manage movies, check files and find another version. |
 | [Sonarr](docs/DOWNLOADS.md#find-a-movie-or-series) | TV | Manage shows, seasons and episodes. |
 | [Seerr](docs/REQUESTS.md) | Discover | Find a title, watch a trailer or request another season. |
-| [Jellyfin](docs/JELLYFIN.md) | Library | Browse your library, resume a show, control your TV or [switch audio tracks](docs/JELLYFIN.md#change-the-language-while-watching). |
+| [Jellyfin](docs/JELLYFIN.md) | Library | Browse your library, resume a show, control your TV or [change audio and subtitles](docs/JELLYFIN.md#change-the-language-while-watching). |
 | [Torrent.ai](docs/REQUESTS.md#open-a-release-in-seerr) | Releases | Check new releases from Prowlarr and open a title in Seerr. |
 | [Playback](docs/JELLYFIN.md#see-who-is-watching) | Playback | See live streams and watch history from Jellystat. |
 

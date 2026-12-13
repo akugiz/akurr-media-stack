@@ -24,7 +24,7 @@ const demoJellyfinMovies = movies.map((movie, index) => {
   const audio = index === 2 ? ["Lithuanian", "English"] : index === 0 ? ["English", "Lithuanian"] : ["English"];
   const file = {
     name: "1080p Blu-ray", size: [6.5, 9.2, 4.7, 7.1, 8.3, 10.4, 8.7, 6.2][index] * 1024 ** 3,
-    container: "mkv", bitrate: 8_000_000, video, audio, subtitles: ["English"],
+    container: "mkv", bitrate: 8_000_000, video, audio, subtitles: ["English", "Lithuanian"],
   };
   const files = index === 0 ? [file, {
     ...file, name: "4K Blu-ray", size: 24 * 1024 ** 3, bitrate: 22_000_000,
@@ -87,7 +87,7 @@ function demoJellyfinEpisodes(show, season) {
     title, media_type: "tv", series: show.title, series_id: show.id, season_number: season.number, episode_number: index + 1,
     poster: show.poster, files: [{
       name: "WEB-1080p", size: (index + 2) * 1024 ** 3, container: "mkv", bitrate: 6_000_000,
-      video: {codec: "hevc", width: 1920, height: 1080}, audio: ["English", "Lithuanian"], subtitles: ["English"],
+      video: {codec: "hevc", width: 1920, height: 1080}, audio: ["English", "Lithuanian"], subtitles: ["English", "Lithuanian"],
     }],
   }));
 }
@@ -149,10 +149,15 @@ function demoSonarrReleases(message) {
   return season > 0 ? [single, pack] : [single];
 }
 
-function demoTvAudio(item) {
-  const languages = item.files?.[0]?.audio || [];
-  if (languages.length < 2) return {};
+function demoTvTracks(item) {
+  const {audio = [], subtitles = []} = item.files?.[0] || {};
+  const captions = subtitles.length ? {
+    subtitle_index: -1, subtitle_revision: item.id.padStart(64, "f"),
+    subtitle_tracks: subtitles.map((label, i) => ({index: 4 + i * 3, label})),
+  } : {};
+  if (audio.length < 2) return {...captions, audio_label: audio[0]};
   return {
+    ...captions,
     audio_index: 1, audio_revision: item.id.padStart(64, "0"),
     audio_tracks: [
       {index: 1, label: "English · AC3 · 5.1"},
@@ -275,7 +280,7 @@ export function createDemoHass(){
       ...sample, id: "demo-tv-session", item_id: item.id, title: item.series || item.title, series_id: item.series_id,
       poster: item.poster, poster_id: item.poster_id || item.series_id || item.id,
       episode: item.series ? item.title : null, device: "Living room TV", user: "Erin", client: "Jellyfin for webOS",
-      ...demoTvAudio(item),
+      ...demoTvTracks(item),
       duration: (item.minutes || 47) * 60, position, paused: false, can_seek: true,
     };
     tvUpdated = Date.now();
@@ -550,6 +555,14 @@ export function createDemoHass(){
         if (message.action === "tv_playback_control") {
           if (message.device_id !== "demo-tv" || !tvPlayback || tvPlayback.id !== message.playback_session ||
               tvPlayback.item_id !== message.jellyfin_item) throw new Error("The TV session has changed.");
+          if (message.playback_control === "set_subtitle") {
+            if (!tvPlayback.subtitle_revision || message.subtitle_revision !== tvPlayback.subtitle_revision ||
+                (message.subtitle_index !== -1 && !tvPlayback.subtitle_tracks.some(track => track.index === message.subtitle_index))) {
+              throw new Error("Choose an available subtitle track.");
+            }
+            tvPlayback.subtitle_index = message.subtitle_index;
+            return {ok: true};
+          }
           if (message.playback_control === "set_audio") {
             if (!tvPlayback.audio_revision || message.audio_revision !== tvPlayback.audio_revision ||
                 !tvPlayback.audio_tracks.some(track => track.index === message.audio_index)) {

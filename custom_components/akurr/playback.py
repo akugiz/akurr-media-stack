@@ -10,6 +10,7 @@ from uuid import UUID
 
 HISTORY_LIMIT = 15
 TICKS_PER_SECOND = 10_000_000
+TRACK_COMMANDS = {"audio": "SetAudioStreamIndex", "subtitle": "SetSubtitleStreamIndex"}
 
 
 def _text(value):
@@ -93,8 +94,8 @@ def _title_and_episode(title, series, season, episode):
     return title or "Unknown title", None
 
 
-def _audio_label(track):
-    """Prefer the same title that Jellyfin shows in its audio menu."""
+def _track_label(track):
+    """Prefer the title from Jellyfin's track menu."""
     if title := _text(track.get("DisplayTitle")):
         return title
     language = _text(track.get("DisplayLanguage")) or _text(track.get("LocalizedLanguage")) or _text(track.get("Language"))
@@ -104,11 +105,15 @@ def _audio_label(track):
     channels = _text(track.get("ChannelLayout"))
     if not channels and type(track.get("Channels")) is int:
         channels = f'{track["Channels"]} ch'
-    parts = (language, _text(track.get("Title")), codec, channels)
+    parts = [language, _text(track.get("Title")), codec, channels]
+    if track.get("Type") == "Subtitle":
+        for flag, label in (("IsForced", "Forced"), ("IsHearingImpaired", "SDH"), ("IsExternal", "External")):
+            if track.get(flag) is True:
+                parts.append(label)
     return " · ".join(dict.fromkeys(part for part in parts if part)) or f'Track {track["Index"]}'
 
 
-def _audio_options(row, tracks, index, source_id):
+def _track_options(row, kind, tracks, index, source_id):
     """Return only TV controls, without file paths or raw media source data."""
     choices = {}
     for track in tracks:
@@ -117,8 +122,9 @@ def _audio_options(row, tracks, index, source_id):
             continue
         if key in choices:
             return {}  # The app could not distinguish these streams.
-        choices[key] = _audio_label(track)
-    if len(choices) < 2:
+        choices[key] = _track_label(track)
+    # Even a single subtitle stream can be switched on and off.
+    if not choices or (kind == "audio" and len(choices) < 2):
         return {}
     commands = row.get("SupportedCommands")
     if commands is None and isinstance(row.get("Capabilities"), dict):
@@ -126,13 +132,18 @@ def _audio_options(row, tracks, index, source_id):
     # A session can stay open while the TV changes versions of the same movie.
     # Bind choices to this source and profile, independently of the current selection.
     revision = None
-    if isinstance(commands, list) and "SetAudioStreamIndex" in commands:
+    if isinstance(commands, list) and TRACK_COMMANDS[kind] in commands:
         identity = [row.get("Id"), row.get("UserId"), row["NowPlayingItem"].get("Id"), source_id, choices]
+        if kind == "subtitle":
+            identity.append(kind)
         revision = sha256(json.dumps(identity).encode()).hexdigest()
+    current = index if type(index) is int and index in choices else None
+    if kind == "subtitle" and (index is None or index == -1):
+        current = -1
     return {
-        "audio_tracks": [{"index": key, "label": label} for key, label in choices.items()],
-        "audio_index": index if type(index) is int and index in choices else None,
-        "audio_revision": revision,
+        f"{kind}_tracks": [{"index": key, "label": label} for key, label in choices.items()],
+        f"{kind}_index": current,
+        f"{kind}_revision": revision,
     }
 
 
@@ -155,7 +166,12 @@ def session_row(row, *, tv_remote=False):
     audio_tracks = [stream for stream in streams if stream.get("Type") == "Audio"]
     options = {}
     if tv_remote and (source or not sources):
-        options = _audio_options(row, audio_tracks, audio_index, source_id or source.get("Id"))
+        active_id = source_id or source.get("Id")
+        subtitles = [stream for stream in streams if stream.get("Type") == "Subtitle"]
+        options = _track_options(row, "audio", audio_tracks, audio_index, active_id)
+        options.update(_track_options(row, "subtitle", subtitles, state.get("SubtitleStreamIndex"), active_id))
+        if options and len(audio_tracks) == 1 and type(audio_tracks[0].get("Index")) is int:
+            options["audio_label"] = _track_label(audio_tracks[0])
     if audio_index is None:
         audio = next((stream for stream in audio_tracks if stream.get("IsDefault")), next(iter(audio_tracks), {}))
     else:

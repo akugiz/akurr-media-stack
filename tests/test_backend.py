@@ -30,6 +30,7 @@ from akurr_test.api import JellyfinClient, JellystatClient, JsonClient, MediaErr
 from akurr_test.feed import grab as feed_grab, parse_feed, release_key
 from akurr_test.manager import ReleaseSelections, activity, delete_movie_file, edit_options, episode_files, library, movie_files, update_title
 from akurr_test.models import activity_row, media_result, public_url, seerr_details, torrent_group
+from akurr_test.playback import session_row
 
 
 class Response:
@@ -1671,6 +1672,76 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(unsupported["audio_index"])
         for _ in range(2):
             self.assertNotIn("audio_tracks", await client.now_playing("screen"))
+
+    async def test_tv_subtitle_command_and_off_require_current_profile_source_and_stream(self):
+        await self.assign_tv()
+        streams = [
+            {"Type": "Audio", "Index": 1, "Language": "eng"},
+            {"Type": "Subtitle", "Index": 4, "DisplayTitle": "English (CC)", "Path": "/private/file.srt"},
+            {"Type": "Subtitle", "Index": 9, "Language": "lit", "Codec": "srt", "IsForced": True},
+            {"Type": "Subtitle", "Index": True}, {"Type": "Subtitle", "Index": -1},
+        ]
+        active = {
+            "Id": "bed", "DeviceId": "bedroom", "UserId": "a" * 32, "SupportsMediaControl": True,
+            "SupportedCommands": ["SetSubtitleStreamIndex"],
+            "NowPlayingItem": {"Id": "c" * 32, "Type": "Episode", "Name": "Pilot",
+                               "MediaSources": [{"Id": "other", "MediaStreams": [{"Type": "Subtitle", "Index": 8}]},
+                                                {"Id": "playing", "MediaStreams": streams}]},
+            "PlayState": {"MediaSourceId": "playing", "AudioStreamIndex": 1, "CanSeek": False, "IsPaused": True},
+        }
+        self.assertNotIn("subtitle_tracks", session_row(active))
+        session = Session(Response([active]), Response([active]), Response(status=204, raw=""))
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        self.coordinator.client = lambda name: client
+        target = {"id": 1, "entry_id": "home", "device_id": "bedroom", "jellyfin_item": "c" * 32}
+        await COMMANDS.ws_data(self.hass, self.conn, {**target, "kind": "tv_playback_status"})
+        result = self.results[-1]
+        self.assertEqual(result["audio_label"], "English")
+        self.assertNotIn("audio_tracks", result)
+        self.assertEqual(result["subtitle_index"], -1)
+        self.assertEqual(result["subtitle_tracks"], [{"index": 4, "label": "English (CC)"},
+                                                     {"index": 9, "label": "Lithuanian · SRT · Forced"}])
+        self.assertNotIn("/private", json.dumps(result))
+        action = {**target, "action": "tv_playback_control", "playback_control": "set_subtitle",
+                  "playback_session": "bed", "subtitle_index": 9, "subtitle_revision": result["subtitle_revision"]}
+        await COMMANDS.ws_action(self.hass, self.conn, action)
+        self.assertEqual(session.calls[-1][:2], ("POST", "https://media.test/Sessions/bed/Command"))
+        self.assertEqual(session.calls[-1][2]["json"], {"Name": "SetSubtitleStreamIndex", "Arguments": {"Index": "9"}})
+        active["PlayState"]["SubtitleStreamIndex"] = 9
+        session.responses.extend([Response([active]), Response([active]), Response(status=204, raw="")])
+        await COMMANDS.ws_action(self.hass, self.conn, action)
+        await COMMANDS.ws_action(self.hass, self.conn, {**action, "subtitle_index": -1})
+        self.assertFalse(self.errors)
+        self.assertEqual(session.calls[-1][2]["json"], {"Name": "SetSubtitleStreamIndex", "Arguments": {"Index": "-1"}})
+        for invalid in (1, 8, True, None, -2, "9", 4.0):
+            session.responses.append(Response([active]))
+            await COMMANDS.ws_action(self.hass, self.conn, {**action, "subtitle_index": invalid})
+            self.assertIn("available subtitle track", self.errors[-1][2])
+        for change in ({"UserId": "b" * 32}, {"Id": "another"}, {"SupportedCommands": ["SetAudioStreamIndex"]},
+                       {"NowPlayingItem": {"Id": "d" * 32}}, {"PlayState": {"MediaSourceId": "other"}},
+                       {"NowPlayingItem": {"Id": "c" * 32, "MediaStreams": streams},
+                        "PlayState": {"MediaSourceId": "different-file"}}):
+            before = len(self.errors)
+            session.responses.append(Response([{**active, **change}]))
+            await COMMANDS.ws_action(self.hass, self.conn, {**action, "subtitle_index": -1})
+            self.assertEqual(len(self.errors), before + 1)
+        self.assertEqual(sum(call[0] == "POST" for call in session.calls), 2)
+
+    def test_subtitles_allow_one_stream_at_zero_and_guard_ambiguous_sources(self):
+        track = {"Type": "Subtitle", "Index": 0, "DisplayLanguage": "English", "IsExternal": True}
+        movie = {"Id": "f" * 32, "Type": "Movie", "MediaStreams": [track]}
+        row = {"NowPlayingItem": movie, "PlayState": {"SubtitleStreamIndex": 0},
+               "Capabilities": {"SupportedCommands": ["SetSubtitleStreamIndex"]}}
+        live = session_row(row, tv_remote=True)
+        self.assertEqual(live["subtitle_index"], 0)
+        self.assertTrue(live["subtitle_revision"])
+        self.assertEqual(live["subtitle_tracks"], [{"index": 0, "label": "English · External"}])
+        self.assertIsNone(session_row({**row, "SupportedCommands": []}, tv_remote=True)["subtitle_revision"])
+        for index in (None, -1):
+            row["PlayState"]["SubtitleStreamIndex"] = index
+            self.assertEqual(session_row(row, tv_remote=True)["subtitle_index"], -1)
+        for source in ({"MediaStreams": []}, {"MediaStreams": [track, track]}, {"MediaSources": [{"Id": "a"}, {"Id": "b"}]}):
+            self.assertNotIn("subtitle_tracks", session_row({**row, "NowPlayingItem": {**movie, **source}}, tv_remote=True))
 
     async def test_assigned_tv_limits_browsing_progress_and_next_episode_to_its_profile(self):
         await self.assign_tv()

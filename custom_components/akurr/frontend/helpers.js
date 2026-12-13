@@ -151,6 +151,7 @@ const paths={
   speaker:'<path d="M3 9h4l5-4v14l-5-4H3Z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6a8 8 0 0 1 0 12"/>',
   muted:'<path d="M3 9h4l5-4v14l-5-4H3Z"/><path d="m16 10 5 5m0-5-5 5"/>',
   chevronDown:'<path d="m6 9 6 6 6-6"/>',
+  captions:'<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 12h3m3 0h6M6 16h6m3 0h3"/>',
   close:'<path d="m6 6 12 12M6 18 18 6"/>',
   trash:'<path d="M3 6h18M9 6V3h6v3m4 0-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6m5 4v7m4-7v7"/>',
   server:'<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M12 6.5h5m-5 11h5"/>',

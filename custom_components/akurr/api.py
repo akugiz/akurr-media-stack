@@ -16,7 +16,7 @@ from aiohttp import ClientError
 from . import jellyfin_library
 from .const import TORRENT_HASH_PATTERN, VERSION
 from .models import media_result, seerr_details, seerr_ratings, seerr_request_row, seerr_request_title
-from .playback import HISTORY_LIMIT, history_rows, session_row
+from .playback import HISTORY_LIMIT, TRACK_COMMANDS, history_rows, session_row
 
 # Seerr's Admin, Manage Requests and Advanced Requests permission bits.
 SEERR_ADVANCED_REQUEST_PERMISSIONS = 2 | 16 | 8192
@@ -691,10 +691,10 @@ class JellyfinClient(JsonClient):
             timeout=5,
         )
 
-    async def set_audio_stream(self, session_id, index):
+    async def set_stream(self, session_id, kind, index):
         await self.request(
             "POST", f"Sessions/{quote(session_id, safe='')}/Command",
-            payload={"Name": "SetAudioStreamIndex", "Arguments": {"Index": str(index)}},
+            payload={"Name": TRACK_COMMANDS[kind], "Arguments": {"Index": str(index)}},
             timeout=5,
         )
 

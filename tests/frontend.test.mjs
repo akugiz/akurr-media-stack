@@ -526,6 +526,87 @@ test("TV audio changes wait for the playing session, work without seeking and re
   }
 });
 
+test("one collapsed Audio & subtitles row handles a single subtitle, Off and separate TV capabilities", () => {
+  const session = {title: "Film", method: "Direct Play", device: "TV", client: "webOS",
+    subtitle_tracks: [{index: 0, label: "Lithuanian <CC>"}], subtitle_index: -1,
+    subtitle_revision: "b".repeat(64), audio_label: "English & <notes>"};
+  const onlySubtitles = renderTvPlayback(session, {});
+  assert.match(onlySubtitles, /data-live-key="tv-tracks" data-preserve-open>[\s\S]*Audio &amp; subtitles/);
+  assert.match(onlySubtitles, /English &amp; &lt;notes&gt;[\s\S]*<option value="-1" selected>Off<\/option><option value="0">Lithuanian &lt;CC&gt;/);
+  assert.doesNotMatch(onlySubtitles, /data-change="tv-audio"|<CC>|<notes>|<select[^>]*disabled/);
+  const both = renderTvPlayback({...session, audio_index: 1, audio_revision: "a".repeat(64),
+    audio_tracks: [{index: 1, label: "English"}, {index: 4, label: "French"}], subtitle_revision: null}, {});
+  const [tracks, info] = both.split("</details>");
+  assert.equal((both.match(/<details/g) || []).length, 2);
+  assert.match(tracks, /data-change="tv-audio"[^>]*>[\s\S]*data-change="tv-subtitle"[^>]*disabled[\s\S]*Change subtitles in the Jellyfin app on your TV/);
+  assert.doesNotMatch(tracks, /data-change="tv-audio"[^>]*disabled/);
+  assert.match(info, /data-live-key="stream-info"[\s\S]*Direct Play/);
+  assert.doesNotMatch(renderTvPlayback({...session, subtitle_tracks: []}, {}), /tv-tracks/);
+});
+
+test("TV subtitles support Off, reject stale selections and follow the assigned TV without changing audio", async () => {
+  const card = await connectedCard();
+  const callWS = card._hass.callWS;
+  const actions = [];
+  let playing = {id: "tv-session", item_id: "c".repeat(32), title: "Movie", can_seek: false, paused: true,
+    audio_tracks: [{index: 1, label: "English"}, {index: 4, label: "Lithuanian"}],
+    audio_index: 1, audio_revision: "a".repeat(64), subtitle_index: -1, subtitle_revision: "b".repeat(64),
+    subtitle_tracks: [{index: 7, label: "Lithuanian"}]};
+  card._hass.callWS = async message => {
+    if (message.kind === "tv_playback_status") return playing;
+    if (message.action === "tv_playback_control") {
+      actions.push(message);
+      return {ok: true};
+    }
+    return callWS(message);
+  };
+  const choose = (value, revision = playing.subtitle_revision) =>
+    card._change({target: {dataset: {change: "tv-subtitle", revision}, value}});
+  try {
+    card.setConfig({jellyfin_device_id: "demo-tv"});
+    card.isConnected = true;
+    card._nav("jellyfin");
+    const state = card._tvPlaybackRefresh;
+    const refresh = () => { clearTimeout(state.timer); return card._refreshTvPlayback(state); };
+    await new Promise(resolve => setImmediate(resolve));
+    await choose("-1");
+    await choose("-2");
+    await choose("4");
+    await choose("7", "stale");
+    assert.equal(actions.length, 0);
+    await choose("7");
+    await choose("7");
+    const command = {type: "akurr/action", entry_id: "akurr-demo", device_id: "demo-tv", action: "tv_playback_control",
+      jellyfin_item: playing.item_id, playback_session: playing.id, playback_control: "set_subtitle",
+      subtitle_index: 7, subtitle_revision: playing.subtitle_revision};
+    assert.deepEqual(actions, [command]);
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /Switching subtitles/);
+    playing = {...playing, subtitle_index: 7};
+    await refresh();
+    assert.equal(state.subtitleSwitch, null);
+    assert.match(card.shadowRoot.innerHTML, /value="1" selected>English[\s\S]*value="7" selected>Lithuanian/);
+    await choose("-1");
+    assert.deepEqual(actions[1], {...command, subtitle_index: -1});
+    playing = {...playing, subtitle_index: -1};
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /value="-1" selected>Off/);
+    await choose("7");
+    state.subtitleSwitch.until = Date.now() - 1;
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /Check the subtitle track on your TV/);
+    assert.match(card.shadowRoot.innerHTML, /value="-1" selected>Off/);
+    await choose("7");
+    playing = {...playing, subtitle_revision: "f".repeat(64)};
+    await refresh();
+    assert.equal(state.subtitleSwitch, null);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Switching subtitles/);
+  } finally {
+    card.isConnected = false;
+    card.disconnectedCallback();
+  }
+});
+
 test("episode controls flank the skips and play button, including with missing TV capabilities", () => {
   const tv = {id: "tv", title: "Series", series_id: "show", episode: "S01E01", position: 0, duration: 3600};
   const markup = renderTvPlayback(tv, {
@@ -558,6 +639,8 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
     duration: 7200, position: 1800, can_seek: true, client: "Jellyfin", method: "Direct Play",
     audio_revision: "a".repeat(64), audio_index: 1,
     audio_tracks: [{index: 1, label: "A very long audio description".repeat(6)}, {index: 3, label: "Lithuanian"}],
+    subtitle_revision: "b".repeat(64), subtitle_index: 8,
+    subtitle_tracks: [{index: 8, label: "A long subtitle label".repeat(8)}],
     video: {mode: "direct", source: {codec: "hevc", height: 1080}},
   }, {showCover: true, volume: {level: 4, muted: false, set: true}});
   // Measure the production HTML and container queries in an isolated shadow root.
@@ -574,17 +657,24 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
       const stop = rect(".tv-stop");
       const volume = rect(".tv-volume");
       const buttons = [...root.querySelectorAll(".tv-transport button")].map(b => b.getBoundingClientRect());
-      const info = get("details");
-      const closed = !info.open && info.offsetHeight === get("summary").offsetHeight;
-      get("summary").click();
-      const expanded = info.open && rect(".tv-player").height > panel.height;
+      const tracks = get(".tv-tracks");
+      const info = get('[data-live-key="stream-info"]');
+      const closed = [tracks, info].every(row => !row.open && row.offsetHeight === row.querySelector("summary").offsetHeight);
+      tracks.querySelector("summary").click();
+      const tracksOpen = tracks.open && !info.open && rect(".tv-player").height > panel.height;
+      info.querySelector("summary").click();
+      const expanded = tracksOpen && tracks.open && info.open && rect(".tv-diagnostics").height > 0;
       const fits = get(".tv-player").scrollWidth <= panel.width &&
-        rect(".tv-audio select").height >= 44 && rect(".tv-audio select").right <= panel.right &&
+        ["tv-audio", "tv-subtitle"].every(id => {
+          const menu = rect('[data-change="' + id + '"]');
+          return menu.height >= 44 && menu.left >= panel.left && menu.right <= panel.right;
+        }) &&
         stop.width >= 44 && stop.height >= 44 && stop.bottom <= rect(".tv-timeline").top &&
         stop.left >= rect(".tv-header").right && (width < 600 || stop.left >= volume.right) &&
         buttons.every((b, i) =>
           b.width >= 40 && b.height >= 44 && (!i || b.left >= buttons[i-1].right));
       info.open = false;
+      tracks.open = false;
       return {width, height:panel.height, fits, expanded, closed,
         centred:Math.abs(play.left + play.width/2 - panel.left - panel.width/2) < 1,
         volumeFits:rect(".tv-volume input").width >= 40 &&

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.63
+
+- Tap **Audio & subtitles** below the volume controls to change audio, choose subtitles or turn them off. Close the row to keep the player compact.
+- Each menu uses the tracks in the current movie or episode. The card checks the assigned TV and profile, then waits for Jellyfin to confirm the change.
+
 ## 0.1.62
 
 - Switch audio tracks in **Jellyfin → Now playing** for movies and episodes with multiple tracks. The menu shows the tracks from the file playing on your TV.

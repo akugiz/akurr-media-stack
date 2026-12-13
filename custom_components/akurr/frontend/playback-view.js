@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.62";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.63";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -166,16 +166,21 @@ function renderTvTransport(session, disabled, choices, skipBack, skipForward) {
   </div>`;
 }
 
-function renderTvAudio(row, disabled, switching) {
-  const tracks = row.audio_tracks;
-  if (!Array.isArray(tracks) || tracks.length < 2) return "";
-  const current = switching?.index ?? row.audio_index;
-  const hint = !row.audio_revision ? "Change audio in the Jellyfin app on your TV."
-    : switching ? "Switching audio…" : "";
-  return `<div class="tv-audio" data-live-key="tv-audio">
-    <label>Audio track
-      <select aria-label="Audio track" data-change="tv-audio" data-revision="${esc(row.audio_revision)}"
-        ${disabled || !row.audio_revision || switching ? "disabled" : ""}>
+function renderTrackMenu(row, kind, disabled, switching) {
+  const subtitle = kind === "subtitle";
+  const available = row[`${kind}_tracks`];
+  if (!Array.isArray(available) || available.length < (subtitle ? 1 : 2)) return "";
+  const tracks = subtitle ? [{index: -1, label: "Off"}, ...available] : available;
+  const current = switching?.index ?? row[`${kind}_index`];
+  const revision = row[`${kind}_revision`];
+  const name = subtitle ? "Subtitles" : "Audio track";
+  const what = subtitle ? "subtitles" : "audio";
+  const hint = !revision ? `Change ${what} in the Jellyfin app on your TV.`
+    : switching ? `Switching ${what}…` : "";
+  return `<div class="tv-track" data-live-key="tv-${kind}">
+    <label>${name}
+      <select aria-label="${name}" data-change="tv-${kind}" data-revision="${esc(revision)}"
+        ${disabled || !revision || switching ? "disabled" : ""}>
         ${tracks.some(track => track.index === current) ? "" : '<option value="" disabled selected>Choose a track</option>'}
         ${tracks.map(({index, label}) => {
           const duplicate = tracks.some(other => other.index !== index && other.label === label);
@@ -185,6 +190,20 @@ function renderTvAudio(row, disabled, switching) {
     </label>
     ${hint ? `<span role="status">${hint}</span>` : ""}
   </div>`;
+}
+
+function renderTvTracks(row, disabled, audioSwitch, subtitleSwitch) {
+  const audio = renderTrackMenu(row, "audio", disabled, audioSwitch);
+  const subtitles = renderTrackMenu(row, "subtitle", disabled, subtitleSwitch);
+  if (!audio && !subtitles) return "";
+  const singleAudio = row.audio_label ? `<div class="tv-track-info">Audio track<span>${esc(row.audio_label)}</span></div>` : "";
+  return `<details class="tv-details tv-tracks" data-live-key="tv-tracks" data-preserve-open>
+    <summary class="tv-status"><span class="tv-device">${icon("captions")}<span>Audio &amp; subtitles</span></span>${icon("chevronDown")}</summary>
+    <div class="tv-track-list">
+      ${audio || singleAudio}
+      ${subtitles || '<div class="tv-track-info">Subtitles<span>None available</span></div>'}
+    </div>
+  </details>`;
 }
 
 function renderTvDetails(row) {
@@ -199,7 +218,7 @@ function renderTvDetails(row) {
   </details>`;
 }
 
-function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, skipBack, skipForward, pending, readError, stopping, audioSwitch}) {
+function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, skipBack, skipForward, pending, readError, stopping, audioSwitch, subtitleSwitch}) {
   const disabled = pending || stopping || Boolean(readError);
   const transport = renderTvTransport(row, disabled, episodeChoices,
     skipBack ?? TV_SKIP_SETTINGS.jellyfin_skip_back_seconds, skipForward ?? TV_SKIP_SETTINGS.jellyfin_skip_forward_seconds);
@@ -217,7 +236,7 @@ function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, 
     ${renderPlaybackPosition(row, {position: seekPosition, disabled})}
     ${transport}
     ${renderTvVolume(volume)}
-    ${renderTvAudio(row, disabled, audioSwitch)}
+    ${renderTvTracks(row, disabled, audioSwitch, subtitleSwitch)}
     ${renderTvDetails(row)}
   </article>`;
 }
