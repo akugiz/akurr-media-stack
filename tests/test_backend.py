@@ -564,8 +564,100 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 return [{"guid": "guid", "indexerId": 7, "title": "Wrong series", "mappedSeriesId": 99}]
         result = await ReleaseSelections().search(Client(), 123, "admin", series_id=42)
         self.assertNotIn("token", result[0])
+        self.assertIn("different series", result[0]["unavailable"])
         result = await ReleaseSelections().search(Client(), 123, None, series_id=99)
         self.assertNotIn("token", result[0])
+
+    async def test_manual_warning_downloads_use_the_original_manager_and_search_target_once(self):
+        for service, search, target, reason in (
+            ("sonarr", {"media_id": None, "series_id": 42, "season_number": 1}, {"seriesId": 42}, "Unknown Series"),
+            ("sonarr", {"media_id": 101, "series_id": 42}, {"episodeId": 101}, "Unknown Series"),
+            ("radarr", {"media_id": 51}, {"movieId": 51}, "Unknown Movie"),
+        ):
+            with self.subTest(service=service, target=target):
+                tv = service == "sonarr"
+                raw = {"guid": "private-guid", "indexerId": 7, "title": "Selected release",
+                       "downloadAllowed": False, "rejected": True, "rejections": [reason],
+                       "episodeRequested" if tv else "movieRequested": False,
+                       "mappedSeriesId" if tv else "mappedMovieId": None,
+                       "mappedEpisodeInfo": [], "fullSeason": "seriesId" in target}
+                if raw["fullSeason"]:
+                    raw["seasonNumber"] = 1
+                extras = [Response([])] if tv else [Response([]), Response([{"id": 80, "movieId": 51, "size": 20,
+                                                                          "relativePath": "Current.mkv"}])]
+                session = Session(Response([raw]), *extras, Response({}))
+                client = JsonClient(session, {"url": f"http://{service}.test"}, service)
+                selections = ReleaseSelections()
+                [row] = await selections.search(client, **search, user_id="admin")
+                self.assertEqual(row["rejections"], [reason])
+                self.assertTrue(row["rejected"])
+                self.assertNotIn("private-guid", json.dumps(row))
+                self.assertFalse({"replace_library", "replace_options", "replace_file", "unavailable"} & row.keys())
+                token = row["token"]
+                with self.assertRaisesRegex(MediaError, "Download anyway"):
+                    await selections.grab(client, token, "admin")
+                with self.assertRaisesRegex(MediaError, "expired"):
+                    await selections.grab(client, token, "viewer", confirm_warning=True)
+                with self.assertRaises(MediaError):
+                    await selections.grab(client, token, "admin", confirm_warning=True, replace_file_id=80)
+                self.assertTrue(all(call[0] == "GET" for call in session.calls))
+                await selections.grab(client, token, "admin", confirm_warning=True)
+                with self.assertRaisesRegex(MediaError, "expired"):
+                    await selections.grab(client, token, "admin", confirm_warning=True)
+                self.assertEqual(session.calls[-1][:2], ("POST", f"http://{service}.test/api/v3/release"))
+                self.assertEqual(session.calls[-1][2]["json"], {"guid": "private-guid", "indexerId": 7, **target})
+                self.assertFalse(session.responses)
+
+    async def test_release_warnings_keep_every_safe_reason_and_explain_unavailable_results(self):
+        candidate = {"guid": "secret", "indexerId": 3, "mappedMovieId": 51, "title": "Movie"}
+        raw = [{**candidate, "rejected": False, "rejections": ["Too large", {"reason": "Not enough seeders"},
+                {"message": "Too large"}, "https://secret.test", "api_key=secret", {"reason": "TOKEN=secret"}]},
+               {**candidate, "temporarilyRejected": True, "rejections": ["magnet:?xt=secret"]},
+               {**candidate, "downloadAllowed": False},
+               {**candidate, "movieRequested": False, "mappedMovieId": 0},
+               {**candidate, "mappedMovieId": 52, "rejected": True, "rejections": ["Wrong movie"]},
+               {**candidate, "guid": " ", "rejected": True}, {**candidate, "indexerId": 0}, candidate]
+        for user in ("admin", None):
+            session = Session(Response(raw), Response([]), Response([]))
+            client = JsonClient(session, {"url": "http://radarr.test"}, "radarr")
+            rows = await ReleaseSelections().search(client, 51, user)
+            self.assertNotIn("secret", json.dumps(rows))
+            self.assertEqual(rows[0]["rejections"], ["Too large", "Not enough seeders"])
+            self.assertTrue(all(row["rejected"] and row["rejections"] for row in rows[:4]))
+            self.assertIn("requested movie", rows[3]["rejections"][0])
+            self.assertIn("different movie", rows[4]["unavailable"])
+            self.assertTrue(all(row["unavailable"] and "token" not in row for row in rows[4:7]))
+            self.assertFalse(rows[-1]["rejected"])
+            self.assertEqual([i for i, row in enumerate(rows) if "token" in row], [0, 1, 2, 3, 7] if user else [])
+
+    async def test_unresolved_sonarr_queue_result_can_only_download_separately(self):
+        queued = {"id": 1, "seriesId": 42, "seasonNumber": 1, "episodeId": 101, "title": "Original",
+                  "trackedDownloadState": "downloading", "downloadId": "old-pack"}
+        release = {"guid": "new", "indexerId": 5, "title": "Alternate", "episodeRequested": False,
+                   "rejections": ["Unknown Series"], "fullSeason": True, "seasonNumber": -1}
+        session = Session(Response([queued]), Response([release]), Response({}))
+        client = JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")
+        selections = ReleaseSelections()
+        [row] = await selections.search(client, None, "admin", 42, season_number=1, replace_queue_id=1)
+        self.assertNotIn("replace_options", row)
+        with self.assertRaises(MediaError):
+            await selections.grab(client, row["token"], "admin", replace_queue_id=1, confirm_warning=True)
+        await selections.grab(client, row["token"], "admin", confirm_warning=True)
+        self.assertEqual([call[0] for call in session.calls], ["GET", "GET", "POST"])
+
+    async def test_manual_grab_failure_gives_safe_guidance_and_does_not_retry(self):
+        for code, hint in ((404, "Interactive Search"), (409, "indexer")):
+            raw = {"guid": "guid", "indexerId": 4, "episodeRequested": False, "rejections": ["Unknown Series"]}
+            session = Session(Response([raw]), Response([]), Response({"message": "private URL"}, status=code))
+            client = JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")
+            choices = ReleaseSelections()
+            [row] = await choices.search(client, 101, "admin", series_id=42)
+            with self.assertRaisesRegex(MediaError, hint) as caught:
+                await choices.grab(client, row["token"], "admin", confirm_warning=True)
+            self.assertNotIn("private", str(caught.exception))
+            with self.assertRaisesRegex(MediaError, "expired"):
+                await choices.grab(client, row["token"], "admin", confirm_warning=True)
+            self.assertEqual([call[0] for call in session.calls], ["GET", "GET", "POST"])
 
     async def test_radarr_replaces_only_the_reviewed_queue_item_after_a_distinct_grab(self):
         candidate = {"guid": "selected-guid", "indexerId": 7, "title": "New release", "mappedMovieId": 42}
@@ -643,16 +735,19 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         release = {"guid": "new-guid", "indexerId": 7, "title": "Alternate", "mappedMovieId": 42, "movieRequested": True}
         releases = [release, {**release, "infoHash": "OLD-HASH"}, {**release, "title": "  Original  "},
                     {**release, "infoHash": "other-hash"}, {**release, "mappedMovieId": 99},
-                    {**release, "movieRequested": False}, {**release, "guid": "unknown", "mappedMovieId": None}]
+                    {**release, "guid": "unconfirmed", "movieRequested": False},
+                    {**release, "guid": "unknown", "mappedMovieId": None}]
         session = Session(Response(releases), Response([queued, other]), Response({}))
         client = JsonClient(session, {"url": "http://radarr.test"}, "radarr")
         selections = ReleaseSelections()
-        row, unknown = await selections.search(client, 42, "admin", replace_queue_id=80)
-        self.assertNotIn("replace_options", unknown)
+        row, unconfirmed, unknown = await selections.search(client, 42, "admin", replace_queue_id=80)
+        for alternate in (unconfirmed, unknown):
+            self.assertNotIn("replace_options", alternate)
+            self.assertTrue(alternate["rejected"])
+            with self.assertRaises(MediaError):
+                await selections.grab(client, alternate["token"], "admin", replace_queue_id=80, confirm_warning=True)
         self.assertEqual(row["replace_options"], [{"id": 80, "title": "Original"}])
         self.assertNotIn("old-hash", json.dumps(row))
-        with self.assertRaises(MediaError):
-            await selections.grab(client, unknown["token"], "admin", replace_queue_id=80)
         await selections.grab(client, row["token"], "admin")
         self.assertEqual([call[0] for call in session.calls], ["GET", "GET", "POST"])
         self.assertTrue(session.calls[-1][1].endswith("/release"))
@@ -3466,6 +3561,36 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             await COMMANDS.ws_action(hass, connection, {"id": 1, "action": action, "entry_id": "entry-1"})
         self.assertEqual(len(messages), len(actions))
         self.assertTrue(all(message[1] == "unauthorized" for message in messages))
+
+    async def test_websocket_only_confirms_the_admins_warned_season_after_review(self):
+        release = {"guid": "private", "indexerId": 7, "fullSeason": True, "episodeRequested": False,
+                   "rejected": True, "rejections": ["Unknown Series"], "seasonNumbers": [1]}
+        session = Session(Response([release]), Response([]), Response({}))
+        client = JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")
+        coordinator = SimpleNamespace(entry=SimpleNamespace(data={}), client={"sonarr": client}.__getitem__,
+                                      selections=ReleaseSelections(), invalidate=Mock(), async_request_refresh=AsyncMock())
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}}, async_create_task=asyncio.create_task)
+        responses, errors = [], []
+        connection = SimpleNamespace(user=SimpleNamespace(id="admin", is_active=True, is_admin=True),
+                                     send_result=lambda _, value: responses.append(value),
+                                     send_error=lambda *args: errors.append(args))
+        base = {"id": 1, "entry_id": "entry-1", "service": "sonarr"}
+        await COMMANDS.ws_data(hass, connection, {**base, "kind": "releases", "series_id": 42, "season_number": 1})
+        [selected] = responses.pop()
+        self.assertEqual(selected["rejections"], ["Unknown Series"])
+        grab = {**base, "action": "grab", "token": selected["token"]}
+        await COMMANDS.ws_action(hass, connection, grab)
+        self.assertIn("Download anyway", errors.pop()[2])
+        connection.user.is_admin = False
+        await COMMANDS.ws_action(hass, connection, {**grab, "confirm_warning": True})
+        self.assertEqual(errors.pop()[1], "unauthorized")
+        connection.user.is_admin = True
+        await COMMANDS.ws_action(hass, connection, {**grab, "confirm_warning": True})
+        self.assertEqual(errors, [])
+        self.assertEqual(responses, [{"ok": True}])
+        self.assertEqual([call[0] for call in session.calls], ["GET", "GET", "POST"])
+        self.assertEqual(session.calls[-1][2]["json"], {"seriesId": 42, "guid": "private", "indexerId": 7})
+        coordinator.invalidate.assert_called_once_with("sonarr")
 
     async def test_torrent_actions_post_exact_hashes_and_keep_files_by_default(self):
         session = Session(Response(raw="Ok.", cookies="SID=test-session"), Response(raw="v5.1.0"),

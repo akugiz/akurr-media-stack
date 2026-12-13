@@ -1,5 +1,5 @@
-import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.67";
-import {managerFolderName} from "./library-filters.js?v=0.1.67";
+import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.68";
+import {managerFolderName} from "./library-filters.js?v=0.1.68";
 
 function tvMovieControls(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
@@ -352,6 +352,35 @@ export function renderReplacementImports(dialog) {
     <div class="file-actions"><button type="button" class="button" data-action="reload-replacement-imports" ${dialog.importing ? "disabled" : ""}>Check again</button></div>`;
 }
 
+export function hasReleaseWarning(row) {
+  return Boolean(row.rejected || row.rejections?.length);
+}
+
+function renderReleaseWarning(row, service) {
+  const reasons = row.rejections?.length ? row.rejections : [];
+  if (!row.unavailable && !hasReleaseWarning(row)) return "";
+  const label = row.unavailable ? "Download unavailable" : `${service} warning`;
+  return `<div class="release-warning${row.unavailable ? " unavailable" : ""}" role="note" aria-label="${label}">
+    ${icon("alert")}<div>
+      ${row.unavailable ? `<strong>${label}</strong> · ${esc(row.unavailable)}` : ""}
+      ${reasons.length ? `<ul class="rejections">${reasons.map(reason => `<li>${esc(reason)}</li>`).join("")}</ul>` :
+        row.unavailable ? "" : `${service} flagged this release without giving a reason.`}
+    </div>
+  </div>`;
+}
+
+function renderGrabReview(dialog, index, service, scope) {
+  const target = [dialog.row?.title, scope].filter(Boolean).join(" · ");
+  return `<div class="file-confirm grab-review" role="group" aria-label="Confirm download">
+    <strong>${esc(target || "Check the selected release")}</strong>
+    <p>Check that the release matches. You may need to import it manually in ${service}.${dialog.queueId ? " The original download will stay in the queue." : ""}</p>
+    <div class="file-actions">
+      <button type="button" class="button" data-action="cancel-release-grab" data-index="${index}">Cancel</button>
+      <button type="button" class="button warning-action" data-action="confirm-release-grab" data-index="${index}">${icon("download")} Download anyway</button>
+    </div>
+  </div>`;
+}
+
 export function renderReleases(dialog, canDownload, pending, sent) {
   const rows = dialog.rows || [];
   const queued = dialog.queueId != null;
@@ -407,24 +436,27 @@ export function renderReleases(dialog, canDownload, pending, sent) {
     const grabbing = pending.has(row.token);
     const grabbed = sent.has(row.token);
     const tvLibrary = dialog.service === "sonarr" && !tvQueue && row.replace_library;
-    const actionable = canDownload && row.token && !finished;
+    const warned = hasReleaseWarning(row);
+    const actionable = canDownload && row.token && !row.unavailable && !row.grabError && !finished;
     const canReplace = actionable && !grabbed && (queued
       ? row.replace_options?.some(option => option.id === dialog.queueId)
       : tvLibrary || row.replace_options?.length || row.replace_file);
     const review = canReplace && dialog.replacement?.index === index ? dialog.replacement : null;
     const canGrab = actionable && !tvLibrary && !(queued && review);
+    const confirmGrab = canGrab && warned && !grabbing && !grabbed && dialog.grabReview === row.token;
     const notice = dialog.replacementNotice?.index === index ? dialog.replacementNotice : null;
     return `<div class="release-search-row" data-live-key="release-${index}">
     <strong class="release-title">${esc(row.title)}</strong>
     <div class="release-details"><span>${esc(indexerName(row))}</span><span>${esc(row.quality)}</span><span>${esc(bytes(row.size))}</span><span class="seeders${seederCount(row) === 0 ? " no-seeders" : ""}">↑ ${seederCount(row) ?? "—"} seeders</span>${row.full_season ? '<span class="tag warn">Full season</span>' : ""}</div>
-    ${row.rejections?.length ? `<p class="rejections">${row.rejections.map(esc).join(" · ")}</p>` : ""}
-    <div class="release-search-bottom">
-      <span class="tag ${row.rejected ? "warn" : "good"}">${row.rejected ? "Profile rejection" : "Accepted by profile"}</span>
+    ${renderReleaseWarning(row, service)}
+    ${row.grabError ? `<p class="inline-error" role="alert">${esc(row.grabError)}</p>` : ""}
+    ${confirmGrab ? renderGrabReview(dialog, index, service, scope) : `<div class="release-search-bottom">
+      ${warned || row.unavailable || row.grabError ? "" : '<span class="tag good">Accepted by profile</span>'}
       <div class="release-grab-actions">
         ${canReplace && !review ? `<button type="button" class="button${queued || tvLibrary ? " primary" : ""}" data-action="review-release-replace" data-index="${index}" ${grabbing || dialog.replacing ? "disabled" : ""}>${queued ? "Replace…" : "Grab &amp; replace"}</button>` : ""}
-        ${canGrab ? `<button class="button ${row.rejected || queued ? "" : "primary"}" data-action="grab-release" data-index="${index}" ${grabbing || grabbed || review || dialog.replacing ? "disabled" : ""}>${grabbing ? "Sending…" : grabbed ? "Sent" : queued ? "Download separately" : icon("download") + " Download"}</button>` : ""}
+        ${canGrab ? `<button type="button" class="button ${warned || queued ? "" : "primary"}" data-action="grab-release" data-index="${index}" ${grabbing || grabbed || review || dialog.replacing ? "disabled" : ""}>${grabbing ? "Sending…" : grabbed ? "Sent" : queued ? "Download separately" : icon("download") + " Download"}</button>` : ""}
       </div>
-    </div>
+    </div>`}
     ${review ? renderReleaseReplacement(row, review, grabbing) : ""}
     ${notice ? `<p class="${notice.warning ? "inline-error" : "discover-label"}" role="status">${esc(notice.message)}</p>` : ""}
   </div>`;

@@ -520,6 +520,7 @@ async def ws_data(hass, connection, msg):
     vol.Optional("replace_queue_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("replace_file_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("replace_library"): bool,
+    vol.Optional("confirm_warning"): bool,
     vol.Optional("category"): vol.In(tuple(feed.CATEGORIES)),
     vol.Optional("release_id"): vol.Match(r"^[a-f0-9]{64}$"),
     vol.Optional("tmdb_id"): vol.All(int, vol.Range(min=1)),
@@ -613,6 +614,7 @@ async def ws_action(hass, connection, msg):
                 coordinator.client(msg["service"]), msg["token"], connection.user.id,
                 replace_queue_id=msg.get("replace_queue_id"), replace_file_id=msg.get("replace_file_id"),
                 replace_library=msg.get("replace_library", False),
+                confirm_warning=msg.get("confirm_warning", False),
             )
             if warning:
                 result["warning"] = warning

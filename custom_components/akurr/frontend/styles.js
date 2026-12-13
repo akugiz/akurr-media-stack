@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.67";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.68";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -351,7 +351,15 @@ dialog.torrent-delete-dialog{width:min(440px,calc(100vw - 20px))}
 .queue-search .tabs{max-width:100%;flex-wrap:nowrap}
 .release-grab-actions .button{min-width:0;white-space:normal}
 .release-filters select,.release-filters .release-indexer-list .button,.release-search-row .button{min-height:44px}
-.release-search-row .rejections,.release-search-row .release-details{overflow-wrap:anywhere}
+.release-search-row .release-details,.release-warning,.grab-review{overflow-wrap:anywhere}
+.release-warning{display:flex;gap:8px;align-items:flex-start;margin-top:10px;padding:9px 11px;background:var(--om-warning-bg);color:var(--om-warning-text);border:1px solid var(--om-warning-border);border-radius:8px;font-size:12px;line-height:1.55}
+.release-warning.unavailable{background:var(--om-danger-bg);color:var(--om-danger-text);border-color:var(--om-danger-border)}
+.release-warning .icon{width:18px;height:18px;stroke-width:2}
+.release-warning .rejections{list-style:none;padding:0;margin:0;color:inherit;font:inherit}
+.release-warning li+li{margin-top:4px}
+.release-search-bottom:not(:has(.tag,button)){display:none}
+.file-confirm.grab-review{margin-top:8px;background:var(--om-panel);border-color:var(--om-warning-border)}
+.button.warning-action{background:var(--om-warning-bg);border-color:var(--om-warning-border);color:var(--om-warning-text)}
 .replacement-qualities{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0;font-size:12px}
 .replacement-qualities small{display:block;color:var(--om-muted);font-size:11px;margin-bottom:3px}
 .release-grab-actions:not(:has(button)){display:none}

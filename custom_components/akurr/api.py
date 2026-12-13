@@ -98,6 +98,14 @@ class JsonClient:
                     allow_redirects=False,
                 ) as response:
                     if not 200 <= response.status < 300:
+                        if method == "POST" and path == "release" and self.service in ("sonarr", "radarr"):
+                            name = self.service.capitalize()
+                            if response.status == 404:
+                                raise MediaError(f"{name} couldn't find or match this release. Search again or check "
+                                                 f"the title in {name} Interactive Search.", 404)
+                            if response.status == 409:
+                                raise MediaError(f"{name} couldn't get this release from the indexer. "
+                                                 "Check Activity before choosing another release.", 409)
                         raise MediaError(
                             f"{self.service}: HTTP {response.status}. Check the connection and permissions.",
                             response.status,

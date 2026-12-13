@@ -105,7 +105,13 @@ A **release** is a particular file or set of files. A **grab** tells the manager
 
 Compare quality, size, seeders and the manager's reasons for rejecting a release. Use the indexer buttons to choose which sources to show. In Sonarr, check **Release type** to see different matches.
 
-When you want a new file, choose **Download** to send that release to Radarr or Sonarr. If a selection expires, search again. If you already have a download or a file, check the replacement choices below first.
+Choose **Download** to send the release to Radarr or Sonarr. If a selection expires, search again. If you already have a download or a file, check the replacement choices below first.
+
+### Download a release with a warning
+
+The warning triangle shows why Sonarr or Radarr flagged a movie, season pack or episode. An administrator can tap **Download**, check the title and episode numbers, then choose **Download anyway**. Tap **Cancel** to leave the queue unchanged. This choice applies to that release only. Your quality profile stays the same.
+
+For **Unknown Series** or **Unknown Movie**, the manager may still need help matching or importing the files. Check **Activity** after sending. A download started with **Download separately** keeps the original transfer. If the manager has already matched a different title, season or episode, Akurr explains why the button is unavailable. Check that release in the manager's **Interactive Search**.
 
 ## Change a download that is stuck
 

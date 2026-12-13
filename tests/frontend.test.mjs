@@ -3870,6 +3870,106 @@ test("sorting and filtering releases keeps each download tied to its original re
   assert.deepEqual([...markup.matchAll(/data-action="grab-release" data-index="(\d+)"/g)].map(match => Number(match[1])), [3, 1]);
 });
 
+test("warned Sonarr seasons, episodes and Radarr movies require a review of the selected result", async () => {
+  const card = await connectedCard();
+  const click = (action, index = 1) => card._click({target: {closest: () => ({dataset: {action, index}})}});
+  const html = () => card.shadowRoot.innerHTML;
+  const messages = [], callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.action === "grab") {
+      messages.push(message);
+      return {ok: true};
+    }
+    return callWS(message);
+  };
+  try {
+    for (const [service, scope, label] of [
+      ["sonarr", {seasonNumber: 1}, "Season 1"],
+      ["sonarr", {episode: {season: 1, episode: 3}}, "S01E03"],
+      ["radarr", {queueId: 20}, "Test movie"],
+    ]) {
+      card._nav(service);
+      const token = "selected-token-" + label;
+      const reason = service === "sonarr" ? "Unknown Series" : "Unknown Movie";
+      card._dialog = {kind: "releases", row: {id: 42, title: "Test movie"}, service, ...scope, rows: [
+        {title: "Other release", token: "other-token", seeders: 1, rejected: true},
+        {title: "Chosen release", token, seeders: 27, full_season: Boolean(scope.seasonNumber),
+          rejections: [reason, "Too large <sample>"]},
+      ]};
+      card._render();
+      assert.match(html(), /class="release-warning"[^>]*>\s*<svg/);
+      assert.ok(html().includes(reason));
+      assert.match(html(), /Too large &lt;sample&gt;/);
+      assert.doesNotMatch(html(), /Profile rejection|Accepted by profile|<sample>/);
+      const before = messages.length;
+      await click("confirm-release-grab");
+      await click("grab-release");
+      assert.match(html(), /Download anyway/);
+      assert.ok(html().includes(label));
+      if (scope.queueId) assert.match(html(), /original download will stay in the queue/);
+      await click("confirm-release-grab", 0);
+      await click("cancel-release-grab");
+      await click("confirm-release-grab");
+      assert.doesNotMatch(html(), /Download anyway/);
+      await click("grab-release");
+      card._change({target: {dataset: {change: "release-sort"}, value: "seeders_asc"}});
+      await click("confirm-release-grab");
+      await click("grab-release");
+      card._service(service).connected = false;
+      await click("confirm-release-grab");
+      card._service(service).connected = true;
+      assert.equal(messages.length, before);
+      const sending = click("confirm-release-grab");
+      await click("confirm-release-grab");
+      await sending;
+      await click("grab-release");
+      assert.deepEqual(messages.slice(before), [{type: "akurr/action", entry_id: "akurr-demo", service,
+        action: "grab", token, confirm_warning: true}]);
+      assert.match(html(), />Sent<\/button>/);
+      assert.doesNotMatch(html(), /Download anyway/);
+    }
+  } finally { card.disconnectedCallback(); }
+});
+
+test("a failed warning confirmation stays on that release and cannot resubmit the consumed selection", async () => {
+  const card = await connectedCard();
+  const callWS = card._hass.callWS;
+  let attempts = 0;
+  card._hass.callWS = message => {
+    if (message.action !== "grab") return callWS(message);
+    attempts++;
+    throw new Error("Sonarr couldn't match <release>. Search again.");
+  };
+  try {
+    card._nav("sonarr");
+    const rows = [
+      {title: "Unknown show", token: "warned", rejections: ["Unknown Series"]},
+      {title: "Other", token: "other"},
+    ];
+    card._dialog = {kind: "releases", row: {id: 42, title: "Series"}, service: "sonarr", rows};
+    card._grabRelease(0, false);
+    await card._grabRelease(0, true);
+    card._grabRelease(0, false);
+    await card._grabRelease(0, true);
+    const html = card.shadowRoot.innerHTML;
+    assert.match(html, /role="alert">Sonarr couldn&#39;t match &lt;release&gt;. Search again/);
+    assert.doesNotMatch(html, />Sent<|Download anyway|data-action="grab-release" data-index="0"/);
+    assert.match(html, /data-action="grab-release" data-index="1"/);
+    assert.equal(attempts, 1);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("blocked results and household users see the reason without a manual download control", async () => {
+  const rows = [{title: "Movie", rejected: true, rejections: ["Unknown Movie"], token: "manual-token"}];
+  const readOnly = renderReleases({rows, service: "radarr"}, false, new Set(), new Set());
+  assert.match(readOnly, /Unknown Movie/);
+  assert.doesNotMatch(readOnly, /data-action="grab-release"/);
+  rows[0].unavailable = "Radarr matched a different movie.";
+  const blocked = renderReleases({rows, service: "radarr"}, true, new Set(), new Set());
+  assert.match(blocked, /Download unavailable[^]*different movie/);
+  assert.doesNotMatch(blocked, /data-action="grab-release"|data-action="review-release-replace"/);
+});
+
 test("Radarr reviews the selected queue item and reports an incomplete replacement inline", async () => {
   const card = await connectedCard();
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
@@ -4277,7 +4377,7 @@ test("Sonarr Library reviews a downloaded episode at cutoff and keeps the file u
     await click("find-library-releases");
     await click("episode-releases", {episodeId: "100"});
     assert.match(html(), /Existing file meets cutoff: SDTV/);
-    assert.match(html(), /Profile rejection/);
+    assert.match(html(), /aria-label="Sonarr warning"/);
     assert.match(html(), /Grab &amp; replace/);
     assert.doesNotMatch(html(), /data-action="grab-release"/);
     await click("grab-release", {index: 0});
@@ -4409,15 +4509,19 @@ test("Sonarr queue controls and pack confirmation fit phone and desktop layouts"
     card._dialog.rows[1].replace_library.qualities = ["Quality".repeat(12), "SDTV"];
     card._reviewReleaseReplacement(1);
     const library = card._releasesDialog(card._dialog);
+    const warning = renderReleases({service: "sonarr", row, seasonNumber: 2, grabReview: "selected",
+      rows: [{title: "Show.S02", token: "selected", rejections: ["Unknown Series", "LongReason".repeat(12)]}]},
+      true, new Set(), new Set());
     const page = `<!doctype html><div id="host"></div><script>
       const host = document.getElementById("host");
       const root = host.attachShadow({mode: "open"});
-      root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${queue}</main><div class="dialog-body">${confirm}</div><div class="dialog-body">${library}</div>`)};
+      root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${queue}</main><div class="dialog-body">${confirm}</div><div class="dialog-body">${library}</div><div class="dialog-body">${warning}</div>`)};
       const results = [280, 320, 360, 390, 540, 760, 1100].map(width => {
         host.style.width = width + "px";
         const controls = [...root.querySelectorAll(".queue-row-head button,.queue-search button,.release-grab-actions button,.file-confirm button,select")];
-        const layout = [...root.querySelectorAll(".queue-row-head,.dialog-body,.file-confirm,.release-search-row,.replacement-qualities")];
-        return controls.length >= 12 && controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
+        const layout = [...root.querySelectorAll(".queue-row-head,.dialog-body,.file-confirm,.release-search-row,.replacement-qualities,.release-warning")];
+        return root.querySelector(".grab-review")?.textContent.includes("Download anyway") &&
+          controls.length >= 12 && controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
           layout.every(el => el.scrollWidth <= el.clientWidth + 1) &&
           root.querySelector(".replacement-qualities")?.textContent.includes("SDTV") &&
           root.querySelector(".file-confirm").textContent.includes("both episodes");
@@ -4460,7 +4564,9 @@ test("Sonarr opens either a season-pack search or a single-episode search from t
       type: "akurr/data", entry_id: "akurr-demo", kind: "releases", service: "sonarr",
       series_id: show.id, season_number: 2,
     });
-    assert.match(card.shadowRoot.innerHTML, /Season 2 · 1 of 2 releases/);
+    assert.match(card.shadowRoot.innerHTML, /Season 2 · 2 of 3 releases/);
+    assert.match(card.shadowRoot.innerHTML, /Unknown Series/);
+    assert.match(card.shadowRoot.innerHTML, /data-action="grab-release" data-index="2"/);
     assert.match(card.shadowRoot.innerHTML, /S02\.COMPLETE/);
     assert.doesNotMatch(card.shadowRoot.innerHTML, /S02E01\.1080p/);
     change("release-type", "all");

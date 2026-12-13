@@ -580,28 +580,51 @@ async def delete_movie_file(client, movie_id, file_id, revision):
     await client.request("DELETE", f"moviefile/{file_id}", timeout=60)
 
 
-def _sonarr_matches(release, series_id, episode_id, season_number):
-    if release.get("mappedSeriesId") not in (None, 0, series_id) or release.get("episodeRequested") is False:
-        return False
+def _sonarr_conflict(release, series_id, episode_id, season_number):
+    """Distinguish a known different target from an unresolved interactive search result."""
+    if release.get("mappedSeriesId") not in (None, 0, series_id):
+        return "Sonarr matched a different series."
     mapped = [episode for episode in release.get("mappedEpisodeInfo") or [] if isinstance(episode, dict)]
     if season_number is None:
-        episode_ids = release.get("episodeIds") or [episode["id"] for episode in mapped if "id" in episode]
-        return not episode_ids or episode_id in episode_ids
+        mapped_ids = [episode["id"] for episode in mapped if _valid_id(episode.get("id"))]
+        for ids in (release.get("episodeIds"), mapped_ids):
+            if ids and episode_id not in ids:
+                return "Sonarr matched a different episode."
+        return None
 
     # Use Sonarr's mapped episode data first because scene numbering can differ.
     mapped_seasons = {episode["seasonNumber"] for episode in mapped if type(episode.get("seasonNumber")) is int}
-    if mapped_seasons:
-        return season_number in mapped_seasons
     mapped_season = release.get("mappedSeasonNumber")
-    if type(mapped_season) is int and mapped_season >= 0:
-        return season_number == mapped_season
-    parsed_seasons = release.get("seasonNumbers") or []
-    if parsed_seasons:
-        return season_number in parsed_seasons
     parsed_season = release.get("seasonNumber")
-    if type(parsed_season) is int and parsed_season >= 0:
-        return season_number == parsed_season
-    return release.get("episodeRequested") is True
+    if not mapped_seasons and type(mapped_season) is int and mapped_season >= 0:
+        mapped_seasons = {mapped_season}
+    seasons = mapped_seasons or release.get("seasonNumbers") or []
+    if not seasons and type(parsed_season) is int and parsed_season >= 0:
+        seasons = [parsed_season]
+    return "Sonarr matched a different season." if seasons and season_number not in seasons else None
+
+
+def _release_warnings(release, service, *, unresolved):
+    """Expose the manager's reasons without forwarding tracker URLs or credentials."""
+    reasons = release.get("rejections") or []
+    warnings = []
+    for reason in (reasons if isinstance(reasons, list) else [reasons]):
+        if isinstance(reason, dict):
+            reason = reason.get("reason") or reason.get("message")
+        if not isinstance(reason, str) or not (reason := reason.strip()):
+            continue
+        if re.search(r"://|magnet:|api[_ -]?key|passkey|(?:token|password|authkey)\s*[:=]", reason, re.I):
+            continue
+        if reason not in warnings:
+            warnings.append(reason)
+    if not warnings:
+        if unresolved:
+            warnings.append("Sonarr could not confirm the requested series or episodes." if service == "sonarr"
+                            else "Radarr could not confirm the requested movie.")
+        elif (reasons or release.get("rejected") or release.get("temporarilyRejected")
+              or release.get("approved") is False or release.get("downloadAllowed") is False):
+            warnings.append(f"{service.capitalize()} flagged this release. Check Interactive Search for details.")
+    return warnings
 
 
 def _covers_episodes(release, series_id, season, episodes):
@@ -941,6 +964,17 @@ class _ImportSelection:
     candidate: dict
 
 
+@dataclass(frozen=True)
+class _ReleaseSelection:
+    expires: float
+    user_id: str
+    service: str
+    payload: dict
+    replace_targets: dict
+    current: dict | _SonarrLibrary | None
+    warned: bool
+
+
 class ReleaseSelections:
     """Bind short-lived opaque download selections to a user and manager."""
 
@@ -953,7 +987,7 @@ class ReleaseSelections:
 
     def prune(self):
         now = monotonic()
-        self.tokens = {key: value for key, value in self.tokens.items() if value[0] > now}
+        self.tokens = {key: value for key, value in self.tokens.items() if value.expires > now}
         self._imports = {key: value for key, value in self._imports.items() if value.expires > now}
         # Bound memory even when a dashboard repeatedly searches many releases.
         if len(self.tokens) > 2000:
@@ -1020,59 +1054,68 @@ class ReleaseSelections:
         for raw in rows:
             if not isinstance(raw, dict):
                 continue
-            row = {k: raw.get(k) for k in ("title", "indexer", "protocol", "size", "seeders", "leechers", "ageHours", "rejected")}
+            row = {k: raw.get(k) for k in ("title", "indexer", "protocol", "size", "seeders", "leechers", "ageHours")}
             row["quality"] = ((raw.get("quality") or {}).get("quality") or {}).get("name")
             row["languages"] = [l.get("name") for l in raw.get("languages") or [] if l.get("name")]
-            # Do not forward URLs, passkeys, or raw diagnostic objects from a tracker.
-            row["rejections"] = [r for r in raw.get("rejections") or [] if isinstance(r, str)
-                                 and "://" not in r and not any(k in r.lower() for k in ("apikey", "passkey", "token="))]
             title = str(raw.get("title") or "").strip().casefold()
             info_hash = str(raw.get("infoHash") or "").strip().casefold()
             if client.service == "sonarr":
-                matches = _sonarr_matches(raw, series_id, media_id, season_number)
+                conflict = _sonarr_conflict(raw, series_id, media_id, season_number)
+                confirmed_match = (_valid_id(raw.get("mappedSeriesId")) and raw["mappedSeriesId"] == series_id
+                                   and raw.get("episodeRequested") is not False)
                 row["full_season"] = bool(raw.get("fullSeason"))
-                if sonarr_target and (not matches or not title or title == sonarr_target.title.strip().casefold()
+                if sonarr_target and (conflict or not title or title == sonarr_target.title.strip().casefold()
                                       or info_hash == sonarr_target.download_key):
                     continue
             else:
-                matches = raw.get("mappedMovieId") in (None, 0, media_id)
+                conflict = "Radarr matched a different movie." if raw.get("mappedMovieId") not in (None, 0, media_id) else None
+                confirmed_match = (_valid_id(raw.get("mappedMovieId")) and raw["mappedMovieId"] == media_id
+                                   and raw.get("movieRequested") is not False)
                 if replace_queue_id is not None and (
-                        not matches or raw.get("movieRequested") is False or not title
-                        or title in queued_titles or info_hash in queued_hashes):
+                        conflict or not title or title in queued_titles or info_hash in queued_hashes):
                     continue
-            if user_id and raw.get("guid") and raw.get("indexerId") and matches:
+            row["rejections"] = _release_warnings(raw, client.service, unresolved=not confirmed_match and not conflict)
+            row["rejected"] = bool(row["rejections"])
+            # The manager can resolve an unknown title from the original search target on a manual grab.
+            # A different mapped ID would use another title from its cache, so never issue a token for it.
+            if conflict:
+                row["unavailable"] = conflict
+            elif not isinstance(raw.get("guid"), str) or not raw["guid"].strip() or not _valid_id(raw.get("indexerId")):
+                row["unavailable"] = "The release or indexer ID is missing. Search again."
+            elif user_id:
                 token = secrets.token_urlsafe(24)
                 payload = {"guid": raw["guid"], "indexerId": raw["indexerId"], **grab_target}
                 replace_targets = {}
-                if (movie_targets and _valid_id(raw.get("mappedMovieId")) and raw["mappedMovieId"] == media_id
-                        and raw.get("movieRequested") is not False):
+                if movie_targets and confirmed_match:
                     replace_targets = {key: target for key, target in movie_targets.items()
                                        if queue[key]["title"].strip().casefold() != title
                                        and _download_key(queue[key]) != info_hash}
                 if replace_targets:
                     row["replace_options"] = [{"id": key, "title": queue[key]["title"], **({"completed": True} if held else {})}
                                               for key, (_, held) in replace_targets.items()]
-                if sonarr_target and sonarr_target.covers_same_episodes(raw):
+                if sonarr_target and confirmed_match and sonarr_target.covers_same_episodes(raw):
                     replace_targets[replace_queue_id] = sonarr_target
                     row["replace_options"] = [{"id": replace_queue_id, "title": sonarr_target.title,
                                                "episode_count": len(sonarr_target.episodes)}]
-                target = current
-                if (library and row["full_season"] == library.whole_season
+                target = current if confirmed_match else None
+                if (library and confirmed_match and row["full_season"] == library.whole_season
                         and _covers_episodes(raw, series_id, library.season, library.ids)):
                     target = library
                     row["replace_library"] = library.summary()
-                self.tokens[token] = (monotonic() + 600, user_id, client.service, payload, replace_targets, target)
+                self.tokens[token] = _ReleaseSelection(monotonic() + 600, user_id, client.service, payload,
+                                                       replace_targets, target, row["rejected"])
                 row["token"] = token
-                if current:
+                if current and confirmed_match:
                     row["replace_file"] = {key: current[key] for key in ("id", "name")}
             result.append(row)
         return result
 
-    async def grab(self, client, token, user_id, *, replace_queue_id=None, replace_file_id=None, replace_library=False):
+    async def grab(self, client, token, user_id, *, replace_queue_id=None, replace_file_id=None, replace_library=False,
+                   confirm_warning=False):
         value = self.tokens.get(token)
-        if not value or value[0] <= monotonic() or value[1:3] != (user_id, client.service):
+        if not value or value.expires <= monotonic() or value.user_id != user_id or value.service != client.service:
             raise MediaError("That release selection expired. Search again.")
-        _, _, _, payload, replace_targets, current = value
+        payload, replace_targets, current = value.payload, value.replace_targets, value.current
         if isinstance(current, _SonarrLibrary) and current.series_id in self._replacing_series:
             raise MediaError("A replacement for this series is already in progress.")
         if isinstance(current, _SonarrLibrary) and not replace_library:
@@ -1097,6 +1140,8 @@ class ReleaseSelections:
         if movie_id in self._replacing_movies:
             raise MediaError("A replacement for this movie is already in progress.")
         if replace_queue_id is None and replace_file_id is None:
+            if value.warned and confirm_warning is not True:
+                raise MediaError("Review the release warning and choose Download anyway to continue.")
             self.tokens.pop(token)
             await client.request("POST", "release", payload=payload, timeout=60)
             return None

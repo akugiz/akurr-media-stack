@@ -531,6 +531,10 @@ export function createDemoHass(){
               const target = demoEpisodes.filter(ep => pack ? ep.season === message.season_number : ep.id === message.media_id);
               const existing = target.filter(ep => ep.has_file).length;
               const release = releases.find(row => row.full_season === pack);
+              if (release && target[0]?.season > 0 && (pack || !existing)) {
+                releases.push({...release, title: `Alternate.${release.title}`, seeders: 27,
+                  token: `${release.token}-unmatched-${message.series_id}`, rejected: true, rejections: ["Unknown Series"]});
+              }
               if (role === "admin" && release && existing) {
                 const season = target[0].season;
                 const quality = season === 1 ? "SDTV" : "Bluray-2160p";

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.68
+
+- ⚠️ See why Sonarr or Radarr flagged a movie, season pack or episode. Tap **Download** and then **Download anyway** to send the chosen release to the manager, even for **Unknown Series** or **Unknown Movie**.
+- Unconfirmed matches can download separately. Akurr explains when a release matches a different title, season or episode, and keeps replacement controls limited to verified matches.
+
 ## 0.1.67
 
 - ⏮️ Use the buttons beside Pause on the Android player to jump **−10 s / +10 s**. For shows, you can still choose **Previous / next episode** in the card settings.
