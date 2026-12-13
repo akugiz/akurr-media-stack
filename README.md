@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.45
+    - url: /akurr/akurr-card.js?v=0.1.46
       type: module
 ```
 
@@ -133,6 +133,8 @@ In **Radarr → Library**, open a movie to see its downloaded files, quality, si
 
 Use **Recently added** above the Radarr and Sonarr library results to see the newest additions first with your current filters. Select it again to return to your chosen sort order.
 
+In **Radarr → Activity**, a movie can appear as **Downloading · Waiting for Radarr** as soon as its recent grab and an active qBittorrent download share the same torrent hash. Akurr replaces this read-only row with the regular queue entry when Radarr reports it. Only confirmed queue entries have import or replacement controls.
+
 In **Radarr → Activity**, select **Import** beside a movie that is **Waiting to import** or **Import blocked**. Akurr shows the file, its quality, and any reason Radarr gives for holding it. Select **Review import** or **Review replacement** and confirm. If the movie already has a library file, **Import and replace** replaces that copy, including when you choose a lower-quality release. These actions require a Home Assistant administrator.
 
 Select **Find another release** beside a queued movie to search for a different version. In **Choose a release**, tap indexer buttons to filter the results and use **All** to see every indexer.
@@ -149,7 +151,7 @@ Open **Edit card → Radarr library categories** or **Sonarr library categories*
 
 Choose a folder from the category row. Use **Filters** beside the library search to narrow that category by download status, monitoring, year, or genre. Sort by title, release year, or recently added. **Reset filters** keeps your category selected. Choose **All movies** or **All TV shows** to browse across folders. Akurr remembers your selections separately for movies and TV while you use the card.
 
-In **Discover**, movie posters and details show **Downloaded** when Radarr has imported a file or Seerr reports the movie available. **In progress** shows the percentage available from Radarr's queue. The badges update with the card's live Radarr data.
+In **Discover**, movie posters and details show **Downloaded** when Radarr has imported a file or Seerr reports the movie available. **In progress** follows the movie's queue percentage, including matching qBittorrent updates. The badges update with the card's live Radarr data.
 
 Open any title in **Discover** for genres, runtime, age rating, director or creators, and up to six cast members with their roles and portraits where available. TV shows can include episode length and the number of seasons and episodes. The details label TMDB, Rotten Tomatoes critics and audience, and IMDb movie scores separately when Seerr provides them.
 
@@ -179,8 +181,9 @@ Addresses and API keys stay in the integration configuration on the Home Assista
 
 ## Refreshes and failure handling
 
-- Downloads refresh every 10 seconds by default; configurable from 5 to 300 seconds.
-- Radarr/Sonarr activity is cached for 30 seconds and libraries for 2 minutes. With Seerr connected, Akurr refreshes the Radarr library for the movie badges and checks it sooner when a movie leaves the queue.
+- qBittorrent, Radarr and Sonarr queues update together every 10 seconds by default. You can set the refresh interval from 5 to 300 seconds.
+- Active downloads use qBittorrent progress and time remaining when the torrent hash matches. If qBittorrent is offline or the hash is missing, Akurr uses the manager's data. Radarr and Sonarr handle imports as usual.
+- Akurr caches recent history for 30 seconds and checks Radarr history sooner for downloads missing from its queue. Libraries are cached for 2 minutes. With Seerr connected, Akurr also checks the Radarr library when a movie leaves the queue.
 - Seerr discovery pages are cached for 2 minutes and fetched as Explore needs them. Torrent.ai feed pages refresh every 15 minutes, up to 50 entries per category.
 - **Now playing** checks Jellystat every second while the Playback tab is visible. Recent watch history is cached for 2 minutes.
 - All cards share the same integration cache. An unavailable service is marked offline, while other services keep working. Existing cached data remains visible with a stale warning.

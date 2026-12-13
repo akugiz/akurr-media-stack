@@ -1997,6 +1997,28 @@ test("Radarr reviews the selected queue item and reports an incomplete replaceme
   } finally { card.disconnectedCallback(); }
 });
 
+test("Radarr shows a live download while waiting for the real queue row and its controls", async () => {
+  const card = await connectedCard();
+  const html = () => card.shadowRoot.innerHTML;
+  try {
+    card._nav("radarr");
+    const queue = card._serviceData("radarr").queue;
+    const [confirmed] = queue.rows;
+    queue.total = 1;
+    queue.rows = [{...confirmed, id: null, percent: 45, state: "waitingForRadarr", eta: "0:00:25"}];
+    card._render({live: true});
+    assert.match(html(), /Download queue · 1/);
+    assert.match(html(), /Downloading · Waiting for Radarr · 0:00:25/);
+    assert.match(html(), /width:45%/);
+    assert.doesNotMatch(html(), /open-queue-import|find-queue-releases|waitingForRadarr/);
+    queue.rows = [{...confirmed, percent: 65}];
+    card._render({live: true});
+    assert.doesNotMatch(html(), /Waiting for Radarr/);
+    assert.match(html(), /width:65%/);
+    assert.equal(html().match(/data-action="find-queue-releases"/g)?.length, 1);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Radarr Activity opens a replacement search for the selected queue item", async () => {
   const card = await connectedCard();
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});

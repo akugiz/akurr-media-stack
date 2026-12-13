@@ -1711,6 +1711,139 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(state["services"]["seerr"]["connected"])
         self.assertEqual(state["services"]["seerr"]["data"], {"movies": [1]})
 
+    async def test_new_radarr_download_appears_before_queue_scan_then_uses_live_torrent_progress(self):
+        key = "aB" * 20
+        movie = {"id": 42, "tmdbId": 321, "title": "New movie"}
+        grabbed = {"id": 7, "eventType": "grabbed", "movie": movie, "downloadId": key.upper()}
+        queued = {"id": 30, "movie": movie, "movieId": 42, "downloadId": key.upper(), "title": "New movie",
+                  "status": "downloading", "trackedDownloadState": "downloading", "size": 100, "sizeleft": 95}
+        transfer = {"hash": key.lower(), "state": "downloading", "name": "Different filename", "eta": 25}
+        qb = SimpleNamespace(snapshot=AsyncMock(side_effect=[
+            {"torrents": []}, {"torrents": [{**transfer, "progress": 0.45}]},
+            {"torrents": [{**transfer, "progress": 0.65}]}, {"torrents": [{**transfer, "progress": 0.79}]},
+            MediaError("Offline"), {"torrents": [{**transfer, "progress": 0.88}]},
+        ]))
+        queue, history, requests = [], [], []
+
+        async def request(method, path, *, params=None):
+            self.assertEqual(method, "GET")
+            requests.append(path)
+            if path == "queue":
+                self.assertEqual((params["sortKey"], params["sortDirection"]), ("added", "descending"))
+                return {"totalRecords": len(queue), "records": list(queue)}
+            if path == "history":
+                return {"totalRecords": len(history), "records": list(history)}
+            if path == "movie":
+                return [movie]
+            self.fail(path)
+
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = SimpleNamespace(entry_id="entry-1", title="Test server")
+        coordinator.clients = {"radarr": SimpleNamespace(service="radarr", request=request), "qbittorrent": qb,
+                               "seerr": SimpleNamespace(popular_page=AsyncMock(return_value={"results": []}))}
+        coordinator.data = None
+        coordinator._cache, coordinator._locks = {}, {}
+
+        async def poll():
+            coordinator.data = await coordinator._async_update_data()
+            radarr = coordinator.data["services"]["radarr"]
+            self.assertTrue(radarr["connected"])
+            self.assertNotIn(key.lower(), json.dumps(radarr).lower())
+            return radarr["data"]["queue"]
+
+        self.assertEqual((await poll())["total"], 0)
+        history.append(grabbed)
+        early = await poll()
+        self.assertEqual(early["total"], 1)
+        self.assertEqual(early["movie_progress"], {"321": 45})
+        row, = early["rows"]
+        self.assertEqual((row["id"], row["title"], row["state"], row["eta"]),
+                         (None, movie["title"], "waitingForRadarr", "0:00:25"))
+        self.assertFalse(row["can_import"])
+        self.assertEqual(coordinator.data["services"]["radarr"]["data"]["history"]["rows"][0]["id"], 7)
+        queue.append(queued)
+        for expected in (65, 79):
+            confirmed = await poll()
+            self.assertEqual(confirmed["total"], 1)
+            row, = confirmed["rows"]
+            self.assertEqual((row["id"], row["state"], row["percent"]), (30, "downloading", expected))
+            self.assertEqual(confirmed["movie_progress"], {"321": expected})
+
+        fallback = await poll()
+        self.assertFalse(coordinator.data["services"]["qbittorrent"]["connected"])
+        self.assertEqual(fallback["rows"][0]["percent"], 5)
+        queue[0] = {**queued, "status": "completed", "trackedDownloadState": "importPending", "sizeleft": 0}
+        waiting = await poll()
+        self.assertEqual(waiting["movie_progress"], {"321": 100})
+        self.assertTrue(waiting["rows"][0]["can_import"])
+        self.assertEqual(waiting["rows"][0]["state"], "importPending")
+        self.assertEqual(qb.snapshot.await_count, 6)
+        self.assertEqual(requests.count("queue"), 6)
+        self.assertEqual(requests.count("history"), 2)
+        self.assertEqual(requests.count("movie"), 1)
+
+    async def test_live_queue_ignores_titles_stale_grabs_completed_downloads_and_partial_pages(self):
+        key = "f" * 40
+        grab = {"id": 8, "movieId": 2, "eventType": "grabbed", "sourceTitle": "Same title", "downloadId": key}
+        torrent = {"name": "Same title", "state": "downloading", "progress": .65, "hash": key}
+        cases = [
+            ([grab], {**torrent, "hash": "e" * 40}, 0),
+            ([{**grab, "downloadId": "invalid"}], {**torrent, "hash": "invalid"}, 0),
+            ([{**grab, "eventType": "downloadFolderImported"}, grab], torrent, 0),
+            ([{**grab, "eventType": "downloadFailed"}, grab], torrent, 0),
+            ([grab], {**torrent, "state": "uploading", "progress": 1}, 0),
+            ([grab], {**torrent, "state": "pausedDL"}, 0),
+            ([grab], {**torrent, "progress": -1}, 0),
+            ([grab], torrent, 30),
+        ]
+        for events, transfer, total in cases:
+            with self.subTest(events=events, transfer=transfer, total=total):
+                session = Session(Response({"records": [], "totalRecords": total}), Response({"records": events}))
+                coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+                coordinator.entry = SimpleNamespace(entry_id="entry-1", title="Test server")
+                coordinator.clients = {"qbittorrent": SimpleNamespace(snapshot=AsyncMock(return_value={"torrents": [transfer]})),
+                                       "radarr": JsonClient(session, {"url": "http://radarr.test"}, "radarr")}
+                coordinator.data = None
+                coordinator._cache, coordinator._locks = {}, {}
+                service = (await coordinator._async_update_data())["services"]["radarr"]
+                self.assertTrue(service["connected"])
+                self.assertEqual(service["data"]["queue"], {"total": total, "rows": []})
+
+    async def test_radarr_queue_without_hash_keeps_manager_progress_and_does_not_duplicate_movie(self):
+        key = "a" * 40
+        row = {"id": 80, "movieId": 2, "status": "downloading", "size": 200, "sizeleft": 180}
+        grab = {"id": 30, "movieId": 2, "downloadId": key, "eventType": "grabbed"}
+        session = Session(Response({"records": [row], "totalRecords": 1}), Response({"records": [grab]}))
+        client = JsonClient(session, {"url": "http://radarr.test"}, "radarr")
+        transfers = {key: {"group": "downloading", "progress": .65}}
+        data = await activity(client, downloads=asyncio.sleep(0, result=transfers))
+        self.assertEqual(data["queue"]["total"], 1)
+        only, = data["queue"]["rows"]
+        self.assertEqual((only["id"], only["percent"]), (80, 10))
+
+    async def test_shared_torrent_updates_sonarr_episodes_without_creating_extra_rows(self):
+        key = "ab" * 32
+        queue = {"totalRecords": 2, "records": [
+            {"id": i, "seriesId": 35, "episode": {"seasonNumber": 1, "episodeNumber": i},
+             "downloadId": key.upper(), "status": "downloading", "size": 100, "sizeleft": 90} for i in (1, 2)
+        ]}
+        session = Session(Response(queue), Response({"records": []}), Response(queue))
+        qb = SimpleNamespace(snapshot=AsyncMock(side_effect=[
+            {"torrents": [{"hash": key, "state": "downloading", "progress": .5, "eta": 8640000}]},
+            {"torrents": [{"hash": key, "state": "uploading", "progress": 1}]},
+        ]))
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = SimpleNamespace(entry_id="entry-1", title="Test server")
+        coordinator.clients = {"sonarr": JsonClient(session, {"url": "http://sonarr.test"}, "sonarr"), "qbittorrent": qb}
+        coordinator.data = None
+        coordinator._cache, coordinator._locks = {}, {}
+        for percent in (50, 100):
+            service = (await coordinator._async_update_data())["services"]["sonarr"]
+            self.assertTrue(service["connected"])
+            rows = service["data"]["queue"]["rows"]
+            self.assertEqual([(r["episode"], r["percent"], r["eta"]) for r in rows],
+                             [("S01E01", percent, None), ("S01E02", percent, None)])
+
     async def test_radarr_movie_progress_and_imported_status_are_matched_by_tmdb_id(self):
         class Radarr:
             service = "radarr"
@@ -1745,7 +1878,6 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         coordinator.data = {"services": {"radarr": {"data": downloading}}}
 
         radarr.size_left = 0
-        coordinator._cache.pop("radarr/activity")
         waiting_for_import = await coordinator._read_service("radarr")
         self.assertEqual(waiting_for_import["queue"]["movie_progress"]["321"], 100)
         self.assertEqual(waiting_for_import["downloaded_movie_ids"], [])
@@ -1753,7 +1885,6 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         coordinator.data = {"services": {"radarr": {"data": waiting_for_import}}}
 
         radarr.imported = True
-        coordinator._cache.pop("radarr/activity")
         completed = await coordinator._read_service("radarr")
         self.assertNotIn("321", completed["queue"]["movie_progress"])
         self.assertEqual(completed["downloaded_movie_ids"], [321])

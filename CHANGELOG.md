@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.46
+
+- Refresh Radarr and Sonarr queues on each download poll and use matching qBittorrent progress and time remaining.
+- Show a read-only movie row when a recent Radarr grab is already downloading in qBittorrent. The confirmed queue row takes over automatically.
+
 ## 0.1.45
 
 - Add Watch trailer to Seerr movie and TV details. When no direct trailer is available, Find trailer opens a YouTube search.

@@ -2,58 +2,150 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
+from datetime import timedelta
 from hashlib import sha256
 import json
 from pathlib import PurePosixPath, PureWindowsPath
+import re
 import secrets
 from time import monotonic
 
 from .api import MediaError
+from .const import TORRENT_HASH_PATTERN
 from .models import activity_row, download_percent, imdb_title_id, poster_url, radarr_ratings
 
 
-def _movie_queue_progress(records):
-    progress = {}
-    for record in records:
-        tmdb_id = (record.get("movie") or {}).get("tmdbId")
-        if type(tmdb_id) is not int or tmdb_id < 1 or record.get("status") == "failed":
+def _torrent_key(value):
+    if isinstance(value, str) and re.fullmatch(TORRENT_HASH_PATTERN, value):
+        return value.lower()
+    return None
+
+
+def live_transfers(torrents):
+    """Match only verified torrent hashes and usable progress from the current poll."""
+    transfers = {}
+    for torrent in torrents:
+        key = _torrent_key(torrent.get("hash"))
+        progress = torrent.get("progress")
+        if not key or type(progress) not in (int, float) or not 0 <= progress <= 1:
             continue
-        key = str(tmdb_id)
-        percent = download_percent(record)
-        previous = progress.get(key)
-        if previous is None or (percent is not None and percent > previous):
-            progress[key] = percent
-    return progress
+        if torrent.get("group") == "downloading" or (progress == 1 and torrent.get("group") == "seeding"):
+            transfers[key] = torrent
+    return transfers
 
 
-async def activity(client, *, with_movie_progress=False):
-    include = {"includeMovie": "true"} if client.service == "radarr" else {"includeSeries": "true", "includeEpisode": "true"}
+def _current_transfer(record, transfers):
+    if (record.get("status") in ("downloading", "queued", None)
+            and record.get("trackedDownloadState") in ("downloading", None)):
+        return transfers.get(_torrent_key(record.get("downloadId")))
+    return None
 
-    async def section(name):
-        params = {"page": 1, "pageSize": 20, **include}
-        if name == "history":
-            params.update(sortKey="date", sortDirection="descending")
-        data = await client.request("GET", name, params=params)
-        records = data.get("records", [])
-        result = {"total": data.get("totalRecords", 0), "rows": [activity_row(r, name) for r in records]}
-        if name == "queue" and client.service == "radarr":
-            for row, record in zip(result["rows"], records):
-                row["can_import"] = _ready_for_queue_import(record)
-        if name == "queue" and with_movie_progress:
-            if result["total"] > len(records):
-                try:
-                    all_records = await client.request("GET", "queue/details", params=include)
-                    if isinstance(all_records, list):
-                        records = all_records
-                except MediaError:
-                    pass  # The activity page and its available progress still work.
-            result["movie_progress"] = _movie_queue_progress(records)
-        return result
 
-    queue, history = await asyncio.gather(section("queue"), section("history"))
-    return {"queue": queue, "history": history}
+def _record_progress(progress, tmdb_id, percent):
+    if type(tmdb_id) is not int or tmdb_id < 1:
+        return
+    key = str(tmdb_id)
+    previous = progress.get(key)
+    if previous is None or (percent is not None and percent > previous):
+        progress[key] = percent
+
+
+def _include(client):
+    return {"includeMovie": "true"} if client.service == "radarr" else {"includeSeries": "true", "includeEpisode": "true"}
+
+
+async def _history(client):
+    params = {"page": 1, "pageSize": 20, "sortKey": "date", "sortDirection": "descending", **_include(client)}
+    data = await client.request("GET", "history", params=params)
+    records = data.get("records", [])
+    rows = [activity_row(record, "history") for record in records]
+    grabs = {}
+    if client.service == "radarr":
+        # Newest event wins. Never revive a failed, removed or already imported download.
+        seen = set()
+        for record, row in zip(records, rows):
+            key = _torrent_key(record.get("downloadId"))
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            if (record.get("eventType") in ("grabbed", 1)
+                    and type(row["media_id"]) is int and row["media_id"] > 0):
+                grabs[key] = (row, (record.get("movie") or {}).get("tmdbId"))
+    return {"total": data.get("totalRecords", 0), "rows": rows}, grabs
+
+
+async def _queue(client, with_movie_progress):
+    include = _include(client)
+    params = {"page": 1, "pageSize": 20, **include}
+    if client.service == "radarr":
+        params.update(sortKey="added", sortDirection="descending")
+    data = await client.request("GET", "queue", params=params)
+    page = data.get("records", [])
+    total = data.get("totalRecords", len(page))
+    records = page
+    if with_movie_progress and total > len(page):
+        try:
+            all_records = await client.request("GET", "queue/details", params=include)
+            if isinstance(all_records, list):
+                records = all_records
+        except MediaError:
+            pass  # The activity page and its available progress still work.
+    return total, page, records
+
+
+def _apply_transfer(row, torrent):
+    row["percent"] = torrent["progress"] * 100
+    seconds = torrent.get("eta")
+    row["eta"] = str(timedelta(seconds=seconds)) if type(seconds) is int and 0 < seconds < 8640000 else None
+
+
+async def activity(client, *, with_movie_progress=False, downloads=None, cached=None):
+    """Combine the current queue with recent history and this poll's qBittorrent snapshot."""
+    total, page, records = await _queue(client, with_movie_progress)
+    transfers = await downloads if downloads is not None else {}
+    # A grab can precede Radarr's own scan. Don't infer missing rows from a partial queue.
+    pending = {}
+    if transfers and client.service == "radarr" and total == len(page):
+        queued = {_torrent_key(record.get("downloadId")) for record in page}
+        pending = {key: torrent for key, torrent in transfers.items()
+                   if key not in queued and torrent["group"] == "downloading" and torrent["progress"] < 1}
+    if cached:
+        recent, grabs = await cached(f"{client.service}/history", 0 if pending else 30, lambda: _history(client))
+    else:
+        recent, grabs = await _history(client)
+
+    rows = []
+    for record in page:
+        row = activity_row(record, "queue")
+        if client.service == "radarr":
+            row["can_import"] = _ready_for_queue_import(record)
+        if torrent := _current_transfer(record, transfers):
+            _apply_transfer(row, torrent)
+        rows.append(row)
+
+    progress = {}
+    if with_movie_progress:
+        for record in records:
+            if record.get("status") != "failed":
+                torrent = _current_transfer(record, transfers)
+                percent = torrent["progress"] * 100 if torrent else download_percent(record)
+                _record_progress(progress, (record.get("movie") or {}).get("tmdbId"), percent)
+
+    # If Radarr lists the movie but omits its hash, keep its row without guessing a match.
+    unidentified = {row["media_id"] for row, record in zip(rows, page) if not _torrent_key(record.get("downloadId"))}
+    early_rows = []
+    for key, (grab, tmdb_id) in grabs.items():
+        if key in pending and grab["media_id"] not in unidentified:
+            row = {**grab, "id": None, "state": "waitingForRadarr", "can_import": False}
+            _apply_transfer(row, pending[key])
+            early_rows.append(row)
+            if with_movie_progress:
+                _record_progress(progress, tmdb_id, row["percent"])
+    queue = {"total": total + len(early_rows), "rows": early_rows + rows}
+    if with_movie_progress:
+        queue["movie_progress"] = progress
+    return {"queue": queue, "history": recent}
 
 
 async def library_records(client):

@@ -49,7 +49,7 @@ class AkurrCoordinator(DataUpdateCoordinator):
             if key.startswith(service + "/"):
                 self._cache.pop(key, None)
 
-    async def _read_service(self, name):
+    async def _read_service(self, name, *, downloads=None):
         client = self.client(name)
         if name == "qbittorrent":
             data = await client.snapshot()
@@ -61,8 +61,8 @@ class AkurrCoordinator(DataUpdateCoordinator):
             return data
         if name in ("radarr", "sonarr"):
             with_movie_progress = name == "radarr" and "seerr" in self.clients
-            data = await self.cached(
-                f"{name}/activity", 30, lambda: manager.activity(client, with_movie_progress=with_movie_progress),
+            data = await manager.activity(
+                client, with_movie_progress=with_movie_progress, downloads=downloads, cached=self.cached,
             )
             if with_movie_progress:
                 downloaded_ids = await self._downloaded_movies(data["queue"]["movie_progress"])
@@ -151,16 +151,35 @@ class AkurrCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         previous = (self.data or {}).get("services", {})
 
-        async def read(name):
+        async def read(name, **kwargs):
             try:
-                data = await self._read_service(name)
-                return name, {"connected": True, "data": data, "error": None}
+                data = await self._read_service(name, **kwargs)
+                return {"connected": True, "data": data, "error": None}
             except (MediaError, ValueError, TypeError, KeyError) as err:
                 # Preserve the last successful data with an explicit stale indicator.
                 error = str(err) if isinstance(err, MediaError) else "The service returned unexpected data."
-                return name, {"connected": False, "data": previous.get(name, {}).get("data"), "error": error}
+                return {"connected": False, "data": previous.get(name, {}).get("data"), "error": error}
 
-        services = dict(await asyncio.gather(*(read(name) for name in self.clients)))
+        # Reuse this poll's qBittorrent request, never its stale data after a failed read.
+        async def live_transfers(snapshot):
+            service = await snapshot
+            return manager.live_transfers(service["data"]["torrents"]) if service["connected"] else {}
+
+        async with asyncio.TaskGroup() as group:
+            jobs = {}
+            downloads = None
+            if "qbittorrent" in self.clients:
+                jobs["qbittorrent"] = group.create_task(read("qbittorrent"))
+                if "radarr" in self.clients or "sonarr" in self.clients:
+                    downloads = group.create_task(live_transfers(jobs["qbittorrent"]))
+            for name in self.clients:
+                if name in jobs:
+                    continue
+                if downloads is not None and name in ("radarr", "sonarr"):
+                    jobs[name] = group.create_task(read(name, downloads=downloads))
+                else:
+                    jobs[name] = group.create_task(read(name))
+        services = {name: jobs[name].result() for name in self.clients}
         return {"entry_id": self.entry.entry_id, "title": self.entry.title, "services": services}
 
     async def _downloaded_movies(self, movie_progress):
