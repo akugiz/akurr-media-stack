@@ -195,6 +195,8 @@ export function createDemoHass(){
     }]];
   }));
   const demoReplacementImports = new Map();
+  const demoSonarrReplacements = new Map();
+  const demoSonarrImports = new Map();
   const state={entry_id:"akurr-demo",title:"Akurr",services:{
     qbittorrent:{connected:true,error:null,data:{version:"v5.1.0",stats:{dl_info_speed:8.4*MiB,up_info_speed:512*1024,alltime_dl:4.2*1024**4,alltime_ul:1.6*1024**4,free_space_on_disk:1.24*1024**4},torrents}},
     radarr:{connected:true,error:null,data:{queue:{total:3,movie_progress:{[movies[0].id]:68,[movies[2].id]:14},rows:[
@@ -384,6 +386,11 @@ export function createDemoHass(){
         if (message.kind === "radarr_ratings") return message.media_id === 693134
           ? {imdbScore: 8.4, criticsScore: 92, metacriticScore: 79, traktScore: 8.3} : {};
         if(message.kind==="episodes")return structuredClone(demoEpisodes);
+        if (message.kind === "sonarr_queue_imports") {
+          const item = demoSonarrImports.get(message.queue_id);
+          if (role !== "admin" || !item || item.seriesId !== message.media_id) throw new Error("Check Sonarr Activity again.");
+          return structuredClone({choices: [item], messages: []});
+        }
         if (message.kind === "radarr_queue_imports") {
           if (role !== "admin") throw new Error("Only Home Assistant administrators can import Radarr files.");
           const queued = state.services.radarr.data.queue.rows.find(row =>
@@ -406,7 +413,23 @@ export function createDemoHass(){
         if (message.kind === "releases") {
           if (message.service === "sonarr") {
             const releases = demoSonarrReleases(message);
-            if (message.replace_queue_id == null) return structuredClone(releases);
+            if (message.replace_queue_id == null) {
+              const pack = message.season_number != null;
+              const target = demoEpisodes.filter(ep => pack ? ep.season === message.season_number : ep.id === message.media_id);
+              const existing = target.filter(ep => ep.has_file).length;
+              const release = releases.find(row => row.full_season === pack);
+              if (role === "admin" && release && existing) {
+                const season = target[0].season;
+                const quality = season === 1 ? "SDTV" : "Bluray-2160p";
+                release.token += `-library-${message.series_id}`;
+                release.rejected = true;
+                release.rejections = [`Existing file meets cutoff: ${quality}`];
+                release.replace_library = {season, episode: pack ? null : target[0].episode, existing,
+                  missing: target.length - existing, file_count: existing, qualities: [quality]};
+                demoSonarrReplacements.set(release.token, {release, target, seriesId: message.series_id});
+              }
+              return structuredClone(releases);
+            }
             const queued = state.services.sonarr.data.queue.rows.find(row => row.id === message.replace_queue_id);
             if (!queued || role !== "admin") throw new Error("Check Sonarr Activity again.");
             const matching = releases.filter(row => row.full_season === (message.season_number != null));
@@ -526,7 +549,27 @@ export function createDemoHass(){
           movie.category = movie.has_file ? "downloaded" : movie.monitored ? "missing" : "optional";
           update();
         }
-        if (message.action === "grab" && message.replace_queue_id && message.service === "sonarr") {
+        if (message.action === "grab" && message.replace_library && message.service === "sonarr") {
+          const selected = demoSonarrReplacements.get(message.token);
+          if (!selected) throw new Error("Search Sonarr again.");
+          demoSonarrReplacements.delete(message.token);
+          const {release, target, seriesId} = selected;
+          const queue = state.services.sonarr.data.queue;
+          const id = Math.max(...queue.rows.map(item => item.id)) + 1;
+          const held = release.replace_library.season === 2;
+          const files = target.map(ep => {
+            const episodes = `S0${ep.season}E0${ep.episode}`;
+            return {episodes, name: `${episodes}.WEB-DL.mkv`, quality: release.quality, size: release.size / target.length};
+          });
+          queue.rows.push({...shows[seriesId - 1], id, media_id: seriesId, percent: held ? 100 : 0,
+            episode: files[0].episodes, quality: release.quality, state: held ? "importPending" : "downloading", can_import: held});
+          queue.total = queue.rows.length;
+          if (held) demoSonarrImports.set(id, {seriesId, token: `demo-sonarr-import-${id}`, files,
+            name: release.title, current: files.filter((_, i) => target[i].has_file).map(f => f.episodes).join(", "),
+            current_quality: release.replace_library.qualities[0], size: release.size,
+            rejections: ["Sonarr flagged this download as a possible downgrade."]});
+          update();
+        } else if (message.action === "grab" && message.replace_queue_id && message.service === "sonarr") {
           const rows = state.services.sonarr.data.queue.rows;
           const queued = rows.find(row => row.id === message.replace_queue_id);
           if (!queued) throw new Error("Check Sonarr Activity again.");
@@ -555,7 +598,15 @@ export function createDemoHass(){
             release: release.title, name: `${movie.title} - ${release.quality}.mkv`, quality: release.quality, size: release.size,
           });
         }
-        if (message.action === "import_replacement") {
+        if (message.action === "import_replacement" && message.service === "sonarr") {
+          const entry = [...demoSonarrImports].find(([, item]) => item.token === message.token);
+          if (!entry) throw new Error("Review the completed download again.");
+          const queue = state.services.sonarr.data.queue;
+          queue.rows = queue.rows.filter(row => row.id !== entry[0]);
+          queue.total = queue.rows.length;
+          demoSonarrImports.delete(entry[0]);
+          update();
+        } else if (message.action === "import_replacement") {
           const entry = [...demoReplacementImports].find(([, item]) => item.token === message.token);
           if (!entry) throw new Error("Review the completed download again before importing it.");
           const [movieId, importFile] = entry;

@@ -2902,6 +2902,134 @@ test("Sonarr Activity separates single episodes from shared packs and protects o
   } finally { card.disconnectedCallback(); }
 });
 
+test("Sonarr Library reviews a downloaded episode at cutoff and keeps the file until import", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const messages = [], callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.action === "grab") messages.push(message);
+    return callWS(message);
+  };
+  const html = () => card.shadowRoot.innerHTML;
+  try {
+    card._nav("sonarr");
+    await card._loadLibrary("sonarr");
+    const [show] = card._libraries.sonarr;
+    await card._openLibrary(show, "sonarr");
+    await click("find-library-releases");
+    await click("episode-releases", {episodeId: "100"});
+    assert.match(html(), /Existing file meets cutoff: SDTV/);
+    assert.match(html(), /Profile rejection/);
+    assert.match(html(), /Grab &amp; replace/);
+    assert.doesNotMatch(html(), /data-action="grab-release"/);
+    await click("grab-release", {index: 0});
+    click("review-release-replace", {index: 0});
+    assert.match(html(), /Replace S01E01\?/);
+    assert.match(html(), /SDTV · 1 file/);
+    assert.match(html(), /New release[^]*WEB-1080p/);
+    assert.doesNotMatch(html(), /remove the old download|Replace queued download/);
+    click("cancel-release-replace");
+    assert.equal(messages.length, 0);
+    click("review-release-replace", {index: 0});
+    card._service("sonarr").connected = false;
+    await click("confirm-release-replace");
+    assert.equal(messages.length, 0);
+    card._service("sonarr").connected = true;
+    const pending = click("confirm-release-replace");
+    await click("confirm-release-replace");
+    await pending;
+    assert.deepEqual(messages, [{type: "akurr/action", entry_id: "akurr-demo", action: "grab", service: "sonarr",
+      token: "demo-sonarr-episode-S01E01-library-1", replace_library: true}]);
+    assert.match(html(), /Replacement requested in Sonarr/);
+    assert.doesNotMatch(html(), /data-action="review-release-replace"/);
+    assert.equal(card._dialog.episode.has_file, true);
+    click("back-sonarr-picker");
+    await click("episode-releases", {episodeId: "104"});
+    assert.match(html(), /data-action="grab-release"/);
+    assert.doesNotMatch(html(), /Grab &amp; replace/);
+    click("review-release-replace", {index: 0});
+    assert.equal(card._dialog.replacement, undefined);
+    await click("grab-release", {index: 0});
+    assert.equal(messages[1].token, "demo-sonarr-episode-S01E05");
+    assert.equal(messages[1].replace_library, undefined);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Sonarr Library reviews a season pack and a held download before sending a separate manual import", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const html = () => card.shadowRoot.innerHTML;
+  const messages = [], callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.action || message.kind === "sonarr_queue_imports") messages.push(message);
+    return callWS(message);
+  };
+  try {
+    card._nav("sonarr");
+    await card._loadLibrary("sonarr");
+    await card._openSonarrPicker(card._libraries.sonarr[0]);
+    await card._findLibraryReleases({seasonNumber: 2});
+    click("review-release-replace", {index: 1});
+    assert.match(html(), /Replace Season 2\?/);
+    assert.match(html(), /Replace 3 episodes and add 2 missing episodes/);
+    assert.match(html(), /Bluray-2160p · 3 files/);
+    assert.doesNotMatch(html(), /Replace S02E01/);
+    await click("confirm-release-replace");
+    assert.equal(messages[0].token, "demo-sonarr-season-pack-S02-library-1");
+    assert.equal(messages[0].replace_library, true);
+    assert.equal(messages[0].replace_queue_id, undefined);
+    click("close-dialog");
+    const waiting = card._serviceData("sonarr").queue.rows.find(row => row.can_import);
+    assert.match(html(), /Import replacement/);
+    await click("open-queue-import", {queueId: waiting.id});
+    assert.deepEqual(messages[1], {type: "akurr/data", entry_id: "akurr-demo", kind: "sonarr_queue_imports",
+      media_id: 1, queue_id: waiting.id});
+    assert.match(html(), /S02E05\.WEB-DL\.mkv/);
+    assert.match(html(), /possible downgrade/);
+    click("review-import-replacement", {index: 0});
+    assert.match(html(), /Replace S02E01, S02E02, S02E03 \(Bluray-2160p\)\?/);
+    assert.match(html(), /This can lower the quality/);
+    click("cancel-import-replacement");
+    assert.equal(messages.length, 2);
+    click("review-import-replacement", {index: 0});
+    await click("confirm-import-replacement");
+    assert.deepEqual(messages[2], {type: "akurr/action", entry_id: "akurr-demo", action: "import_replacement",
+      service: "sonarr", token: `demo-sonarr-import-${waiting.id}`});
+    assert.match(html(), /Import sent to Sonarr/);
+    assert.equal(card._serviceData("sonarr").queue.total, 3);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Sonarr Library shows a stale file warning and drops the review on losing administrator access", async () => {
+  const card = await connectedCard();
+  const callWS = card._hass.callWS;
+  let grabs = 0;
+  card._hass.callWS = message => {
+    if (message.action === "grab") {
+      grabs++;
+      throw new Error("The episodes or files in Sonarr changed. Search again to review them.");
+    }
+    return callWS(message);
+  };
+  try {
+    card._nav("sonarr");
+    await card._openSonarrPicker({id: 1, title: "Series"});
+    await card._findLibraryReleases({seasonNumber: 1});
+    card._reviewReleaseReplacement(1);
+    await card._replaceRelease();
+    assert.match(card.shadowRoot.innerHTML, /files in Sonarr changed/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Replacement requested/);
+    card._hass.setRole("requester");
+    assert.equal(card._dialog, null);
+    await card._openSonarrPicker({id: 1, title: "Series"});
+    await card._findLibraryReleases({seasonNumber: 1});
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Grab &amp; replace|data-action="grab-release"/);
+    card._reviewReleaseReplacement(1);
+    await card._replaceRelease();
+    assert.equal(grabs, 1);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Sonarr queue controls and pack confirmation fit phone and desktop layouts", async t => {
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
@@ -2917,16 +3045,23 @@ test("Sonarr queue controls and pack confirmation fit phone and desktop layouts"
     card._dialog.rows[0].replace_options[0].title = "Long.Release.".repeat(15);
     card._reviewReleaseReplacement(0);
     const confirm = card._releasesDialog(card._dialog);
+    await card._openSonarrPicker({id: 1, title: "Series"});
+    await card._findLibraryReleases({seasonNumber: 1});
+    card._dialog.rows[1].title = "Long.Release.".repeat(15);
+    card._dialog.rows[1].replace_library.qualities = ["Quality".repeat(12), "SDTV"];
+    card._reviewReleaseReplacement(1);
+    const library = card._releasesDialog(card._dialog);
     const page = `<!doctype html><div id="host"></div><script>
       const host = document.getElementById("host");
       const root = host.attachShadow({mode: "open"});
-      root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${queue}</main><div class="dialog-body">${confirm}</div>`)};
+      root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${queue}</main><div class="dialog-body">${confirm}</div><div class="dialog-body">${library}</div>`)};
       const results = [280, 320, 360, 390, 540, 760, 1100].map(width => {
         host.style.width = width + "px";
         const controls = [...root.querySelectorAll(".sonarr-queue button,.queue-search button,.release-grab-actions button,.file-confirm button,select")];
-        const layout = [...root.querySelectorAll(".queue-row-head,.dialog-body,.file-confirm,.release-search-row")];
-        return controls.length >= 8 && controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
+        const layout = [...root.querySelectorAll(".queue-row-head,.dialog-body,.file-confirm,.release-search-row,.replacement-qualities")];
+        return controls.length >= 12 && controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
           layout.every(el => el.scrollWidth <= el.clientWidth + 1) &&
+          root.querySelector(".replacement-qualities")?.textContent.includes("SDTV") &&
           root.querySelector(".file-confirm").textContent.includes("both episodes");
       });
       document.body.textContent = JSON.stringify(results);

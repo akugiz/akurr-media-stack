@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.53";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.54";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -345,8 +345,14 @@ dialog.torrent-delete-dialog{width:min(440px,calc(100vw - 20px))}
 .queue-search .tab{font-size:12px;white-space:normal;flex:1}
 .queue-search .tabs{max-width:100%;flex-wrap:nowrap}
 .sonarr-grab .button{min-width:0;white-space:normal}
-.queue-search~.release-filters select,.queue-search~.release-filters .button,.queue-search~.release-search-row .button{min-height:44px}
-.queue-search~.release-search-row .rejections,.queue-search~.release-search-row .release-details{overflow-wrap:anywhere}
+.sonarr-filters select,.sonarr-filters .button,.sonarr-filters~.release-search-row .button{min-height:44px}
+.sonarr-filters~.release-search-row .rejections,.sonarr-filters~.release-search-row .release-details{overflow-wrap:anywhere}
+.replacement-qualities{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0;font-size:12px}
+.replacement-qualities small{display:block;color:var(--om-muted);font-size:11px;margin-bottom:3px}
+.sonarr-grab:empty{display:none}
+.episode-import-files{list-style:none;padding:0;max-height:32vh;overflow-y:auto;font-size:12px}
+.episode-import-files li{padding:9px 0;border-bottom:1px solid var(--om-line)}
+.episode-import-files small{display:block;color:var(--om-muted);font-size:11px;margin-top:3px}
 .dialog-body:has(.queue-search) .back-button{max-width:100%;overflow-wrap:anywhere;text-align:left}
 @container(max-width:540px){
   .sonarr-queue .queue-row-actions{grid-column:2/-1;justify-self:stretch}
@@ -354,8 +360,8 @@ dialog.torrent-delete-dialog{width:min(440px,calc(100vw - 20px))}
   .queue-search .tabs,.sonarr-grab{width:100%}
   .queue-search .tab{padding-inline:5px}
   .sonarr-grab .button{flex:auto;padding-inline:8px}
-  .queue-search~.release-search-row .release-search-bottom{flex-wrap:wrap}
-  .queue-search~.release-search-row .file-actions>.button{flex:auto;white-space:normal}
+  .sonarr-filters~.release-search-row .release-search-bottom{flex-wrap:wrap}
+  .sonarr-filters~.release-search-row .file-actions>.button{flex:auto;white-space:normal}
 }
 .import-reasons{color:var(--om-warning-text);font-size:12px;margin:6px 0;padding-inline-start:18px;overflow-wrap:anywhere}
 @container(max-width:480px){

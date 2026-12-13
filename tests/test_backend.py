@@ -693,6 +693,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(unmatched["shared_download"])
         self.assertNotIn("episode_id", unknown)
         self.assertNotIn("episode_id", importing)
+        self.assertTrue(importing["can_import"])
+        self.assertFalse(first.get("can_import"))
         self.assertNotIn(key, json.dumps(result))
 
     async def test_sonarr_queue_single_replacement_checks_identity_before_and_after_grabbing(self):
@@ -805,12 +807,158 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         await choices.grab(client, result["token"], "admin")
         self.assertEqual([method for method, _, _ in session.calls if method != "GET"], ["POST"])
 
+    @staticmethod
+    def _library_episode(number, file_id, season=1):
+        episode = {"id": 100 + number, "episodeNumber": number, "seasonNumber": season, "seriesId": 42,
+                   "hasFile": bool(file_id), "episodeFileId": file_id}
+        if file_id:
+            episode["episodeFile"] = {"id": file_id, "seriesId": 42, "size": 500, "path": f"/private/{file_id}.mkv",
+                                      "quality": {"quality": {"name": "SDTV"}}}
+        return episode
+
+    async def test_sonarr_library_replaces_episode_or_complete_pack_without_removing_existing_files(self):
+        for pack, mixed in ((False, False), (True, False), (True, True)):
+            with self.subTest(pack=pack, mixed=mixed):
+                episodes = [self._library_episode(1, 81), self._library_episode(2, 0 if mixed else 82)]
+                release = {"guid": "selected-guid", "indexerId": 7, "fullSeason": pack,
+                           "mappedSeriesId": 42, "episodeRequested": True, "rejected": True,
+                           "rejections": ["Existing file meets cutoff: SDTV"],
+                           "mappedEpisodeInfo": [{"seasonNumber": 1, "id": ep["id"]}
+                                                 for ep in (episodes if pack else episodes[:1])]}
+                session = Session(Response([release]), Response(episodes), Response(episodes[::-1]), Response({}))
+                client = JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")
+                choices = ReleaseSelections()
+                [row] = await choices.search(client, None if pack else 101, "admin", 42, season_number=1 if pack else None)
+                self.assertEqual(session.calls[1][2]["params"], {"seriesId": 42, "includeEpisodeFile": "true"})
+                self.assertTrue(row["rejected"])
+                self.assertEqual(row["replace_library"], {"episode": None if pack else 1, "season": 1,
+                                 "existing": 2 if pack and not mixed else 1, "missing": int(mixed),
+                                 "file_count": 2 if pack and not mixed else 1, "qualities": ["SDTV"]})
+                self.assertNotIn("/private/", json.dumps(row))
+                self.assertNotIn("selected-guid", json.dumps(row))
+                self.assertNotIn("replace_options", row)
+                for args in ({}, {"replace_library": True, "replace_file_id": 81},
+                             {"replace_library": True, "replace_queue_id": 90}):
+                    with self.assertRaises(MediaError):
+                        await choices.grab(client, row["token"], "admin", **args)
+                with self.assertRaises(MediaError):
+                    await choices.grab(client, row["token"], "someone-else", replace_library=True)
+                await choices.grab(client, row["token"], "admin", replace_library=True)
+                with self.assertRaises(MediaError):
+                    await choices.grab(client, row["token"], "admin", replace_library=True)
+                self.assertEqual([call[0] for call in session.calls], ["GET", "GET", "GET", "POST"])
+                self.assertTrue(session.calls[-1][1].endswith("/release"))
+                self.assertEqual(session.calls[-1][2]["json"], {"guid": "selected-guid", "indexerId": 7,
+                                 **({"seriesId": 42} if pack else {"episodeId": 101})})
+
+    async def test_sonarr_library_withholds_ambiguous_pack_and_shared_or_missing_episode_replacements(self):
+        one, two = self._library_episode(1, 81), self._library_episode(2, 81)
+        release = {"guid": "guid", "indexerId": 7, "mappedSeriesId": 42, "episodeIds": [101]}
+        pack = {**release, "fullSeason": True, "mappedSeasonNumber": 1, "episodeIds": [101, 102]}
+        for candidate, files in (
+                (release, [one, two]), (release, [self._library_episode(1, 0)]),
+                ({**release, "episodeIds": []}, [one]), ({**release, "mappedSeriesId": None}, [one]),
+                ({**release, "episodeIds": [101, 102]}, [one, two]),
+                ({**pack, "episodeIds": [101]}, [one, two]), ({**pack, "episodeIds": [101, 102, 103]}, [one, two]),
+                (pack, [one, two, self._library_episode(3, 81, season=2)])):
+            with self.subTest(candidate=candidate, files=len(files)):
+                session = Session(Response([candidate]), Response(files))
+                client = JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")
+                choices = ReleaseSelections()
+                season = 1 if candidate.get("fullSeason") else None
+                [row] = await choices.search(client, None if season else 101, "admin", 42, season_number=season)
+                self.assertNotIn("replace_library", row)
+                with self.assertRaises(MediaError):
+                    await choices.grab(client, row["token"], "admin", replace_library=True)
+                self.assertTrue(all(call[0] == "GET" for call in session.calls))
+
+    async def test_sonarr_library_rechecks_episode_file_revisions_and_season_membership(self):
+        one, two = self._library_episode(1, 81), self._library_episode(2, 0)
+        release = {"guid": "guid", "indexerId": 7, "mappedSeriesId": 42, "mappedSeasonNumber": 1,
+                   "episodeIds": [101, 102], "fullSeason": True}
+        changed = {**one, "episodeFile": {**one["episodeFile"], "size": 1234}}
+        for fresh in ([changed, two], [one, self._library_episode(2, 82)], [one], [one, two, self._library_episode(3, 0)]):
+            session = Session(Response([release]), Response([one, two]), Response(fresh))
+            client = JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")
+            choices = ReleaseSelections()
+            [row] = await choices.search(client, None, "admin", 42, season_number=1)
+            with self.assertRaisesRegex(MediaError, "changed"):
+                await choices.grab(client, row["token"], "admin", replace_library=True)
+            self.assertTrue(all(call[0] == "GET" for call in session.calls))
+
+    async def test_sonarr_library_held_import_rechecks_the_whole_download_and_only_sends_reviewed_files(self):
+        queue = [{"id": n, "seriesId": 42, "episodeId": 100 + n, "seasonNumber": 1,
+                  "downloadId": "private-key", "title": "Show.S01", "status": "completed",
+                  "trackedDownloadState": "importPending"} for n in (1, 2)]
+        episodes = [self._library_episode(n, 80 + n) for n in (1, 2)]
+        files = [{"series": {"id": 42}, "episodes": [episode], "downloadId": "private-key", "size": 120,
+                  "path": f"/private/Show.{i}.mkv", "quality": {"quality": {"name": "WEB-720p"}}, "languages": [],
+                  "releaseType": "seasonPack", "rejections": [{"reason": "Not an upgrade for existing episode file(s)."}]}
+                 for i, episode in enumerate(episodes)]
+        for case in ("success", "changed key", "changed file", "changed library", "unsafe", "duplicate",
+                     "wrong series", "wrong episode", "shared", "split", "no downgrade"):
+            with self.subTest(case=case):
+                candidates = [dict(f) for f in files]
+                current = episodes
+                if case == "unsafe":
+                    candidates[1]["rejections"] = [{"reason": "Not enough disk space"}]
+                if case == "duplicate":
+                    candidates[1]["episodes"] = [episodes[0]]
+                if case == "wrong series":
+                    candidates[1]["series"] = {"id": 43}
+                if case == "wrong episode":
+                    candidates[1]["episodes"] = [self._library_episode(3, 83)]
+                if case == "shared":
+                    current = [*episodes, self._library_episode(3, 81)]
+                if case == "split":
+                    current = [episodes[0], self._library_episode(2, 81)]
+                if case == "no downgrade":
+                    for item in candidates:
+                        item["rejections"] = []
+                session = Session(Response(queue), Response(candidates), Response(current))
+                client = JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")
+                choices = ReleaseSelections()
+                result = await choices.sonarr_queue_imports(client, 42, 1, "admin")
+                self.assertEqual(session.calls[1][2]["params"], {"downloadId": "private-key", "filterExistingFiles": "true"})
+                if case not in ("success", "changed key", "changed file", "changed library"):
+                    self.assertFalse(result["choices"])
+                    continue
+                [row] = result["choices"]
+                self.assertEqual(row["current"], "S01E01, S01E02")
+                self.assertEqual(len(row["files"]), 2)
+                self.assertNotIn("private", json.dumps(result))
+                with self.assertRaises(MediaError):
+                    await choices.import_replacement(client, row["token"], "viewer")
+                with self.assertRaises(MediaError):
+                    await choices.import_replacement(JsonClient(session, {"url": "http://radarr.test"}, "radarr"),
+                                                     row["token"], "admin")
+                session.responses.extend((
+                    Response([{**q, "downloadId": "other"} for q in queue] if case == "changed key" else queue),
+                    Response([{**files[0], "size": 500}, files[1]] if case == "changed file" else files),
+                    Response([episodes[0], self._library_episode(2, 87)] if case == "changed library" else episodes),
+                ))
+                if case != "success":
+                    with self.assertRaises(MediaError):
+                        await choices.import_replacement(client, row["token"], "admin")
+                    self.assertTrue(all(call[0] == "GET" for call in session.calls))
+                    continue
+                session.responses.append(Response({}))
+                await choices.import_replacement(client, row["token"], "admin")
+                with self.assertRaises(MediaError):
+                    await choices.import_replacement(client, row["token"], "admin")
+                self.assertEqual([call[0] for call in session.calls], ["GET"] * 6 + ["POST"])
+                self.assertTrue(session.calls[-1][1].endswith("/command"))
+                payload = session.calls[-1][2]["json"]
+                self.assertEqual((payload["name"], payload["importMode"]), ("ManualImport", "copy"))
+                self.assertEqual([f["episodeIds"] for f in payload["files"]], [[101], [102]])
+                self.assertTrue(all(f["seriesId"] == 42 and f["downloadId"] == "private-key" for f in payload["files"]))
+
     async def test_sonarr_season_search_uses_sonarr_mapping_and_grabs_the_selected_pack(self):
         candidate = {"indexerId": 7, "title": "Season pack", "fullSeason": True, "episodeRequested": True, "mappedSeriesId": 42}
         matches = {**candidate, "guid": "selected-guid", "seasonNumber": 4, "mappedEpisodeInfo": [{"id": 88, "seasonNumber": 2}]}
         wrong_season = {**candidate, "guid": "other-season-guid", "seasonNumber": 2, "mappedSeasonNumber": 3}
         wrong_series = {**candidate, "guid": "other-series-guid", "mappedSeriesId": 43, "seasonNumber": 2}
-        session = Session(Response([matches, wrong_season, wrong_series]), Response({}))
+        session = Session(Response([matches, wrong_season, wrong_series]), Response([]), Response({}))
         client = JsonClient(session, {"url": "http://sonarr.test", "api_key": "secret"}, "sonarr")
         selections = ReleaseSelections()
         rows = await selections.search(client, None, "admin", series_id=42, season_number=2)
@@ -820,15 +968,15 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("token", rows[1])
         self.assertNotIn("token", rows[2])
         await selections.grab(client, rows[0]["token"], "admin")
-        self.assertEqual(session.calls[1][0], "POST")
-        self.assertEqual(session.calls[1][2]["json"], {"guid": "selected-guid", "indexerId": 7, "seriesId": 42})
+        self.assertEqual(session.calls[2][0], "POST")
+        self.assertEqual(session.calls[2][2]["json"], {"guid": "selected-guid", "indexerId": 7, "seriesId": 42})
 
     async def test_sonarr_episode_search_rejects_a_different_mapped_episode(self):
         current = {"indexerId": 7, "mappedSeriesId": 42, "episodeRequested": True}
         session = Session(Response([
             {**current, "guid": "match", "mappedEpisodeInfo": [{"id": 89, "seasonNumber": 2}]},
             {**current, "guid": "wrong", "mappedEpisodeInfo": [{"id": 90, "seasonNumber": 2}]},
-        ]), Response({}))
+        ]), Response(status=503), Response({}))
         client = JsonClient(session, {"url": "http://sonarr.test", "api_key": "secret"}, "sonarr")
         selections = ReleaseSelections()
         rows = await selections.search(client, 89, "admin", series_id=42)
@@ -836,7 +984,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("token", rows[0])
         self.assertNotIn("token", rows[1])
         await selections.grab(client, rows[0]["token"], "admin")
-        self.assertEqual(session.calls[1][2]["json"], {"guid": "match", "indexerId": 7, "episodeId": 89})
+        self.assertEqual(session.calls[2][2]["json"], {"guid": "match", "indexerId": 7, "episodeId": 89})
 
     async def test_season_zero_loads_specials_and_incomplete_searches_do_not_call_sonarr(self):
         session = Session(Response([]))

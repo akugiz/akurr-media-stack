@@ -1,4 +1,4 @@
-import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.53";
+import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.54";
 
 function tvMovieControls(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
@@ -222,6 +222,22 @@ export function visibleReleases(rows, indexers, sort, releaseType = "all") {
   });
 }
 
+function sonarrLibraryReview(row) {
+  const {season, episode, existing, missing, file_count, qualities} = row.replace_library;
+  const scope = episode == null ? seasonLabel(season) :
+    `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
+  const coverage = `Replace ${existing} episode${existing === 1 ? "" : "s"}` +
+    (missing ? ` and add ${missing} missing episode${missing === 1 ? "" : "s"}` : "");
+  const current = [qualities.join(", "), `${file_count} file${file_count === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+  return `<strong>Replace ${esc(scope)}?</strong>
+    ${episode == null ? `<p>${esc(coverage)}.</p>` : ""}
+    <div class="replacement-qualities">
+      <div><small>In your library</small><strong>${esc(current)}</strong></div>
+      <div><small>New release</small><strong>${esc([row.quality, bytes(row.size)].filter(Boolean).join(" · "))}</strong></div>
+    </div>
+    <p>You can keep watching while the release downloads. Sonarr replaces files on import. If it holds the download, check Activity.</p>`;
+}
+
 function renderReleaseReplacement(row, review, pending) {
   const file = row.replace_file;
   const count = row.replace_options?.find(item => item.id === review.queueId)?.episode_count;
@@ -231,16 +247,17 @@ function renderReleaseReplacement(row, review, pending) {
   if (file) options.push({id: `file-${file.id}`, name: file.name});
   const key = review.fileId != null ? `file-${review.fileId}` : String(review.queueId);
   const selected = options.find(item => item.id === key);
-  return `<div class="file-confirm release-replace" role="group" aria-label="Confirm replacement">
-    <strong>${review.fileId != null ? "Replace library file" : "Replace queued download"}</strong>
+  const details = review.library ? sonarrLibraryReview(row) : `<strong>${review.fileId != null ? "Replace library file" : "Replace queued download"}</strong>
     ${options.length > 1 ? `<label class="field">${file ? "Item to replace" : "Download to replace"}<select data-change="replace-queue-item" ${pending ? "disabled" : ""}>
       ${options.map(item => `<option value="${esc(item.id)}" ${item.id === key ? "selected" : ""}>${esc(item.name)}</option>`).join("")}
     </select></label>` : `<p>${esc(selected?.name)}</p>`}
-    <p>${review.fileId != null ? "Your current file stays available during the download. If Radarr holds the finished download for review, use Import replacement in the movie details." : esc(warning)}</p>
+    <p>${review.fileId != null ? "Your current file stays available during the download. If Radarr holds the finished download for review, use Import replacement in the movie details." : esc(warning)}</p>`;
+  return `<div class="file-confirm release-replace" role="group" aria-label="Confirm replacement">
+    ${details}
     ${review.error ? `<p class="inline-error" role="alert">${esc(review.error)}</p>` : ""}
     <div class="file-actions">
       <button type="button" class="button" data-action="cancel-release-replace" ${pending ? "disabled" : ""}>Cancel</button>
-      <button type="button" class="button danger" data-action="confirm-release-replace" ${pending || !selected ? "disabled" : ""}>${pending ? "Replacing…" : "Grab &amp; replace"}</button>
+      <button type="button" class="button danger" data-action="confirm-release-replace" ${pending || (!review.library && !selected) ? "disabled" : ""}>${pending ? "Replacing…" : "Grab &amp; replace"}</button>
     </div>
   </div>`;
 }
@@ -250,6 +267,7 @@ function renderImportReasons(reasons) {
 }
 
 export function renderReplacementImports(dialog) {
+  const tv = dialog.service === "sonarr";
   const back = dialog.queueId
     ? `<button type="button" class="back-button" data-action="close-dialog">← Activity</button>
        <div class="section-head"><h2>${esc(dialog.row.title)}</h2></div>`
@@ -263,13 +281,17 @@ export function renderReplacementImports(dialog) {
   const content = rows.map((row, index) => {
     const currentQuality = row.current_quality ? ` (${esc(row.current_quality)})` : "";
     const title = row.current ? `Replace ${esc(row.current)}${currentQuality}?` : "Import this movie?";
-    const detail = row.current ? "Radarr will replace the library file with this download." :
+    const detail = tv ? "Sonarr will import the files listed above and replace the existing episodes. This can lower the quality." :
+      row.current ? "Radarr will replace the library file with this download." :
       "Radarr will copy this download into your movie library.";
     return `<article class="movie-file release-replace">
       <strong class="movie-file-name">${esc(row.name)}</strong>
       <div class="release-details">${[row.quality, bytes(row.size), row.languages?.join(" · "), row.release].filter(Boolean).map(value => `<span>${esc(value)}</span>`).join("")}</div>
+      ${tv ? `<ul class="episode-import-files">${row.files.map(file => `<li>
+        <strong>${esc(file.episodes)} · ${esc(file.quality)} · ${esc(bytes(file.size))}</strong>
+        <small>${esc(file.name)}</small></li>`).join("")}</ul>` : ""}
       ${renderImportReasons(row.rejections || [])}
-      ${dialog.selection === index ? `<div class="file-confirm" role="group" aria-label="Confirm movie import">
+      ${dialog.selection === index ? `<div class="file-confirm" role="group" aria-label="Confirm ${tv ? "episode" : "movie"} import">
         <strong>${title}</strong>
         <p>${detail}</p>
         <div class="file-actions"><button type="button" class="button" data-action="cancel-import-replacement" ${dialog.importing ? "disabled" : ""}>Cancel</button>
@@ -278,7 +300,7 @@ export function renderReplacementImports(dialog) {
       </div>` : `<div class="file-actions"><button type="button" class="button" data-action="review-import-replacement" data-index="${index}" ${dialog.importing ? "disabled" : ""}>${row.current ? "Review replacement" : "Review import"}</button></div>`}
     </article>`;
   }).join("");
-  const emptyState = dialog.queueId
+  const emptyState = tv ? empty("Review this download in Sonarr", "Akurr can only replace matching files held for a quality downgrade.", "download") : dialog.queueId
     ? empty("No matching movie file can be imported here", "Open the completed download in Radarr to review its files.", "download")
     : empty("No completed downloads ready", "Check again after Radarr finishes the download.", "download");
   return `${back}${error}${renderImportReasons(messages)}${content || (error ? "" : emptyState)}
@@ -311,7 +333,7 @@ export function renderReleases(dialog, canDownload, pending, sent) {
   const resultCount = results.length === scopeRows.length
     ? `${results.length} ${results.length === 1 ? "release" : "releases"}`
     : `${results.length} of ${scopeRows.length} releases`;
-  return `<div class="release-filters">
+  return `<div class="release-filters${dialog.service === "sonarr" ? " sonarr-filters" : ""}">
     <label class="field">Sort releases<select data-change="release-sort">
       ${sortOptions.map(([id, label]) => `<option value="${id}" ${sort === id ? "selected" : ""}>${label}</option>`).join("")}
     </select></label>
@@ -334,10 +356,13 @@ export function renderReleases(dialog, canDownload, pending, sent) {
   ${results.map(({row, index}) => {
     const grabbing = pending.has(row.token);
     const grabbed = sent.has(row.token);
-    const canReplace = canDownload && row.token && !grabbed && (tvQueue
-      ? !dialog.replacementNotice && row.replace_options?.some(option => option.id === dialog.queueId)
-      : dialog.service === "radarr" && (row.replace_options?.length || row.replace_file));
+    const tvLibrary = dialog.service === "sonarr" && !tvQueue && row.replace_library;
+    const canReplace = canDownload && row.token && !grabbed && (dialog.service === "sonarr"
+      ? !dialog.replacementNotice && (tvLibrary || row.replace_options?.some(option => option.id === dialog.queueId))
+      : row.replace_options?.length || row.replace_file);
     const review = canReplace && dialog.replacement?.index === index ? dialog.replacement : null;
+    const canGrab = canDownload && row.token && !tvLibrary && !(tvQueue && review) &&
+      !(dialog.service === "sonarr" && dialog.replacementNotice);
     const notice = dialog.replacementNotice?.index === index ? dialog.replacementNotice : null;
     return `<div class="release-search-row" data-live-key="release-${index}">
     <strong class="release-title">${esc(row.title)}</strong>
@@ -345,9 +370,9 @@ export function renderReleases(dialog, canDownload, pending, sent) {
     ${row.rejections?.length ? `<p class="rejections">${row.rejections.map(esc).join(" · ")}</p>` : ""}
     <div class="release-search-bottom">
       <span class="tag ${row.rejected ? "warn" : "good"}">${row.rejected ? "Profile rejection" : "Accepted by profile"}</span>
-      <div class="release-grab-actions${tvQueue ? " sonarr-grab" : ""}">
-        ${canReplace && !review ? `<button type="button" class="button${tvQueue ? " primary" : ""}" data-action="review-release-replace" data-index="${index}" ${grabbing || dialog.replacing ? "disabled" : ""}>${tvQueue ? "Replace…" : "Grab &amp; replace"}</button>` : ""}
-        ${canDownload && row.token && !(tvQueue && (review || dialog.replacementNotice)) ? `<button class="button ${row.rejected || tvQueue ? "" : "primary"}" data-action="grab-release" data-index="${index}" ${grabbing || grabbed || review || dialog.replacing ? "disabled" : ""}>${grabbing ? "Sending…" : grabbed ? "Sent" : tvQueue ? "Download separately" : icon("download") + " Download"}</button>` : ""}
+      <div class="release-grab-actions${dialog.service === "sonarr" ? " sonarr-grab" : ""}">
+        ${canReplace && !review ? `<button type="button" class="button${tvQueue || tvLibrary ? " primary" : ""}" data-action="review-release-replace" data-index="${index}" ${grabbing || dialog.replacing ? "disabled" : ""}>${tvQueue ? "Replace…" : "Grab &amp; replace"}</button>` : ""}
+        ${canGrab ? `<button class="button ${row.rejected || tvQueue ? "" : "primary"}" data-action="grab-release" data-index="${index}" ${grabbing || grabbed || review || dialog.replacing ? "disabled" : ""}>${grabbing ? "Sending…" : grabbed ? "Sent" : tvQueue ? "Download separately" : icon("download") + " Download"}</button>` : ""}
       </div>
     </div>
     ${review ? renderReleaseReplacement(row, review, grabbing) : ""}

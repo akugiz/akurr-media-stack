@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.54
+
+- Add **Grab & replace** to Sonarr Library searches for downloaded episodes and full seasons. Compare qualities and see how many episodes a pack will replace or add before confirming.
+- Keep current files available during the download. Review eligible quality downgrades under **Sonarr → Activity → Import replacement**. Akurr checks the download and existing files again before submitting the import.
+
 ## 0.1.53
 
 - Add **Find another release** to active Sonarr queue rows. Compare seeders, filter by quality, and search for the episode or a season pack.

@@ -93,7 +93,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("entry_id"): str,
     vol.Required("kind"): vol.In((
         "library", "library_details", "library_options", "edit_options", "movie_files", "radarr_replacement_imports", "radarr_queue_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
-        "radarr_ratings", "seerr_requests",
+        "radarr_ratings", "seerr_requests", "sonarr_queue_imports",
         "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "tv_episode_neighbors", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
     )),
@@ -144,12 +144,14 @@ async def ws_data(hass, connection, msg):
             result = await manager.edit_options(coordinator.client(msg["service"]), msg["media_id"])
         elif kind == "movie_files":
             result = await manager.movie_files(coordinator.client("radarr"), msg["media_id"])
-        elif kind in ("radarr_replacement_imports", "radarr_queue_imports"):
+        elif kind in ("radarr_replacement_imports", "radarr_queue_imports", "sonarr_queue_imports"):
             if not permissions(coordinator, connection.user)["manage"]:
-                connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can import Radarr files.")
+                connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can import files.")
                 return
-            client = coordinator.client("radarr")
-            if kind == "radarr_queue_imports":
+            client = coordinator.client("sonarr" if kind == "sonarr_queue_imports" else "radarr")
+            if kind == "sonarr_queue_imports":
+                result = await coordinator.selections.sonarr_queue_imports(client, msg["media_id"], msg["queue_id"], connection.user.id)
+            elif kind == "radarr_queue_imports":
                 result = await coordinator.selections.queue_imports(client, msg["media_id"], msg["queue_id"], connection.user.id)
             else:
                 result = await coordinator.selections.replacement_imports(client, msg["media_id"], connection.user.id)
@@ -286,6 +288,7 @@ async def ws_data(hass, connection, msg):
     vol.Optional("token"): vol.All(str, vol.Length(min=20, max=100)),
     vol.Optional("replace_queue_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("replace_file_id"): vol.All(int, vol.Range(min=1)),
+    vol.Optional("replace_library"): bool,
     vol.Optional("category"): vol.In(tuple(feed.CATEGORIES)),
     vol.Optional("release_id"): vol.Match(r"^[a-f0-9]{64}$"),
     vol.Optional("tmdb_id"): vol.All(int, vol.Range(min=1)),
@@ -347,6 +350,7 @@ async def ws_action(hass, connection, msg):
             warning = await coordinator.selections.grab(
                 coordinator.client(msg["service"]), msg["token"], connection.user.id,
                 replace_queue_id=msg.get("replace_queue_id"), replace_file_id=msg.get("replace_file_id"),
+                replace_library=msg.get("replace_library", False),
             )
             if warning:
                 result["warning"] = warning
@@ -360,8 +364,9 @@ async def ws_action(hass, connection, msg):
             await manager.delete_movie_file(coordinator.client("radarr"), msg["media_id"], msg["file_id"], msg["file_revision"])
             coordinator.invalidate("radarr")
         elif action == "import_replacement":
-            await coordinator.selections.import_replacement(coordinator.client("radarr"), msg["token"], connection.user.id)
-            coordinator.invalidate("radarr")
+            service = msg.get("service", "radarr")
+            await coordinator.selections.import_replacement(coordinator.client(service), msg["token"], connection.user.id)
+            coordinator.invalidate(service)
         elif action == "feed_grab":
             category, service = msg["category"], msg["service"]
             if category != "animation" and service != ("radarr" if category == "movies" else "sonarr"):

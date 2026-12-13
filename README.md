@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.53
+    - url: /akurr/akurr-card.js?v=0.1.54
       type: module
 ```
 
@@ -156,6 +156,10 @@ In **Sonarr → Activity**, administrators can select **Find another release** b
 **Shared download** means several episodes belong to one download. These rows start on **Season packs**. To get just one episode, choose **This episode → Download separately** and the original download stays in place. To switch releases, choose **Replace…**, review the affected episodes, then confirm **Grab & replace**. Akurr only offers replacement for the same set of episodes. It asks Sonarr to remove the old download and its partial files after verifying the new grab for all those episodes. If Akurr cannot confirm the switch, check Sonarr Activity before trying again.
 
 In **Sonarr → Library**, open a series and select **Find releases**. Choose a season, then use **Search full season** for season packs or **Search episode** beside an episode. **Release type** lets you see other results from Sonarr, and the seeder sort and indexer filters work for both searches.
+
+For an episode you already have, use **Grab & replace** to compare the current quality with the new release. For a season pack, the review shows how many episodes will be replaced and how many will be added. Akurr offers replacement when Sonarr matches the exact episode or the entire selected season and no existing file is shared with another episode outside that selection.
+
+Confirming requests the new release through Sonarr. The existing files stay available during the download and your quality profile stays unchanged. If Sonarr holds a completed replacement for a quality downgrade, open **Sonarr → Activity → Import replacement**. Check the listed episodes, files and quality before confirming **Import and replace**. For uncertain matches or other import problems, review the download in Sonarr itself.
 
 In **Radarr** and **Sonarr**, the row below **Activity**, **Library**, and **Missing** shows shortcuts for the service's configured root folders. Select a shortcut from Activity to open the filtered Library. In Missing, Unmonitored, or Upcoming, shortcuts filter the current view.
 

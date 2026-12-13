@@ -155,15 +155,18 @@ def _download_key(row):
     return value.strip().casefold() if isinstance(value, str) else ""
 
 
-def _sonarr_episode(row):
-    """Return only a known, unfinished episode that Sonarr can search for."""
+def _sonarr_episode(row, *, waiting=False):
+    """Keep active downloads and completed imports in separate flows."""
     episode = row.get("episode") or {}
     episode_id = row.get("episodeId") or episode.get("id")
     season = row.get("seasonNumber")
     if season is None:
         season = episode.get("seasonNumber")
-    if (type(episode_id) is not int or episode_id < 1 or type(season) is not int or season < 0
-            or not _download_key(row) or row.get("status") not in ("downloading", "queued", "paused", None)
+    if not _valid_id(episode_id) or type(season) is not int or season < 0 or not _download_key(row):
+        return None
+    if waiting:
+        return (episode_id, season) if _ready_for_queue_import(row) else None
+    if (row.get("status") not in ("downloading", "queued", "paused", None)
             or (row.get("trackedDownloadState") or row.get("status")) not in ("downloading", "queued", "paused")
             or download_percent(row) == 100):
         return None
@@ -195,6 +198,8 @@ async def activity(client, *, with_movie_progress=False, downloads=None, cached=
         row = activity_row(record, "queue")
         if client.service == "radarr":
             row["can_import"] = _ready_for_queue_import(record)
+        elif _sonarr_episode(record, waiting=True) and (record.get("episode") or {}).get("hasFile") is not False:
+            row["can_import"] = True
         torrent = _current_transfer(record, transfers)
         if torrent:
             _apply_transfer(row, torrent)
@@ -537,6 +542,91 @@ def _sonarr_matches(release, series_id, episode_id, season_number):
     return release.get("episodeRequested") is True
 
 
+def _covers_episodes(release, series_id, season, episodes):
+    """Only Sonarr's resolved IDs can authorize a replacement, never the release title."""
+    mapped = release.get("mappedEpisodeInfo") or []
+    if (not _valid_id(release.get("mappedSeriesId")) or release["mappedSeriesId"] != series_id
+            or release.get("mappedSeasonNumber") not in (None, season) or not isinstance(mapped, list)):
+        return False
+    if any(not isinstance(row, dict) or row.get("seasonNumber", season) != season for row in mapped):
+        return False
+    sources = ([row.get("id") for row in mapped], release.get("episodeIds"))
+    return any(sources) and all(isinstance(ids, list) and all(_valid_id(value) for value in ids)
+                                and set(ids) == episodes for ids in sources if ids)
+
+
+@dataclass(frozen=True)
+class _LibraryEpisode:
+    id: int
+    number: int
+    file_id: int
+    revision: str
+    quality: str
+
+
+@dataclass(frozen=True)
+class _SonarrLibrary:
+    series_id: int
+    season: int
+    whole_season: bool
+    episodes: tuple[_LibraryEpisode, ...]
+
+    @property
+    def ids(self):
+        return frozenset(ep.id for ep in self.episodes)
+
+    def summary(self):
+        existing = [ep for ep in self.episodes if ep.file_id]
+        return {
+            "season": self.season, "episode": None if self.whole_season else self.episodes[0].number,
+            "existing": len(existing), "missing": len(self.episodes) - len(existing),
+            "file_count": len({ep.file_id for ep in existing}),
+            "qualities": sorted({ep.quality for ep in existing if ep.quality}),
+        }
+
+
+async def _sonarr_library(client, series_id, *, season=None, episode_ids=None):
+    """Snapshot the whole selected scope, including missing episodes and shared files."""
+    rows = await client.request("GET", "episode", params={
+        "seriesId": series_id, "includeEpisodeFile": "true",
+    }, timeout=15)
+    if not isinstance(rows, list):
+        return None
+    selected, outside = {}, set()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("seriesId") != series_id or not _valid_id(row.get("id")):
+            return None
+        file = row.get("episodeFile") or {}
+        if not isinstance(file, dict):
+            return None
+        file_id = row.get("episodeFileId") or file.get("id") or 0
+        if file_id and (not _valid_id(file_id) or file.get("id", file_id) != file_id):
+            return None
+        in_scope = row["id"] in episode_ids if episode_ids is not None else row.get("seasonNumber") == season
+        if not in_scope:
+            outside.add(file_id)
+            continue
+        if season is None:
+            season = row.get("seasonNumber")
+        number = row.get("episodeNumber")
+        if (type(season) is not int or season < 0 or row.get("seasonNumber") != season
+                or type(number) is not int or number < 0 or row["id"] in selected
+                or row.get("hasFile", bool(file_id)) != bool(file_id)
+                or file.get("seriesId", series_id) != series_id):
+            return None
+        model = file.get("quality")
+        quality = model.get("quality") if isinstance(model, dict) else None
+        name = quality.get("name") if isinstance(quality, dict) else None
+        selected[row["id"]] = _LibraryEpisode(row["id"], number, file_id, _file_revision(file),
+                                               name if isinstance(name, str) else "")
+    if (not selected or (episode_ids is not None and selected.keys() != episode_ids)
+            or not any(ep.file_id for ep in selected.values())
+            or any(ep.file_id and ep.file_id in outside for ep in selected.values())):
+        return None
+    ordered = tuple(sorted(selected.values(), key=lambda ep: (ep.number, ep.id)))
+    return _SonarrLibrary(series_id, season, episode_ids is None, ordered)
+
+
 def _queue_identity(entry):
     return tuple(entry.get(field) for field in ("downloadId", "title", "downloadClient", "added"))
 
@@ -566,15 +656,10 @@ class _SonarrDownload:
         return self.identity[1]
 
     def covers_same_episodes(self, release):
-        mapped = release.get("mappedEpisodeInfo") or []
-        ids = [row.get("id") for row in mapped if isinstance(row, dict)] if mapped else release.get("episodeIds")
-        if (release.get("mappedSeriesId") != self.series_id or not isinstance(ids, list)
-                or not all(type(value) is int for value in ids) or set(ids) != self.episodes):
-            return False
-        return all(isinstance(row, dict) and row.get("seasonNumber", self.season) == self.season for row in mapped)
+        return _covers_episodes(release, self.series_id, self.season, self.episodes)
 
 
-async def _sonarr_download(client, queue_id):
+async def _sonarr_download(client, queue_id, *, waiting=False):
     # Read the complete queue, even when some episodes are beyond the Activity page.
     rows = await client.request("GET", "queue/details", timeout=10)
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
@@ -585,7 +670,7 @@ async def _sonarr_download(client, queue_id):
     item = selected[0]
     series_id = item.get("seriesId")
     key = _download_key(item)
-    anchor = _sonarr_episode(item)
+    anchor = _sonarr_episode(item, waiting=waiting)
     if len(selected) != 1 or not key or type(series_id) is not int or series_id < 1 or not anchor:
         raise MediaError("The Sonarr download changed or finished. Check Activity again.")
     episode_id, season = anchor
@@ -593,7 +678,7 @@ async def _sonarr_download(client, queue_id):
     for row in rows:
         if _download_key(row) != key:
             continue
-        episode = _sonarr_episode(row)
+        episode = _sonarr_episode(row, waiting=waiting)
         if (not episode or episode[1] != season or row.get("seriesId") != series_id
                 or row.get("downloadClient") != item.get("downloadClient")
                 or not isinstance(row.get("title"), str) or not row["title"].strip()):
@@ -702,6 +787,75 @@ async def _radarr_import_candidates(client, movie_id, download_id):
     return candidates
 
 
+_EPISODE_UPGRADE_REJECTIONS = (
+    "not an upgrade for existing episode file",
+    "not a quality revision upgrade for existing episode file",
+    "not a custom format upgrade for existing episode file",
+)
+
+
+async def _sonarr_import(client, series_id, queue_id):
+    """Review one held download. Reject ambiguous mappings and non-quality blockers."""
+    download = await _sonarr_download(client, queue_id, waiting=True)
+    if not download or download.series_id != series_id:
+        raise MediaError("This download is no longer waiting to import. Check Sonarr Activity again.")
+    # Including seriesId here would ask Sonarr for the library instead of the download.
+    rows = await client.request("GET", "manualimport", params={
+        "downloadId": download.identity[0], "filterExistingFiles": "true",
+    }, timeout=30)
+    if not isinstance(rows, list) or not rows:
+        return None
+    files, covered = {}, set()
+    for row in rows:
+        if (not isinstance(row, dict) or _download_key(row) != download.download_key or row.get("episodeFileId")
+                or not isinstance(row.get("series"), dict) or row["series"].get("id") != series_id
+                or not isinstance(row.get("path"), str) or not row["path"].strip() or row["path"] in files
+                or not _valid_id(row.get("size")) or not isinstance(row.get("quality"), dict)
+                or not isinstance(row["quality"].get("quality"), dict) or not row["quality"]["quality"].get("name")
+                or not isinstance(row.get("languages"), list) or not isinstance(row.get("episodes"), list)
+                or not row["episodes"]):
+            return None
+        ids = []
+        for episode in row["episodes"]:
+            if (not isinstance(episode, dict) or episode.get("seriesId", series_id) != series_id
+                    or episode.get("seasonNumber") != download.season or not _valid_id(episode.get("id"))
+                    or episode["id"] not in download.episodes or episode["id"] in covered):
+                return None
+            ids.append(episode["id"])
+            covered.add(episode["id"])
+        reasons = row.get("rejections") or []
+        if not isinstance(reasons, list) or any(
+                not isinstance(reason, dict) or not isinstance(reason.get("reason"), str)
+                or not reason["reason"].lower().startswith(_EPISODE_UPGRADE_REJECTIONS) for reason in reasons):
+            return None
+        source = {key: row[key] for key in ("path", "folderName", "quality", "languages", "releaseGroup",
+                                            "indexerFlags", "releaseType") if row.get(key) is not None}
+        source.update(seriesId=series_id, episodeIds=sorted(ids), downloadId=download.identity[0])
+        files[row["path"]] = {"file": source, "size": row["size"], "held": bool(reasons)}
+    if download.episode_id not in covered or not any(item["held"] for item in files.values()):
+        return None
+    library = await _sonarr_library(client, series_id, season=download.season, episode_ids=covered)
+    if not library:
+        return None
+    # Multiple separate imports must never split or delete another episode's shared file.
+    for item in files.values():
+        ids = set(item["file"]["episodeIds"])
+        old = {ep.file_id for ep in library.episodes if ep.id in ids and ep.file_id}
+        if any(ep.file_id in old and ep.id not in ids for ep in library.episodes):
+            return None
+    return download, library, files
+
+
+@dataclass(frozen=True)
+class _SonarrImportSelection:
+    expires: float
+    user_id: str
+    queue_id: int
+    download: _SonarrDownload
+    library: _SonarrLibrary
+    files: dict
+
+
 @dataclass(frozen=True)
 class _ImportSelection:
     expires: float
@@ -720,6 +874,7 @@ class ReleaseSelections:
         self.tokens = {}
         self._imports = {}
         self._replacing_movies = set()
+        self._replacing_series = set()
         self._replacing_downloads = set()
 
     def prune(self):
@@ -757,7 +912,7 @@ class ReleaseSelections:
         rows = await client.request("GET", "release", params=params, timeout=90)
         if not isinstance(rows, list):
             raise MediaError("The manager returned an invalid release list.")
-        queue, current = {}, None
+        queue, current, library = {}, None, None
         if client.service == "radarr" and user_id and rows:
             try:
                 queue = await _radarr_movie_queue(client, media_id)
@@ -772,6 +927,12 @@ class ReleaseSelections:
                         current = {key: files[0][key] for key in ("id", "name", "revision")}
                 except MediaError:
                     pass  # Existing file replacement needs Radarr's current file details.
+        elif client.service == "sonarr" and user_id and rows and not sonarr_target and _valid_id(series_id):
+            try:
+                library = await _sonarr_library(client, series_id, season=season_number,
+                                                episode_ids={media_id} if media_id else None)
+            except MediaError:
+                pass  # Keep ordinary downloads available when file details are unavailable.
         self.prune()
         result = []
         for raw in rows:
@@ -805,18 +966,43 @@ class ReleaseSelections:
                     replace_targets[replace_queue_id] = sonarr_target
                     row["replace_options"] = [{"id": replace_queue_id, "title": sonarr_target.title,
                                                "episode_count": len(sonarr_target.episodes)}]
-                self.tokens[token] = (monotonic() + 600, user_id, client.service, payload, replace_targets, current)
+                target = current
+                if (library and row["full_season"] == library.whole_season
+                        and _covers_episodes(raw, series_id, library.season, library.ids)):
+                    target = library
+                    row["replace_library"] = library.summary()
+                self.tokens[token] = (monotonic() + 600, user_id, client.service, payload, replace_targets, target)
                 row["token"] = token
                 if current:
                     row["replace_file"] = {key: current[key] for key in ("id", "name")}
             result.append(row)
         return result
 
-    async def grab(self, client, token, user_id, *, replace_queue_id=None, replace_file_id=None):
+    async def grab(self, client, token, user_id, *, replace_queue_id=None, replace_file_id=None, replace_library=False):
         value = self.tokens.get(token)
         if not value or value[0] <= monotonic() or value[1:3] != (user_id, client.service):
             raise MediaError("That release selection expired. Search again.")
         _, _, _, payload, replace_targets, current = value
+        if isinstance(current, _SonarrLibrary) and current.series_id in self._replacing_series:
+            raise MediaError("A replacement for this series is already in progress.")
+        if isinstance(current, _SonarrLibrary) and not replace_library:
+            raise MediaError("Review the existing Sonarr files before requesting a replacement.")
+        if replace_library:
+            if (client.service != "sonarr" or not isinstance(current, _SonarrLibrary)
+                    or replace_queue_id is not None or replace_file_id is not None):
+                raise MediaError("Choose the matching Sonarr episode or season from this release search.")
+            self._replacing_series.add(current.series_id)
+            try:
+                fresh = await _sonarr_library(client, current.series_id, season=current.season,
+                                              episode_ids=None if current.whole_season else current.ids)
+                if fresh != current:
+                    raise MediaError("The episodes or files in Sonarr changed. Search again to review them.")
+                self.tokens.pop(token, None)
+                # Sonarr handles the swap at import. Never remove a library file to force a grab.
+                await client.request("POST", "release", payload=payload, timeout=60)
+            finally:
+                self._replacing_series.discard(current.series_id)
+            return None
         movie_id = payload.get("movieId")
         if movie_id in self._replacing_movies:
             raise MediaError("A replacement for this movie is already in progress.")
@@ -933,6 +1119,28 @@ class ReleaseSelections:
         choices = await self._import_choices(client, movie_id, user_id, files[0] if files else None, [queued])
         return {"choices": choices, "messages": _queue_import_messages(queued)}
 
+    async def sonarr_queue_imports(self, client, series_id, queue_id, user_id):
+        self.prune()
+        reviewed = await _sonarr_import(client, series_id, queue_id)
+        if not reviewed:
+            return {"choices": [], "messages": []}
+        download, library, files = reviewed
+        token = secrets.token_urlsafe(24)
+        self._imports[token] = _SonarrImportSelection(monotonic() + 600, user_id, queue_id, *reviewed)
+        labels = {ep.id: f"S{library.season:02}E{ep.number:02}" for ep in library.episodes}
+        details = [{
+            "episodes": ", ".join(labels[key] for key in item["file"]["episodeIds"]),
+            "name": path.replace("\\", "/").rsplit("/", 1)[-1],
+            "quality": item["file"]["quality"]["quality"]["name"], "size": item["size"],
+        } for path, item in sorted(files.items())]
+        existing = ", ".join(labels[ep.id] for ep in library.episodes if ep.file_id)
+        return {"messages": [], "choices": [{
+            "token": token, "name": download.title, "current": existing, "files": details,
+            "current_quality": ", ".join(library.summary()["qualities"]),
+            "size": sum(item["size"] for item in details),
+            "rejections": ["Sonarr flagged this download as a possible downgrade."],
+        }]}
+
     async def _import_choices(self, client, movie_id, user_id, current, ready):
         self.prune()
         choices = []
@@ -958,6 +1166,25 @@ class ReleaseSelections:
         selection = self._imports.get(token)
         if not selection or selection.expires <= monotonic() or selection.user_id != user_id:
             raise MediaError("Review the completed download again before importing it.")
+        if client.service == "sonarr" and isinstance(selection, _SonarrImportSelection):
+            series_id = selection.download.series_id
+            if series_id in self._replacing_series:
+                raise MediaError("A replacement for this series is already in progress.")
+            self._replacing_series.add(series_id)
+            try:
+                fresh = await _sonarr_import(client, series_id, selection.queue_id)
+                if fresh != (selection.download, selection.library, selection.files):
+                    raise MediaError("The download or existing episodes changed. Review the import again.")
+                self._imports.pop(token, None)
+                await client.request("POST", "command", timeout=60, payload={
+                    "name": "ManualImport", "importMode": "copy",
+                    "files": [item["file"] for item in selection.files.values()],
+                })
+            finally:
+                self._replacing_series.discard(series_id)
+            return
+        if client.service != "radarr" or not isinstance(selection, _ImportSelection):
+            raise MediaError("Review the completed download in the correct service.")
         movie_id = selection.movie_id
         if movie_id in self._replacing_movies:
             raise MediaError("A replacement for this movie is already in progress.")
