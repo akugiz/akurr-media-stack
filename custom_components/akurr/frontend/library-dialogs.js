@@ -1,4 +1,5 @@
-import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.56";
+import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.57";
+import {managerFolderName} from "./library-filters.js?v=0.1.57";
 
 function tvMovieControls(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
@@ -34,7 +35,10 @@ export function renderLibraryDialog(d, {canManage, connected, showPlayback, pend
       <div class="detail-copy">
         <h3>${esc(r.title)}</h3>
         <div class="detail-meta">${esc(r.year || "")} <span class="tag${r.has_file ? " good" : ""}">${status}</span></div>
-        <dl class="title-profile"><dt>Quality profile</dt><dd>${esc(r.quality_profile || "Unavailable")}</dd></dl>
+        <dl class="title-profile">
+          <div><dt>Quality profile</dt><dd>${esc(r.quality_profile || "Unavailable")}</dd></div>
+          <div title="${esc(r.root_folder)}"><dt>Folder:</dt><dd>${esc(managerFolderName(r.root_folder) || "Unavailable")}</dd></div>
+        </dl>
         ${r.episodes != null ? `<p>${esc(r.episodes)} of ${esc(r.total_episodes)} episodes downloaded · ${esc(r.missing_episodes)} missing</p>` : ""}
       </div>
       ${r.overview ? `<p class="library-overview">${esc(r.overview)}</p>` : ""}
@@ -48,7 +52,7 @@ export function renderLibraryDialog(d, {canManage, connected, showPlayback, pend
     </div>
     ${note ? `<div class="title-save-note" role="status">${icon(r.moving ? "clock" : "check")} ${esc(note)}</div>` : ""}
     ${playback?.notice || ""}
-    ${movie ? renderMovieFiles(d, canManage) : ""}
+    ${renderDownloadedFiles(d, canManage)}
   </div>`;
 }
 
@@ -111,16 +115,55 @@ function audioLabel(track) {
     .filter(Boolean).join(" · ") || track.title;
 }
 
-function renderMovieFiles(dialog, canManage) {
+export function groupEpisodeFiles(files) {
+  const seasons = new Map();
+  for (const file of files) {
+    const episodes = file.episodes;
+    const codes = episodes.map(ep => `S${String(ep.season).padStart(2, "0")}E${String(ep.episode).padStart(2, "0")}`);
+    const titles = episodes.map(ep => ep.title).filter(Boolean);
+    const label = [codes.join(" + "), titles.join(" / ")].filter(Boolean).join(" · ");
+    for (const season of new Set(episodes.map(ep => ep.season))) {
+      if (!seasons.has(season)) seasons.set(season, []);
+      seasons.get(season).push({file, label, number: episodes.find(ep => ep.season === season).episode});
+    }
+  }
+  for (const choices of seasons.values()) choices.sort((a, b) => a.number - b.number);
+  return seasons;
+}
+
+function renderEpisodeFilePicker(dialog, choices, selected) {
+  const seasons = [...dialog.fileSeasons.keys()].sort((a, b) => a - b);
+  return `<div class="episode-file-picker">
+    <label class="field">Season<select data-change="file-season" data-focus="file-season">
+      ${seasons.map(number => `<option value="${esc(number)}" ${number === dialog.fileSeason ? "selected" : ""}>${esc(seasonLabel(number))}</option>`).join("")}
+    </select></label>
+    <label class="field">Episode<select data-change="file-episode" data-focus="file-episode">
+      ${choices.map(choice => `<option value="${esc(choice.file.id)}" ${choice === selected ? "selected" : ""}>${esc(choice.label)}</option>`).join("")}
+    </select></label>
+  </div>`;
+}
+
+function renderDownloadedFiles(dialog, canManage) {
+  const movie = dialog.service === "radarr";
+  const manager = movie ? "Radarr" : "Sonarr";
   const files = dialog.files || [];
   const error = dialog.fileError ? `<div class="inline-error" role="alert">${esc(dialog.fileError)}</div>` : "";
-  const refresh = dialog.fileError ? `<button class="button" data-action="movie-files-retry" ${dialog.loadingFiles || dialog.deleting ? "disabled" : ""}>Refresh files</button>` : "";
-  const replace = canManage && (dialog.row.has_file || files.length)
+  const refresh = dialog.fileError ? `<button class="button" data-action="${movie ? "movie" : "episode"}-files-retry" ${dialog.loadingFiles || dialog.deleting ? "disabled" : ""}>Refresh files</button>` : "";
+  const replace = movie && canManage && (dialog.row.has_file || files.length)
     ? `<button class="button" data-action="open-replacement-imports" ${dialog.deleting ? "disabled" : ""}>${icon("download")} Import replacement</button>` : "";
+  const choices = dialog.fileSeasons?.get(dialog.fileSeason) || [];
+  const selected = choices.find(choice => choice.file.id === dialog.episodeFileId) || choices[0];
+  const visible = movie ? files : selected ? [selected.file] : [];
+  let summary = "";
   let content = "";
-  if (dialog.loadingFiles) content = `<p role="status">Loading movie files…</p>`;
-  else if (!dialog.fileError && !files.length) content = "<p>No downloaded file in Radarr.</p>";
-  if (!dialog.loadingFiles) content += files.map(file => {
+  if (dialog.loadingFiles) content = `<p role="status">Loading ${movie ? "movie" : "episode"} files…</p>`;
+  else if (!dialog.fileError && !visible.length) content = movie ? "<p>No downloaded file in Radarr.</p>" : "<p>No downloaded episodes in Sonarr.</p>";
+  else if (!movie && selected) {
+    const total = files.every(file => Number.isFinite(file.size)) ? " · " + bytes(files.reduce((sum, file) => sum + file.size, 0)) : "";
+    summary = `<span class="discover-label">${files.length} ${files.length === 1 ? "file" : "files"}${total}</span>`;
+    content = renderEpisodeFilePicker(dialog, choices, selected);
+  }
+  if (!dialog.loadingFiles) content += visible.map(file => {
     const audio = file.audio?.map(audioLabel).filter(Boolean).join(" / ");
     const fields = [
       ["Quality", file.quality],
@@ -130,9 +173,9 @@ function renderMovieFiles(dialog, canManage) {
       ["Languages", file.languages?.join(", ")],
       ["Added", age(file.date_added)],
     ].filter(([, value]) => value);
-    const confirming = dialog.confirmFile?.id === file.id;
+    const confirming = movie && dialog.confirmFile?.id === file.id;
     const filename = `<strong class="movie-file-name">${esc(file.name)}</strong>`;
-    const showName = files.length > 1 || !fields.length;
+    const showName = visible.length > 1 || !fields.length;
     return `<article class="movie-file" data-live-key="movie-file-${esc(file.id)}">
       ${showName ? filename : ""}
       ${fields.length ? `<dl class="movie-file-info">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>` : ""}
@@ -140,8 +183,8 @@ function renderMovieFiles(dialog, canManage) {
         <summary aria-label="File details for ${esc(file.name)}">File details ${icon("chevronDown")}</summary>
         ${showName ? "" : filename}
         ${file.subtitles ? `<div class="movie-file-path"><span>Subtitles</span>${esc(file.subtitles)}</div>` : ""}
-        ${file.path ? `<div class="movie-file-path"><span>Radarr path</span><code>${esc(file.path)}</code></div>` : ""}
-        ${canManage && !dialog.fileError ? confirming ? `
+        ${file.path ? `<div class="movie-file-path"><span>${manager} path</span><code>${esc(file.path)}</code></div>` : ""}
+        ${movie && canManage && !dialog.fileError ? confirming ? `
           <div class="file-confirm" role="group" aria-label="Confirm file deletion">
             <strong>Delete ${esc(file.name)}?</strong>
             <p>Radarr will remove this file and keep the movie in your library.</p>
@@ -154,7 +197,7 @@ function renderMovieFiles(dialog, canManage) {
     </article>`;
   }).join("");
   return `<section class="movie-files" data-live-key="movie-files">
-    <div class="section-head"><h2>Downloaded files</h2>${replace}</div>
+    <div class="section-head"><h2>Downloaded files</h2>${replace}${summary}</div>
     ${error}${refresh}${content}
   </section>`;
 }

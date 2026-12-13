@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.56";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.57";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -41,7 +41,8 @@ dialog.library-dialog{
 .library-summary .detail-copy{min-width:0}
 .library-summary .detail-copy p{margin:6px 0 0;line-height:1.45}
 .library-overview{margin:0;color:var(--om-muted);font-size:13px;line-height:1.55}
-.title-profile{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;margin:10px 0 0;line-height:1.45}
+.title-profile{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 20px;margin:10px 0 0;line-height:1.45}
+.title-profile>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0;max-width:100%}
 .title-profile dt{font-size:11px;color:var(--om-muted)}
 .title-profile dd{margin:0;min-width:0;font-size:12px;font-weight:600;overflow-wrap:anywhere}
 .library-info>.field{margin-top:16px;min-width:0}
@@ -52,6 +53,9 @@ dialog.library-dialog{
 .title-save-note .icon{width:16px;height:16px;color:var(--om-success-text)}
 .movie-files .section-head{margin:0 0 10px;gap:8px;flex-wrap:wrap}
 .movie-files .section-head .button{font-size:11px;gap:5px}
+.episode-file-picker{display:grid;grid-template-columns:minmax(122px,1fr) minmax(0,2.4fr);gap:10px}
+.episode-file-picker .field{min-width:0}
+.episode-file-picker select{min-height:44px;text-overflow:ellipsis}
 .movie-files .movie-file{margin-bottom:0;padding:14px}
 .movie-files .movie-file-info{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .movie-files .movie-file-info:first-child{margin-top:0}
@@ -80,6 +84,7 @@ dialog.library-dialog{
   .library-info .button{padding-inline:6px;gap:5px}
   .movie-files .movie-file-info{grid-template-columns:repeat(2,minmax(0,1fr))}
   .movie-files .movie-file{padding:12px}
+  .episode-file-picker{grid-template-columns:minmax(0,1fr)}
   .file-more .file-actions>.button{flex:1}
 }
 @container library-info (max-width:275px){

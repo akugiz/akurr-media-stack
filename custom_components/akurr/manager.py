@@ -451,10 +451,13 @@ def _file_revision(record):
     return sha256(identity.encode()).hexdigest()
 
 
-def _movie_file_details(record):
+def _file_details(record, fallback_name):
+    """Keep the same display fields for Radarr movies and Sonarr episode files."""
     path = record.get("path") or record.get("relativePath") or ""
-    name = path.replace("\\", "/").rsplit("/", 1)[-1] or "Movie file"
-    info = record.get("mediaInfo") or {}
+    name = path.replace("\\", "/").rsplit("/", 1)[-1] or fallback_name
+    info = record.get("mediaInfo")
+    if not isinstance(info, dict):
+        info = {}
     audio = [
         {field: track.get(field) for field in ("language", "codec", "channels", "title")}
         for track in info.get("audioStreams") or [] if isinstance(track, dict)
@@ -466,7 +469,7 @@ def _movie_file_details(record):
         if isinstance(track, dict) and track.get("language")
     })
     return {
-        "id": record["id"], "revision": _file_revision(record), "name": name, "path": path,
+        "id": record["id"], "name": name, "path": path,
         "size": record.get("size"), "date_added": record.get("dateAdded"),
         "quality": ((record.get("quality") or {}).get("quality") or {}).get("name"),
         "resolution": info.get("resolution"), "video_codec": info.get("videoCodec"),
@@ -481,8 +484,51 @@ async def movie_files(client, movie_id):
     records = await client.request("GET", "moviefile", params={"movieId": movie_id})
     if not isinstance(records, list):
         raise MediaError("Radarr returned an invalid movie file list.")
-    return [_movie_file_details(record) for record in records if isinstance(record, dict)
-            and record.get("movieId") == movie_id and type(record.get("id")) is int and record["id"] > 0]
+    return [{**_file_details(record, "Movie file"), "revision": _file_revision(record)}
+            for record in records if isinstance(record, dict)
+            and record.get("movieId") == movie_id and _valid_id(record.get("id"))]
+
+
+async def episode_files(client, series_id):
+    """Read only this show's downloads, keeping every episode linked to a shared file."""
+    rows = await client.request("GET", "episode", params={"seriesId": series_id, "includeEpisodeFile": "true"})
+    if not isinstance(rows, list):
+        raise MediaError("Sonarr returned an invalid episode list.")
+    episodes_by_file = {}
+    records = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("seriesId") != series_id or row.get("hasFile") is False:
+            continue
+        season, number = row.get("seasonNumber"), row.get("episodeNumber")
+        if type(season) is not int or season < 0 or type(number) is not int or number < 0:
+            continue
+        record = row.get("episodeFile") or {}
+        if not isinstance(record, dict) or record.get("seriesId", series_id) != series_id:
+            continue
+        file_id = row.get("episodeFileId", record.get("id"))
+        if not _valid_id(file_id) or record.get("id", file_id) != file_id:
+            continue
+        episodes_by_file.setdefault(file_id, {})[season, number] = row.get("title") or ""
+        if record.get("id") == file_id:
+            records[file_id] = record
+
+    # Some responses include only the ID. Fetch the remaining files in one series lookup.
+    missing = episodes_by_file.keys() - records.keys()
+    if missing:
+        extra = await client.request("GET", "episodefile", params={"seriesId": series_id})
+        if not isinstance(extra, list):
+            raise MediaError("Sonarr returned an invalid episode file list.")
+        for record in extra:
+            if (isinstance(record, dict) and record.get("seriesId") == series_id
+                    and _valid_id(record.get("id")) and record["id"] in missing):
+                records[record["id"]] = record
+
+    files = []
+    for file_id, record in records.items():
+        episodes = [{"season": season, "episode": number, "title": title}
+                    for (season, number), title in sorted(episodes_by_file[file_id].items())]
+        files.append({**_file_details(record, "Episode file"), "episodes": episodes})
+    return sorted(files, key=lambda file: (file["episodes"][0]["season"], file["episodes"][0]["episode"]))
 
 
 async def movie_ratings(client, tmdb_id):

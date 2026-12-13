@@ -350,6 +350,25 @@ export function createDemoHass(){
           return structuredClone({root_folders: demoManagerFolders[message.service], genres});
         }
         if(message.kind==="movie_files")return structuredClone(demoMovieFiles.get(message.media_id) || []);
+        if (message.kind === "episode_files") {
+          const show = libraries.sonarr.find(row => row.id === message.series_id);
+          if (!show) return [];
+          const lengths = show.id === 1 ? [7, 13, 13, 13, 16] : [8, 4];
+          return lengths.flatMap((length, index) => Array.from({length}, (_, i) => {
+            const season = index + 1, episode = i + 1;
+            const code = `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
+            const name = `${show.title} - ${code}.mkv`;
+            const title = index === 0 && i === 0 ? "Pilot" : `Episode ${episode}`;
+            return {
+              id: season * 100 + episode, episodes: [{season, episode, title}], name,
+              path: `${show.root_folder}/${show.title} (${show.year})/Season ${season}/${name}`,
+              size: Math.round(show.size / show.episodes), date_added: ago(60 + i * 7),
+              quality: index ? "Bluray-1080p" : "WEBDL-1080p", resolution: "1920x1080",
+              video_codec: index ? "HEVC" : "H.264", languages: ["English", "Lithuanian"],
+              audio: [{language: "eng/lit", codec: "EAC3", channels: 5.1}], subtitles: "eng/lit",
+            };
+          }));
+        }
         if(message.kind==="search")return {page:1,total_pages:1,results:structuredClone([...movies,...series].filter(m=>m.title.toLowerCase().includes(message.query.toLowerCase())))};
         if (message.kind === "seerr_explore") return structuredClone(
           (message.media_type === "movie" ? movies : series).slice(0, message.explore_limit),

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.57
+
+- Show **Folder** beside **Quality profile** for movies and series.
+- Choose a season and episode in **Sonarr → Library → Downloaded files** to review file details. Shared files count once toward the series total.
+
 ## 0.1.56
 
 - Open a movie or show from **Torrent.ai** in the Seerr request form. Review the title, profile, folder and TV seasons before sending. Use **Change title** to search again without leaving the feed.

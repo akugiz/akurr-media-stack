@@ -28,7 +28,7 @@ if importlib.util.find_spec("aiohttp") is None:
 
 from akurr_test.api import JellyfinClient, JellystatClient, JsonClient, MediaError, QbitClient, SeerrClient, clean_url
 from akurr_test.feed import grab as feed_grab, parse_feed, release_key
-from akurr_test.manager import ReleaseSelections, activity, delete_movie_file, edit_options, library, movie_files, update_title
+from akurr_test.manager import ReleaseSelections, activity, delete_movie_file, edit_options, episode_files, library, movie_files, update_title
 from akurr_test.models import activity_row, media_result, public_url, seerr_details, torrent_group
 
 
@@ -474,6 +474,68 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         await delete_movie_file(client, 42, 9, file["revision"])
         self.assertEqual([call[:2] for call in session.calls if call[0] == "DELETE"],
                          [("DELETE", "http://radarr.test/api/v3/moviefile/9")])
+
+    async def test_sonarr_downloads_read_one_series_and_group_shared_files(self):
+        record = {
+            "id": 31, "seriesId": 42, "path": r"D:\TV\Show\Season 01\Pilot.mkv",
+            "originalFilePath": "/downloads/private", "size": 12345, "dateAdded": "2026-02-15T12:00:00Z",
+            "quality": {"quality": {"name": "WEBDL-1080p"}}, "languages": [{"name": "English"}, {"name": "Lithuanian"}],
+            "mediaInfo": {"resolution": "1920x1080", "videoCodec": "h265", "videoDynamicRange": "SDR",
+                          "audioLanguages": "eng/lit", "audioCodec": "EAC3", "audioChannels": 5.1, "subtitles": "eng/lit"},
+        }
+        first = {"seriesId": 42, "seasonNumber": 1, "episodeNumber": 1, "title": "Pilot",
+                 "hasFile": True, "episodeFileId": 31, "episodeFile": record}
+        session = Session(Response([
+            {**first, "episodeNumber": 2, "title": "Part 2"}, first, first,
+            {**first, "episodeNumber": 3, "hasFile": False},
+            {**first, "seasonNumber": 0, "title": "Special", "episodeFileId": 12,
+             "episodeFile": {"id": 12, "relativePath": "Extras/Bonus.mkv"}},
+            {**first, "seriesId": 43}, {**first, "episodeNumber": 5, "episodeFile": {**record, "seriesId": 43}},
+            {**first, "episodeNumber": 6, "episodeFileId": 700}, {**first, "seasonNumber": -1},
+            {**first, "episodeNumber": None}, None,
+        ]))
+        client = JsonClient(session, {"url": "http://sonarr.test", "api_key": "secret"}, "sonarr")
+        coordinator = SimpleNamespace(client={"sonarr": client}.__getitem__)
+        hass = SimpleNamespace(data={"akurr": {"entry-1": coordinator}})
+        results = {}
+        conn = SimpleNamespace(send_result=results.__setitem__, send_error=lambda *args: self.fail(str(args)))
+        await COMMANDS.ws_data(hass, conn, {"id": 3, "entry_id": "entry-1", "kind": "episode_files", "series_id": 42})
+        special, file = results[3]
+        self.assertEqual(len(session.calls), 1)
+        self.assertEqual(session.calls[0][:2], ("GET", "http://sonarr.test/api/v3/episode"))
+        self.assertEqual(session.calls[0][2]["params"], {"seriesId": 42, "includeEpisodeFile": "true"})
+        self.assertEqual((special["name"], special["episodes"][0]["season"], special["audio"]), ("Bonus.mkv", 0, []))
+        self.assertEqual(file["episodes"], [{"season": 1, "episode": 1, "title": "Pilot"},
+                                            {"season": 1, "episode": 2, "title": "Part 2"}])
+        self.assertEqual((file["name"], file["path"], file["size"]), ("Pilot.mkv", record["path"], 12345))
+        self.assertEqual((file["quality"], file["resolution"], file["video_codec"], file["dynamic_range"]),
+                         ("WEBDL-1080p", "1920x1080", "h265", "SDR"))
+        self.assertEqual(file["date_added"], record["dateAdded"])
+        self.assertEqual(file["languages"], ["English", "Lithuanian"])
+        self.assertEqual(file["audio"], [{"language": "eng/lit", "codec": "EAC3", "channels": 5.1}])
+        self.assertEqual(file["subtitles"], "eng/lit")
+        self.assertNotIn("/downloads/private", json.dumps(results))
+        self.assertNotIn("revision", file)
+
+    async def test_sonarr_file_ids_without_embedded_metadata_use_one_scoped_lookup(self):
+        base = {"seriesId": 42, "seasonNumber": 2, "hasFile": True}
+        session = Session(
+            Response([{**base, "episodeNumber": n, "episodeFileId": 40 + n} for n in range(1, 4)]),
+            Response([{"id": 41, "seriesId": 43}, {"id": 42, "seriesId": 42, "relativePath": "show.mkv"},
+                      {"id": 43, "seriesId": 42}, {"id": 44, "seriesId": 42}]),
+            Response([{**base, "hasFile": False, "episodeNumber": 1, "episodeFileId": 0}]),
+            Response({}),
+        )
+        client = JsonClient(session, {"url": "http://sonarr.test"}, "sonarr")
+        files = await episode_files(client, 42)
+        self.assertEqual([file["id"] for file in files], [42, 43])
+        self.assertEqual(files[0]["episodes"], [{"season": 2, "episode": 2, "title": ""}])
+        self.assertEqual(session.calls[1][:2], ("GET", "http://sonarr.test/api/v3/episodefile"))
+        self.assertEqual(session.calls[1][2]["params"], {"seriesId": 42})
+        self.assertEqual(await episode_files(client, 42), [])
+        with self.assertRaisesRegex(MediaError, "invalid episode list"):
+            await episode_files(client, 42)
+        self.assertEqual(len(session.calls), 4)
 
     async def test_release_selections_are_user_bound_and_single_use(self):
         class Client:

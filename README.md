@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.56
+    - url: /akurr/akurr-card.js?v=0.1.57
       type: module
 ```
 
@@ -121,7 +121,7 @@ Expand the phone notification to see the movie or series cover when it is availa
 | Overview | Transfer statistics, free space on the qBittorrent download drive, combined queue count, active transfers, recent imports and popular movies |
 | qBittorrent | Movie and TV covers, title and filename filters, speeds, progress, ETA, ratios, pause/resume, torrent deletion and lifetime traffic totals |
 | Radarr | Activity, movie library, downloaded file paths and formats, individual file deletion, and manual release search |
-| Sonarr | Activity, series library, missing/unmonitored/upcoming views and manual release search for whole seasons or individual episodes |
+| Sonarr | Activity, series library, downloaded episode file details, missing/unmonitored/upcoming views and manual release search for whole seasons or individual episodes |
 | Seerr | Search, popular movies and shows, title details, ratings, season selection, quality profiles, root folders and 4K requests |
 | Jellyfin | Movies, TV shows, season and episode browsing, filters, movie category shortcuts, Continue Watching and Play on TV |
 | Torrent.ai | Movie/TV/Animacija feeds, Open in Seerr, seeder counts, details links, copy title, LT and tracker category filters, optional exact release grabs |
@@ -137,7 +137,9 @@ In **Radarr → Library**, open a movie to find **Play on TV** (when available),
 
 Under **Downloaded files**, check the quality, size, video and audio or choose **Import replacement**. Expand **File details** to see the filename, subtitles and Radarr path. **Delete file** asks you to confirm the individual file before Radarr removes it. The movie stays in your library.
 
-Open a movie in **Radarr → Library** or a series in **Sonarr → Library** to see its assigned **Quality profile** below the title. The **Quality** field under **Downloaded files** describes the actual file. If the manager cannot supply the profile name, Akurr shows **Unavailable**.
+Open a movie in **Radarr → Library** or a series in **Sonarr → Library** to see its **Quality profile** and **Folder** below the title. The folder name comes from the assigned root folder, such as **Movies**, **TV** or **Animation**. Hover over the folder to see the full root path. Akurr shows **Unavailable** for missing values.
+
+In **Sonarr → Library → Downloaded files**, choose a season and episode to check the file's quality, size, video, audio, languages and date added. Expand **File details** for the filename, subtitles and Sonarr path. The section lists downloaded episodes only. A shared file shows all its episode numbers and counts once toward the total size. These details are read-only.
 
 Home Assistant administrators can select **Edit movie** or **Edit series** to change the **Root folder** and **Quality profile**. Sonarr changes apply to the entire series. Changing only the profile leaves files in place.
 

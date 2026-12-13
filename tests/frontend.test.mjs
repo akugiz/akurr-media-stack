@@ -2620,6 +2620,7 @@ test("Radarr and Sonarr editors require a file choice and refresh the saved titl
       assert.equal(card._dialog.kind, "library");
       assert.equal(card._dialog.row.root_folder, options.folders[1].path);
       assert.match(html(), /<dt>Quality profile<\/dt><dd>Ultra HD<\/dd>/);
+      assert.match(html(), service === "radarr" ? /<dt>Folder:<\/dt><dd>Lithuanian movies<\/dd>/ : /<dt>Folder:<\/dt><dd>Animation<\/dd>/);
       if (move) assert.ok(card._dialog.files[0].path.startsWith(options.folders[1].destination + "/"));
       await click("edit-title");
       assert.equal(card._dialog.profileId, 2);
@@ -2652,10 +2653,104 @@ test("library info shows the assigned quality profile separately from the movie 
     await card._openLibrary({...movie, quality_profile: "Any & <LT>"}, "radarr");
     const html = card.shadowRoot.innerHTML;
     assert.match(html, /<dt>Quality profile<\/dt><dd>Any &amp; &lt;LT&gt;<\/dd>/);
+    assert.match(html, /<dt>Folder:<\/dt><dd>Movies<\/dd>/);
     assert.ok(html.indexOf("<dt>Quality profile") < html.indexOf('data-action="edit-title"'));
     assert.ok(html.includes(card._dialog.files[0].quality));
-    await card._openLibrary({...movie, quality_profile: null}, "radarr");
+    await card._openLibrary({...movie, quality_profile: null, root_folder: ""}, "radarr");
     assert.match(card.shadowRoot.innerHTML, /<dt>Quality profile<\/dt><dd>Unavailable<\/dd>/);
+    assert.match(card.shadowRoot.innerHTML, /<dt>Folder:<\/dt><dd>Unavailable<\/dd>/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Sonarr shows the downloaded episode with its file facts and folder without enabling movie actions", async () => {
+  const card = await connectedCard();
+  const calls = [], original = card._hass.callWS;
+  const change = (change, value) => card._change({target: {dataset: {change}, value: String(value)}});
+  const html = () => card._renderDialog();
+  try {
+    await card._loadLibrary("sonarr");
+    const show = card._libraries.sonarr[0];
+    card._hass.callWS = message => {
+      calls.push(message);
+      return original(message);
+    };
+    const opening = card._openLibrary(show, "sonarr");
+    assert.match(html(), /Loading episode files/);
+    await opening;
+    assert.match(html(), /Quality profile[^]*<dt>Folder:<\/dt><dd>TV<\/dd>[^]*Downloaded files/);
+    assert.match(html(), /62 files · 40 GiB/);
+    assert.match(html(), /Season 1[^]*S01E01 · Pilot/);
+    for (const field of ["Quality", "Size", "Video", "Audio", "Languages", "Added"]) assert.ok(html().includes(`<dt>${field}</dt>`));
+    assert.match(html(), /WEBDL-1080p[^]*1920x1080 · H\.264[^]*eng\/lit · EAC3 · 5\.1 ch[^]*English, Lithuanian/);
+    assert.match(html(), /File details[^]*Subtitles[^]*Sonarr path[^]*S01E01\.mkv/);
+    assert.doesNotMatch(html(), /Radarr path|select-file-delete|Import replacement|S01E02\.mkv/);
+    card._reviewFileDeletion(101);
+    assert.equal(card._dialog.confirmFile, null);
+    change("file-episode", 102);
+    assert.match(html(), /S01E02\.mkv/);
+    change("file-season", 2);
+    assert.match(html(), /Bluray-1080p[^]*HEVC[^]*S02E01\.mkv/);
+    change("file-episode", 102); // Stale selection from a different season.
+    change("file-season", 99);
+    assert.doesNotMatch(html(), /S01E02\.mkv/);
+    assert.match(html(), /S02E01\.mkv/);
+    card._hass.setRole("viewer");
+    assert.match(html(), /Sonarr path/);
+    assert.doesNotMatch(html(), /Edit series|Delete file|Import replacement/);
+    assert.deepEqual(calls, [{type: "akurr/data", entry_id: "akurr-demo", kind: "episode_files", series_id: show.id}]);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Sonarr orders episodes, counts shared files once and keeps specials accessible", async () => {
+  const card = await connectedCard();
+  const html = () => card._renderDialog();
+  const files = [
+    {id: 5, name: "extra.mkv", episodes: [{season: 0, episode: 3, title: "Extra"}], size: 1024},
+    {id: 7, name: "late.mkv", episodes: [{season: 4, episode: 13, title: "Later"}], size: 2048},
+    {id: 6, name: "A & B.mkv", quality: "HD", subtitles: "<LT>", size: 1024, episodes: [
+      {season: 4, episode: 3, title: "A & B"}, {season: 4, episode: 4, title: "<Final>"},
+    ]},
+  ];
+  try {
+    const row = {id: 7, title: "Series", root_folder: "D:\\Media\\Kids_&_<TV>\\", has_file: true};
+    card._hass.callWS = async () => files;
+    await card._openLibrary(row, "sonarr");
+    assert.match(html(), /<dt>Folder:<\/dt><dd>Kids &amp; &lt;TV&gt;<\/dd>/);
+    assert.match(html(), /3 files · 4 KiB/);
+    assert.match(html(), /Specials[^]*selected>Season 4/);
+    assert.match(html(), /S04E03 \+ S04E04 · A &amp; B \/ &lt;Final&gt;[^]*S04E13/);
+    assert.match(html(), /A &amp; B\.mkv[^]*&lt;LT&gt;/);
+    assert.equal(html().match(/<article class="movie-file"/g).length, 1);
+    card._change({target: {dataset: {change: "file-season"}, value: "0"}});
+    assert.match(html(), /S00E03 · Extra[^]*extra\.mkv/);
+    assert.doesNotMatch(html(), /S04E|undefined|NaN/);
+    card._hass.callWS = async () => files.slice(0, 1);
+    await card._openLibrary(row, "sonarr");
+    assert.match(html(), /selected>Specials[^]*1 KiB[^]*extra\.mkv/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Sonarr files recover from errors and ignore a previous show's late response", async () => {
+  const card = await connectedCard();
+  const late = Promise.withResolvers();
+  const html = () => card._renderDialog();
+  try {
+    card._hass.callWS = () => late.promise;
+    const loading = card._openLibrary({id: 1, title: "First"}, "sonarr");
+    card._hass.callWS = async () => { throw new Error("Offline & retry"); };
+    await card._openLibrary({id: 2, title: "Second", has_file: false}, "sonarr");
+    assert.match(html(), /Find releases[^]*Offline &amp; retry[^]*episode-files-retry/);
+    assert.doesNotMatch(html(), /No downloaded episodes/);
+    card._hass.callWS = async msg => {
+      assert.equal(msg.series_id, 2);
+      assert.equal(msg.kind, "episode_files");
+      return [];
+    };
+    await card._click({target: {closest: () => ({dataset: {action: "episode-files-retry"}})}});
+    late.resolve([{id: 123, name: "late.mkv", episodes: [{season: 1, episode: 1}]}]);
+    await loading;
+    assert.match(html(), /Second[^]*No downloaded episodes in Sonarr/);
+    assert.doesNotMatch(html(), /Offline|late\.mkv|episode-files-retry|file-season/);
   } finally { card.disconnectedCallback(); }
 });
 
@@ -2819,6 +2914,51 @@ test("library dialog keeps phone controls aligned and file details accessible at
   const sizes = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
   assert.equal(sizes?.length, 7);
   assert.deepEqual(sizes.filter(s => !s.aligned || !s.closed || !s.stats || !s.expanded || !s.fits), []);
+});
+
+test("Sonarr file selectors, facts and long folder names fit phone and desktop dialogs", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const card = await connectedCard();
+  try {
+    const name = "LongFilename".repeat(12) + ".mkv";
+    card._hass.callWS = async () => [{
+      id: 21, episodes: [{season: 12, episode: 3, title: "Long title ".repeat(20)}], name,
+      path: "/data/tv/" + name, size: 2 ** 30, quality: "WEBDL-1080p", video_codec: "HEVC",
+      languages: ["English", "Lithuanian"], audio: [{language: "eng/lit", codec: "AC3", channels: 5.1}],
+      subtitles: "eng/lit/".repeat(20), date_added: "2025-01-01",
+    }];
+    await card._openLibrary({id: 1, title: "American Housewife", quality_profile: "Any 1080p/720p",
+      root_folder: "/media/" + "Series".repeat(14), has_file: true, episodes: 46, total_episodes: 70, missing_episodes: 24}, "sonarr");
+    const markup = `<style>${styles}</style>${card._renderDialog()}`;
+    const page = `<!doctype html><meta charset="utf-8"><div id="host"></div><script>
+      const host = document.getElementById("host");
+      const root = host.attachShadow({mode: "open"});
+      root.innerHTML = ${JSON.stringify(markup)};
+      const modal = root.querySelector("dialog");
+      modal.showModal();
+      const details = modal.querySelector(".file-more");
+      details.open = true;
+      const results = [280, 320, 360, 390, 430, 610, 760].map(width => {
+        host.style.width = modal.style.width = width + "px";
+        const [season, episode] = [...modal.querySelectorAll(".episode-file-picker select")].map(el => el.getBoundingClientRect());
+        const fields = [...modal.querySelectorAll(".title-profile dd,.episode-file-picker,.movie-file-info,.file-more,code")];
+        const fits = fields.length === 6 && [modal, ...fields].every(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1);
+        const aligned = width < 500 ? season.bottom < episode.top : season.top === episode.top && season.right < episode.left;
+        const touches = Math.min(season.height, episode.height, details.querySelector("summary").offsetHeight) >= 44;
+        return {width, fits, aligned, touches};
+      });
+      document.body.textContent = JSON.stringify(results);
+    </script>`;
+    const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+      `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+    const results = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
+    assert.equal(results?.length, 7);
+    assert.deepEqual(results.filter(item => !item.fits || !item.aligned || !item.touches), []);
+  } finally { card.disconnectedCallback(); }
 });
 
 test("Radarr shows the downloaded file and removes it only after confirming", async () => {

@@ -1,4 +1,4 @@
-import {esc} from "./helpers.js?v=0.1.56";
+import {esc} from "./helpers.js?v=0.1.57";
 
 const librarySortOptions = [
   ["", "Title A–Z"],
@@ -16,11 +16,15 @@ function libraryGenres(row) {
   return Array.isArray(row.genres) ? row.genres : [];
 }
 
+export function managerFolderName(path) {
+  if (!path) return "";
+  const leaf = path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1)?.replace(/[_-]+/g, " ").trim();
+  if (leaf?.toLowerCase() === "tv") return "TV";
+  return leaf ? leaf[0].toUpperCase() + leaf.slice(1) : path;
+}
+
 export function managerFolderOptions(folders = []) {
-  const names = folders.map(path => {
-    const leaf = path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1)?.replace(/[_-]+/g, " ").trim();
-    return leaf ? leaf[0].toUpperCase() + leaf.slice(1) : path;
-  });
+  const names = folders.map(managerFolderName);
   const counts = new Map();
   for (const name of names) {
     const key = name.toLowerCase();

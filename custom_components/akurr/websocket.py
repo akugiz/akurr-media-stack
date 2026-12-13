@@ -92,7 +92,8 @@ def ws_subscribe(hass, connection, msg):
     vol.Required("type"): "akurr/data",
     vol.Optional("entry_id"): str,
     vol.Required("kind"): vol.In((
-        "library", "library_details", "library_options", "edit_options", "movie_files", "radarr_replacement_imports", "radarr_queue_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
+        "library", "library_details", "library_options", "edit_options", "movie_files", "episode_files",
+        "radarr_replacement_imports", "radarr_queue_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
         "radarr_ratings", "seerr_requests", "sonarr_queue_imports",
         "playback_posters", "playback_sessions", "tv_player_options", "tv_playback_status", "tv_episode_neighbors", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
@@ -144,6 +145,8 @@ async def ws_data(hass, connection, msg):
             result = await manager.edit_options(coordinator.client(msg["service"]), msg["media_id"])
         elif kind == "movie_files":
             result = await manager.movie_files(coordinator.client("radarr"), msg["media_id"])
+        elif kind == "episode_files":
+            result = await manager.episode_files(coordinator.client("sonarr"), msg["series_id"])
         elif kind in ("radarr_replacement_imports", "radarr_queue_imports", "sonarr_queue_imports"):
             if not permissions(coordinator, connection.user)["manage"]:
                 connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can import files.")
