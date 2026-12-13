@@ -42,6 +42,21 @@ def can_view_playback(coordinator, user):
     return bool(user and user.is_active and (user.is_admin or user.id in viewers))
 
 
+def _assigned_tv(coordinator, user):
+    """Only the signed-in member's server-side grant can enable a personal TV."""
+    if not jellyfin_library.can_view_library(coordinator, user) or user.is_admin:
+        return None
+    tv = coordinator.entry.data.get("tv_assignments", {}).get(user.id)
+    if tv and tv.get("device_id") and jellyfin_library.item_id(tv.get("jellyfin_profile")):
+        return tv
+    return None
+
+
+def _check_tv(coordinator, user, tv):
+    if not jellyfin_library.can_view_library(coordinator, user) or tv != _assigned_tv(coordinator, user):
+        raise MediaError("TV permissions changed. Open the title again.")
+
+
 def snapshot(coordinator, user):
     data = coordinator.data or {}
     hidden = set()
@@ -50,7 +65,14 @@ def snapshot(coordinator, user):
     if not jellyfin_library.can_view_library(coordinator, user):
         hidden.add("jellyfin")
     services = {name: service for name, service in data.get("services", {}).items() if name not in hidden}
-    return {**data, "services": services, "permissions": permissions(coordinator, user)}
+    result = {**data, "services": services, "permissions": permissions(coordinator, user)}
+    if tv := _assigned_tv(coordinator, user):
+        result["assigned_tv"] = {
+            "jellyfin_device_id": tv["device_id"], "jellyfin_resume_profile": tv["jellyfin_profile"],
+            "tv_volume_entity": tv.get("tv_entity"),
+            "open_app_manually": not (tv.get("app_source") or tv.get("wake_automation")),
+        }
+    return result
 
 
 def _signed_jellyfin_poster(hass, connection, coordinator, poster_id):
@@ -70,8 +92,8 @@ def ws_entries(hass, connection, msg):
                                       for c in hass.data.get(DOMAIN, {}).values()])
 
 
-def _update_permissions(data, accounts, changes):
-    """Apply only the checkboxes changed by this editor to the latest entry."""
+def _update_permissions(data, accounts, changes, tv_changes=()):
+    """Apply only the permissions changed by this editor to the latest entry."""
     connections = dict(data["connections"])
     updated = {**data, "connections": connections}
     seen = set()
@@ -92,6 +114,27 @@ def _update_permissions(data, accounts, changes):
         else:
             members.discard(uid)
         target[key] = sorted(members)
+    assignments = dict(data.get("tv_assignments", {}))
+    viewers = connections.get("jellyfin", {}).get(VIEWER_FIELDS["jellyfin"], [])
+    for change in tv_changes:
+        uid = change["user_id"]
+        if uid not in accounts or ("tv", uid) in seen or "jellyfin" not in connections:
+            raise MediaError("Reload permissions and select an active Home Assistant account.")
+        seen.add(("tv", uid))
+        if len(change) == 1:
+            assignments.pop(uid, None)
+            continue
+        if uid not in viewers:
+            raise MediaError("Enable Jellyfin library access before assigning a TV.")
+        if not change.get("device_id") or not jellyfin_library.item_id(change.get("jellyfin_profile")):
+            raise MediaError("Select both a Jellyfin device and a Jellyfin profile.")
+        if change.get("app_source") and (not change.get("tv_entity") or change.get("wake_automation")):
+            raise MediaError("Select a TV with an app source or choose a launch automation.")
+        assignments[uid] = {key: value for key, value in change.items() if key != "user_id"}
+    # Revoking library access also revokes the TV. Re-enabling browsing alone
+    # must never silently restore permission to start a TV or read watch history.
+    if assignments or "tv_assignments" in data:
+        updated["tv_assignments"] = {uid: tv for uid, tv in assignments.items() if uid in viewers}
     return updated
 
 
@@ -102,6 +145,14 @@ def _update_permissions(data, accounts, changes):
         vol.Required("service"): vol.In(("seerr", *VIEWER_FIELDS)),
         vol.Required("user_id"): str,
         vol.Required("allowed"): bool,
+    }],
+    vol.Optional("tv_changes"): [{
+        vol.Required("user_id"): str,
+        vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
+        vol.Optional("jellyfin_profile"): vol.Match(r"^[a-f0-9]{32}$"),
+        vol.Optional("tv_entity"): vol.Match(r"^media_player\.[a-z0-9_]+$"),
+        vol.Optional("app_source"): vol.All(str, vol.Length(min=1, max=200)),
+        vol.Optional("wake_automation"): vol.Match(r"^automation\.[a-z0-9_]+$"),
     }],
 })
 @websocket_api.async_response
@@ -122,8 +173,8 @@ async def ws_permissions(hass, connection, msg):
             raise MediaError("Select an Akurr connection as an administrator.")
         coordinator = hub(hass, msg)
         entry = coordinator.entry
-        if changes := msg.get("changes"):
-            data = _update_permissions(entry.data, accounts, changes)
+        if msg.get("changes") or msg.get("tv_changes"):
+            data = _update_permissions(entry.data, accounts, msg.get("changes", ()), msg.get("tv_changes", ()))
             if data != entry.data:
                 hass.config_entries.async_update_entry(entry, data=data)
                 coordinator.async_update_listeners()
@@ -133,8 +184,10 @@ async def ws_permissions(hass, connection, msg):
             "jellyfin": jellyfin_library.can_view_library,
             "jellystat": can_view_playback,
         }
+        assignments = {uid: tv for uid, tv in entry.data.get("tv_assignments", {}).items() if uid in accounts}
         connection.send_result(msg["id"], {
             "accounts": [{"id": u.id, "name": u.name or u.id} for u in accounts.values()],
+            **({"tv_assignments": assignments} if assignments else {}),
             "access": {
                 service: [u.id for u in accounts.values() if check(coordinator, u)]
                 for service, check in checks.items() if service in entry.data["connections"]
@@ -203,6 +256,8 @@ async def ws_data(hass, connection, msg):
     try:
         coordinator = hub(hass, msg)
         kind = msg["kind"]
+        tv = _assigned_tv(coordinator, connection.user) if kind.startswith(("tv_", "jellyfin_")) else None
+        profile_id = tv["jellyfin_profile"] if tv else None
         if kind == "library":
             result = await coordinator.library(msg["service"])
         elif kind in ("library_details", "library_options"):
@@ -239,21 +294,25 @@ async def ws_data(hass, connection, msg):
                 return
             result = await tv_playback.player_options(hass, coordinator.client("jellyfin"))
         elif kind in ("tv_playback_status", "tv_episode_neighbors"):
-            if not permissions(coordinator, connection.user)["manage"]:
-                connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can view TV playback controls.")
+            if not permissions(coordinator, connection.user)["manage"] and (not tv or msg.get("device_id") != tv["device_id"]):
+                connection.send_error(msg["id"], "unauthorized", "This TV is unavailable to your account.")
                 return
             client = coordinator.client("jellyfin")
             if kind == "tv_episode_neighbors":
-                result = await tv_playback.episode_neighbors(client, msg["device_id"], msg["jellyfin_item"], msg["playback_session"])
+                result = await tv_playback.episode_neighbors(client, msg["device_id"], msg["jellyfin_item"],
+                                                            msg["playback_session"], required_profile=profile_id)
             else:
                 result = await client.now_playing(msg["device_id"], msg.get("jellyfin_item"))
+                if result and tv and result.get("jellyfin_user_id") != profile_id:
+                    result = None
                 if result:
                     result.pop("jellyfin_user_id", None)
                     if (poster_id := result.get("poster_id")) and poster_id != msg.get("cached_poster_id"):
                         result["poster"] = _signed_jellyfin_poster(hass, connection, coordinator, poster_id)
         elif kind in ("jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode"):
-            if not permissions(coordinator, connection.user)["manage"]:
-                connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can access Jellyfin watch progress.")
+            if not permissions(coordinator, connection.user)["manage"] and (
+                    not tv or kind == "jellyfin_resume_users" or msg.get("jellyfin_profile") != profile_id):
+                connection.send_error(msg["id"], "unauthorized", "This Jellyfin profile is unavailable to your account.")
                 return
             client = coordinator.client("jellyfin")
             if kind == "jellyfin_resume_users":
@@ -274,25 +333,26 @@ async def ws_data(hass, connection, msg):
             if kind == "jellyfin_options":
                 media_type = msg.get("media_type", "movie")
                 result = await coordinator.cached(
-                    f"jellyfin/library_options/{media_type}", 120, lambda: client.library_options(media_type=media_type),
+                    f"jellyfin/library_options/{media_type}/{profile_id or 'shared'}", 120,
+                    lambda: client.library_options(media_type=media_type, user_id=profile_id),
                 )
             elif kind in ("jellyfin_movies", "jellyfin_shows"):
                 media_type, result_key = ("tv", "shows") if kind == "jellyfin_shows" else ("movie", "movies")
                 result = await client.library_page(
                     offset=msg["offset"], query=msg["movie_query"].strip(), library_id=msg.get("library_id"),
-                    genre_id=msg.get("genre_id"), sort=msg["movie_sort"], media_type=media_type,
+                    genre_id=msg.get("genre_id"), sort=msg["movie_sort"], media_type=media_type, user_id=profile_id,
                 )
                 for item in result[result_key]:
                     _library_poster(hass, connection, coordinator, item)
             elif kind in ("jellyfin_movie", "jellyfin_show"):
                 load_title = client.library_show if kind == "jellyfin_show" else client.library_movie
-                result = await load_title(msg["jellyfin_item"])
+                result = await load_title(msg["jellyfin_item"], profile_id)
                 _library_poster(hass, connection, coordinator, result)
                 for person in result.get("cast", []):
                     if portrait_id := person.pop("portrait_id", None):
                         person["portrait"] = _signed_jellyfin_poster(hass, connection, coordinator, portrait_id)
             else:
-                result = await client.library_episodes(msg["jellyfin_item"], msg["jellyfin_season"])
+                result = await client.library_episodes(msg["jellyfin_item"], msg["jellyfin_season"], profile_id)
         elif kind in ("playback_sessions", "playback_posters"):
             if not can_view_playback(coordinator, connection.user):
                 connection.send_error(msg["id"], "unauthorized", "Playback is available to allowed viewers.")
@@ -334,6 +394,8 @@ async def ws_data(hass, connection, msg):
             result = await coordinator.client("seerr").request_options(msg["media_type"], msg.get("media_id"), msg["is_4k"])
         else:
             result = await coordinator.client("seerr").title_ratings(msg["media_type"], msg["media_id"])
+        if tv or kind.startswith("jellyfin_"):
+            _check_tv(coordinator, connection.user, tv)
         connection.send_result(msg["id"], result)
     except (MediaError, KeyError, TypeError, ValueError) as err:
         connection.send_error(msg["id"], "media_error", str(err) if isinstance(err, MediaError) else "The service returned unexpected data or a required field is missing.")
@@ -387,17 +449,29 @@ async def ws_action(hass, connection, msg):
     try:
         coordinator = hub(hass, msg)
         access = permissions(coordinator, connection.user)
-        if not access["request" if msg["action"] == "request" else "manage"]:
+        action, result = msg["action"], {"ok": True}
+        tv = None
+        if action in ("play_on_tv", "tv_playback_control") and not access["manage"]:
+            tv = _assigned_tv(coordinator, connection.user)
+            if (not tv or msg.get("device_id") != tv["device_id"]
+                    or msg.get("jellyfin_profile", tv["jellyfin_profile"]) != tv["jellyfin_profile"]
+                    or any(key in msg for key in ("tv_entity", "app_source", "wake_automation"))):
+                connection.send_error(msg["id"], "unauthorized", "Use your assigned TV and Jellyfin profile.")
+                return
+        elif not access["request" if action == "request" else "manage"]:
             connection.send_error(msg["id"], "unauthorized", "You do not have permission for this action.")
             return
-        action, result = msg["action"], {"ok": True}
+        guard = {}
+        if tv:
+            guard = {"required_profile": tv["jellyfin_profile"], "check_access": lambda: _check_tv(coordinator, connection.user, tv)}
         if action == "play_on_tv":
+            target = tv or msg
             result = await tv_playback.play_media(
                 hass, coordinator.client("jellyfin"), connection.context(msg),
-                tmdb_id=msg.get("tmdb_id"), device_id=msg["device_id"], item_id=msg.get("jellyfin_item"),
-                tv_entity=msg.get("tv_entity"), app_source=msg.get("app_source"),
-                wake_tv=msg.get("wake_tv", True), wake_automation=msg.get("wake_automation"),
-                media_type=msg.get("media_type", "movie"), resume_profile=msg.get("jellyfin_profile"),
+                tmdb_id=msg.get("tmdb_id"), device_id=target["device_id"], item_id=msg.get("jellyfin_item"),
+                tv_entity=target.get("tv_entity"), app_source=target.get("app_source"),
+                wake_tv=target.get("wake_tv", True), wake_automation=target.get("wake_automation"),
+                media_type=msg.get("media_type", "movie"), resume_profile=msg.get("jellyfin_profile"), **guard,
             )
             connection.send_result(msg["id"], result)
             return
@@ -405,7 +479,7 @@ async def ws_action(hass, connection, msg):
             episode_id = await tv_playback.control_playback(
                 coordinator.client("jellyfin"), msg["device_id"], msg["jellyfin_item"],
                 msg["playback_session"], msg["playback_control"],
-                position_seconds=msg.get("position_seconds"), skip_seconds=msg.get("skip_seconds"),
+                position_seconds=msg.get("position_seconds"), skip_seconds=msg.get("skip_seconds"), **guard,
             )
             if episode_id:
                 result["item_id"] = episode_id

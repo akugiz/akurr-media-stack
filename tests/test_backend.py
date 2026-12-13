@@ -1370,6 +1370,179 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
     async def command(self, **fields):
         await COMMANDS.ws_permissions(self.hass, self.conn, {"id": 1, "entry_id": "home", **fields})
 
+    async def assign_tv(self, **options):
+        await self.command(
+            changes=[{"service": "jellyfin", "user_id": "viewer", "allowed": True}],
+            tv_changes=[{"user_id": "viewer", "device_id": "bedroom", "jellyfin_profile": "a" * 32, **options}],
+        )
+        self.assertFalse(self.errors)
+        self.conn.user = self.viewer
+        self.conn.context = lambda msg: self.viewer.id
+        self.conn.refresh_token_id = "token"
+        self.results.clear()
+
+    async def test_each_member_gets_only_their_own_tv_and_revoking_library_also_removes_the_tv(self):
+        await self.command(tv_changes=[{"user_id": "family", "device_id": "lounge", "jellyfin_profile": "b" * 32}])
+        await self.assign_tv(tv_entity="media_player.samsung", wake_automation="automation.bedroom")
+        family = SimpleNamespace(id="family", is_active=True, is_admin=False)
+        first = COMMANDS.snapshot(self.coordinator, self.viewer)
+        second = COMMANDS.snapshot(self.coordinator, family)
+        self.assertEqual(first["assigned_tv"], {"jellyfin_device_id": "bedroom", "jellyfin_resume_profile": "a" * 32,
+                                                "tv_volume_entity": "media_player.samsung", "open_app_manually": False})
+        self.assertEqual(second["assigned_tv"]["jellyfin_device_id"], "lounge")
+        self.assertTrue(second["assigned_tv"]["open_app_manually"])
+        self.assertNotIn("automation.", json.dumps(first))
+        self.assertNotIn("lounge", json.dumps(first))
+        self.assertNotIn("bedroom", json.dumps(second))
+        self.assertNotIn("jellystat", first["services"])
+        self.assertEqual(first["permissions"], {"manage": False, "request": False})
+        self.assertNotIn("assigned_tv", COMMANDS.snapshot(self.coordinator, self.admin))
+        await self.command(tv_changes=[{"user_id": "family"}])
+        self.assertEqual(self.errors[-1][1], "unauthorized")
+        self.conn.user = self.admin
+        await self.command()
+        self.assertEqual(len(self.results[-1]["tv_assignments"]), 2)
+        for allowed in (False, True):
+            await self.command(changes=[{"service": "jellyfin", "user_id": "viewer", "allowed": allowed}])
+            self.assertNotIn("assigned_tv", COMMANDS.snapshot(self.coordinator, self.viewer))
+        await self.command(tv_changes=[{"user_id": "family"}])
+        self.assertTrue(COMMANDS.jellyfin_library.can_view_library(self.coordinator, family))
+        self.assertFalse(self.entry.data["tv_assignments"])
+
+    async def test_tv_assignments_require_an_active_viewer_and_both_ids(self):
+        target = {"user_id": "family", "device_id": "bedroom", "jellyfin_profile": "a" * 32}
+        for invalid in [{"user_id": "inactive"}, {"user_id": "admin"}, {"user_id": "viewer"},
+                        {"device_id": ""}, {"jellyfin_profile": ""}, {"app_source": "Jellyfin"},
+                        {"tv_entity": "media_player.bedroom", "app_source": "Jellyfin", "wake_automation": "automation.tv"}]:
+            await self.command(changes=[{"service": "seerr", "user_id": "viewer", "allowed": True}],
+                               tv_changes=[{**target, **invalid}])
+        await self.command(tv_changes=[target, target])
+        self.assertEqual(len(self.errors), 8)
+        self.hass.config_entries.async_update_entry.assert_not_called()
+
+    async def test_assigned_tv_rejects_other_devices_profiles_and_override_fields_before_contacting_jellyfin(self):
+        await self.assign_tv()
+        self.coordinator.client = Mock()
+        target = {"id": 1, "entry_id": "home", "device_id": "bedroom", "jellyfin_item": "d" * 32}
+        for invalid in [{"device_id": "lounge"}, {"jellyfin_profile": "b" * 32}, {"wake_automation": "automation.other"},
+                        {"app_source": "Jellyfin"}, {"tv_entity": "media_player.lounge"},
+                        {"action": "tv_playback_control", "device_id": "lounge"}, {"action": "delete_torrent"}]:
+            await COMMANDS.ws_action(self.hass, self.conn, {**target, "action": "play_on_tv", **invalid})
+        for kind in ("tv_playback_status", "tv_episode_neighbors", "jellyfin_resume_users", "jellyfin_resume",
+                     "tv_player_options", "jellyfin_next_episode", "playback_sessions"):
+            await COMMANDS.ws_data(self.hass, self.conn, {**target, "kind": kind, "device_id": "lounge", "jellyfin_profile": "b" * 32})
+        self.assertEqual([err[1] for err in self.errors], ["unauthorized"] * 14)
+        self.coordinator.client.assert_not_called()
+
+    async def test_assigned_samsung_tv_wakes_launches_and_plays_only_under_the_matching_profile(self):
+        entity = "media_player.samsung"
+        await self.assign_tv(tv_entity=entity, app_source="Jellyfin")
+        tv = SimpleNamespace(entity_id=entity, name="Bedroom", state="off", attributes={"source_list": ["HDMI", "Jellyfin"]})
+        self.hass.entity_registry = SimpleNamespace(async_get=lambda key: SimpleNamespace(platform="samsungtv"))
+        self.hass.states = SimpleNamespace(get={entity: tv}.get, async_all=lambda domain: [tv])
+
+        async def service(domain, action, data, **kwargs):
+            self.assertEqual(data["entity_id"], entity)
+            self.assertEqual(kwargs["context"], "viewer")
+            if action == "turn_on":
+                tv.state = "on"
+            else:
+                tv.attributes["source"] = data["source"]
+
+        self.hass.services = SimpleNamespace(async_call=AsyncMock(side_effect=service))
+        movie = {"Id": "c" * 32, "Name": "Movie", "Type": "Movie", "UserData": {"PlaybackPositionTicks": 750000000}}
+        player = {"Id": "bed", "DeviceId": "bedroom", "DeviceName": "Tizen", "UserId": "a" * 32, "SupportsMediaControl": True}
+        wrong = {**player, "UserId": "b" * 32}
+        session = Session(Response([player]), Response({"Items": [movie]}), Response([player]), Response(status=204, raw=""),
+                          Response({"Items": [movie]}), Response([wrong]),
+                          Response({"Items": [movie]}), Response([player, wrong]),
+                          Response({"Items": [movie]}), Response([player]), Response(status=204, raw=""))
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        self.coordinator.client = lambda name: client
+        options = await COMMANDS.tv_playback.player_options(self.hass, client)
+        self.assertEqual(options["tvs"][0]["id"], entity)
+        self.assertEqual(options["players"][0]["profile_id"], player["UserId"])
+        action = {"id": 1, "entry_id": "home", "action": "play_on_tv", "device_id": "bedroom", "jellyfin_item": movie["Id"]}
+        await COMMANDS.ws_action(self.hass, self.conn, action)
+        self.assertFalse(self.errors)
+        self.assertEqual([call.args[1] for call in self.hass.services.async_call.await_args_list], ["turn_on", "select_source"])
+        self.assertEqual(tv.attributes["source"], "Jellyfin")
+        self.assertEqual(session.calls[1][2]["params"]["userId"], player["UserId"])
+        self.assertEqual(session.calls[2][2]["params"]["deviceId"], "bedroom")
+        self.assertTrue(session.calls[3][1].endswith("/Sessions/bed/Playing"))
+        self.assertNotIn("startPositionTicks", session.calls[3][2]["params"])
+        for _ in range(2):
+            await COMMANDS.ws_action(self.hass, self.conn, action)
+            self.assertIn("switch to your own profile", self.errors[-1][2])
+        self.assertEqual(sum(call[0] == "POST" for call in session.calls), 1)
+        await COMMANDS.ws_action(self.hass, self.conn, {**action, "jellyfin_profile": player["UserId"]})
+        self.assertEqual(session.calls[-1][2]["params"]["startPositionTicks"], 750000000)
+
+    async def test_assigned_tv_hides_a_different_users_movie_and_blocks_remote_after_profile_switch(self):
+        await self.assign_tv()
+        active = {"Id": "bed", "DeviceId": "bedroom", "UserId": "a" * 32, "SupportsMediaControl": True,
+                  "NowPlayingItem": {"Id": "c" * 32, "Name": "Film", "Type": "Movie"}}
+        other = {**active, "UserId": "b" * 32}
+        session = Session(Response([active]), Response([active]), Response(status=204, raw=""),
+                          Response([other]), Response([other]), Response([other]))
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        self.coordinator.client = lambda name: client
+        target = {"id": 1, "entry_id": "home", "device_id": "bedroom", "jellyfin_item": "c" * 32, "playback_session": "bed"}
+        status = {**target, "kind": "tv_playback_status"}
+        pause = {**target, "action": "tv_playback_control", "playback_control": "pause"}
+        await COMMANDS.ws_data(self.hass, self.conn, status)
+        self.assertEqual(self.results[-1]["title"], "Film")
+        self.assertNotIn("jellyfin_user_id", self.results[-1])
+        await COMMANDS.ws_action(self.hass, self.conn, pause)
+        self.assertTrue(session.calls[-1][1].endswith("/Sessions/bed/Playing/Pause"))
+        await COMMANDS.ws_data(self.hass, self.conn, status)
+        self.assertIsNone(self.results[-1])
+        await COMMANDS.ws_action(self.hass, self.conn, pause)
+        await COMMANDS.ws_data(self.hass, self.conn, {**target, "kind": "tv_episode_neighbors"})
+        self.assertEqual(len(self.errors), 2)
+        self.assertEqual(sum(call[0] == "POST" for call in session.calls), 1)
+
+    async def test_assigned_tv_limits_browsing_progress_and_next_episode_to_its_profile(self):
+        await self.assign_tv()
+        session = Session(Response({"Items": []}), Response({"Items": []}), Response({"Items": [], "TotalRecordCount": 0}),
+                          Response({"Items": []}), Response({"Items": []}))
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        self.coordinator.client = lambda name: client
+        self.coordinator.cached = lambda key, ttl, function: function()
+        msg = {"id": 1, "entry_id": "home", "jellyfin_profile": "a" * 32, "jellyfin_item": "d" * 32,
+               "offset": 0, "movie_query": "", "movie_sort": "title"}
+        for kind in ("jellyfin_options", "jellyfin_movies", "jellyfin_resume", "jellyfin_next_episode"):
+            await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": kind})
+        self.assertFalse(self.errors)
+        self.assertTrue(session.calls[0][1].endswith("/UserViews"))
+        self.assertEqual([call[2]["params"]["userId"] for call in session.calls], ["a" * 32] * 5)
+
+    async def test_assigned_tv_rechecks_permissions_after_launch_automation_before_playing(self):
+        automation = "automation.open_bedroom"
+        await self.assign_tv(wake_automation=automation)
+        self.hass.states = {automation: SimpleNamespace(state="on")}
+        self.hass.services = SimpleNamespace(async_call=AsyncMock())
+        player = {"device_id": "bedroom", "session_id": "bed", "name": "TV", "user_id": "a" * 32}
+
+        async def players(device):
+            if self.hass.services.async_call.await_count:
+                self.entry.data["tv_assignments"] = {}
+                return [player]
+            return []
+
+        client = SimpleNamespace(library_item=AsyncMock(return_value={"id": "c" * 32}), players=players, play=AsyncMock())
+        self.coordinator.client = lambda name: client
+        await COMMANDS.ws_action(self.hass, self.conn, {
+            "id": 1, "entry_id": "home", "action": "play_on_tv", "device_id": "bedroom",
+            "jellyfin_item": "c" * 32, "media_type": "tv",
+        })
+        client.library_item.assert_awaited_once_with("c" * 32, "Episode", "a" * 32)
+        self.hass.services.async_call.assert_awaited_once_with(
+            "automation", "trigger", {"entity_id": automation, "skip_condition": False}, blocking=False, context="viewer",
+        )
+        self.assertIn("permissions changed", self.errors[-1][2])
+        client.play.assert_not_awaited()
+
     async def test_admin_edits_existing_grants_and_updates_subscribers_without_exposing_secrets(self):
         await self.command()
         self.assertEqual(self.results[0], {
@@ -1434,12 +1607,16 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         await self.command(changes=[
             {"service": service, "user_id": "viewer", "allowed": True}
             for service in ("seerr", "jellyfin", "jellystat")
-        ])
+        ], tv_changes=[{"user_id": "viewer", "device_id": "bedroom", "jellyfin_profile": "a" * 32}])
         await flow._next()
         self.assertTrue(COMMANDS.permissions(self.coordinator, self.viewer)["request"])
         self.assertTrue(COMMANDS.can_view_playback(self.coordinator, self.viewer))
         self.assertTrue(COMMANDS.jellyfin_library.can_view_library(self.coordinator, self.viewer))
         self.hass.config_entries.async_reload.assert_awaited_once_with("home")
+        self.assertEqual(self.entry.data["tv_assignments"]["viewer"]["device_id"], "bedroom")
+        flow._connections["jellyfin"] = {"url": "https://different.test"}
+        await flow._next()
+        self.assertNotIn("tv_assignments", self.entry.data)
 
 
 class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):

@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.60
+
+- Assign a Jellyfin device and profile per Home Assistant account under **Edit card → Permissions → Household TVs**. Use one dashboard with individual playback, watch progress and TV remotes.
+- Check the assigned TV and active Jellyfin profile before sending a playback command. Keep the admin TV settings and Jellystat viewing permissions separate.
+- Support paired Samsung TVs alongside LG webOS. Choose an available app source, a Home Assistant launch automation or manual app startup.
+
 ## 0.1.59
 
 - Manage Seerr requests, Jellyfin library access and Playback viewers under **Edit card → Permissions**. Home Assistant administrators can save changes across all cards using that Akurr connection. Existing selections carry over.

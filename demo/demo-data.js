@@ -159,6 +159,10 @@ export function createDemoHass(){
   const subscribers=new Set();
   const access = {seerr: ["requester"], jellyfin: [], jellystat: []};
   const hasAccess = service => role === "admin" || access[service].includes(role);
+  const tvAssignments = {};
+  const assignedTv = () => hasAccess("jellyfin") && tvAssignments[role];
+  const canPlay = msg => role === "admin" || (assignedTv() && msg.device_id === assignedTv().device_id &&
+    (!msg.jellyfin_profile || msg.jellyfin_profile === assignedTv().jellyfin_profile));
   const series = structuredClone(shows);
   const requestedSeasons = new Map([[`${series[2].id}:false`, new Set([1])]]);
   const requests = [
@@ -235,7 +239,10 @@ export function createDemoHass(){
     const services = {...state.services};
     if (!hasAccess("jellystat")) delete services.jellystat;
     if (!hasAccess("jellyfin")) delete services.jellyfin;
-    return structuredClone({...state,services,permissions:{manage:role==="admin",request:hasAccess("seerr")}});
+    const tv = assignedTv();
+    return structuredClone({...state,services,permissions:{manage:role==="admin",request:hasAccess("seerr")},
+      ...(tv ? {assigned_tv: {jellyfin_device_id: tv.device_id, jellyfin_resume_profile: tv.jellyfin_profile,
+        tv_volume_entity: tv.tv_entity}} : {})});
   };
   let tvPlayback = null;
   let tvUpdated = 0;
@@ -264,7 +271,7 @@ export function createDemoHass(){
     get user() { return accounts.find(account => account.id === role); },
     states: {[tvEntity]: {entity_id: tvEntity, state: "on", attributes: tvAttributes}},
     async callService(domain, service, data) {
-      if (role !== "admin" || domain !== "media_player" || data.entity_id !== tvEntity) throw new Error("This device is unavailable in the preview.");
+      if ((role !== "admin" && assignedTv()?.tv_entity !== tvEntity) || domain !== "media_player" || data.entity_id !== tvEntity) throw new Error("This device is unavailable in the preview.");
       switch (service) {
         case "volume_set": tvAttributes.volume_level = data.volume_level; break;
         case "volume_mute": tvAttributes.is_volume_muted = data.is_volume_muted; break;
@@ -285,30 +292,40 @@ export function createDemoHass(){
           if (!Object.hasOwn(access, service) || !selectable.some(user => user.id === user_id)) throw new Error("Choose an active user.");
           access[service] = access[service].filter(id => id !== user_id);
           if (allowed) access[service].push(user_id);
+          else if (service === "jellyfin") delete tvAssignments[user_id];
         }
-        if (message.changes) update();
-        return structuredClone({accounts: selectable, access});
+        for (const {user_id, ...tv} of message.tv_changes || []) {
+          if (tv.device_id && access.jellyfin.includes(user_id)) tvAssignments[user_id] = tv;
+          else delete tvAssignments[user_id];
+        }
+        if (message.changes || message.tv_changes) update();
+        return structuredClone({accounts: selectable, access, tv_assignments: tvAssignments});
       }
       if(message.type==="akurr/data"){
         if (message.kind === "tv_playback_status") {
-          if (role !== "admin") throw new Error("TV playback controls are available to administrators.");
+          if (!canPlay(message)) throw new Error("This TV is unavailable to your account.");
           if (message.device_id !== "demo-tv" || !tvPlayback ||
               (message.jellyfin_item && tvPlayback.item_id !== message.jellyfin_item)) return null;
           const {poster, ...status} = tvPlayback;
           return {...status, ...(message.cached_poster_id === status.poster_id ? {} : {poster}), position: tvPosition()};
         }
         if (message.kind === "tv_episode_neighbors") {
-          if (role !== "admin" || message.device_id !== "demo-tv" || !tvPlayback ||
+          if (!canPlay(message) || message.device_id !== "demo-tv" || !tvPlayback ||
               tvPlayback.id !== message.playback_session || tvPlayback.item_id !== message.jellyfin_item) {
             throw new Error("The TV session has changed.");
           }
           return structuredClone(tvNeighbors());
         }
         if (message.kind.startsWith("jellyfin_") || message.kind === "tv_player_options") {
-          if (!hasAccess("jellyfin") || (role !== "admin" && ["tv_player_options", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode"].includes(message.kind))) {
+          if (!hasAccess("jellyfin") || (role !== "admin" && (["tv_player_options", "jellyfin_resume_users"].includes(message.kind) ||
+              (["jellyfin_resume", "jellyfin_next_episode"].includes(message.kind) &&
+              (!assignedTv() || message.jellyfin_profile !== assignedTv().jellyfin_profile))))) {
             throw new Error("You do not have permission for this action.");
           }
-          if (message.kind === "tv_player_options") return {players: [{id: "demo-tv", name: "Living room TV"}], tvs: []};
+          if (message.kind === "tv_player_options") return {
+            players: [{id: "demo-tv", name: "Living room TV", profile_id: demoJellyfinProfile.id}],
+            tvs: [{id: tvEntity, name: "Living room Samsung TV", sources: ["TV", "HDMI", "Jellyfin"]}],
+          };
           if (message.kind === "jellyfin_options") return {
             libraries: message.media_type === "tv" ? [demoJellyfinTvLibrary] : demoJellyfinLibraries,
             genres: demoJellyfinGenres,
@@ -501,7 +518,8 @@ export function createDemoHass(){
         }
       }
       if(message.type==="akurr/action"){
-        if(role!=="admin"&&!(message.action==="request"&&hasAccess("seerr")))throw new Error("You do not have permission for this action.");
+        const tvAction = ["play_on_tv", "tv_playback_control"].includes(message.action);
+        if(role!=="admin"&&!(message.action==="request"&&hasAccess("seerr"))&&!(tvAction&&canPlay(message)))throw new Error("You do not have permission for this action.");
         if (message.action === "play_on_tv") {
           const item = message.media_type === "tv"
             ? episodeList.find(episode => episode.id === message.jellyfin_item)

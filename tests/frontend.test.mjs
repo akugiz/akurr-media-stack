@@ -249,7 +249,7 @@ test("the playback editor saves wake, volume and skip settings", async () => {
   editor._change({target: {dataset: {key: "jellyfin_resume_profile"}, value: ""}});
   assert.equal(saved.jellyfin_resume_profile, undefined);
 
-  assert.match(editor.shadowRoot.innerHTML, /data-key="tv_volume_entity"[\s\S]*Use selected LG TV/);
+  assert.match(editor.shadowRoot.innerHTML, /data-key="tv_volume_entity"[\s\S]*Use selected TV/);
   editor._change({target: {dataset: {key: "tv_volume_entity"}, value: "media_player.demo_tv"}});
   assert.equal(saved.tv_volume_entity, "media_player.demo_tv");
   editor._change({target: {dataset: {key: "tv_volume_entity"}, value: ""}});
@@ -2627,17 +2627,116 @@ test("admins save Seerr, library and Playback permissions separately from card s
   stop();
 });
 
+test("Household TVs keeps per-person settings outside YAML and supports Samsung sources or an automation", async () => {
+  const hass = createDemoHass();
+  const editor = AkurrCard.getConfigElement();
+  const config = {jellyfin_device_id: "admin-tv", webos_tv_entity: "media_player.admin_tv"};
+  const automation = "automation.open_bedroom";
+  hass.states[automation] = {entity_id: automation, state: "on", attributes: {friendly_name: "Open Jellyfin"}};
+  editor.setConfig(config);
+  editor.hass = hass;
+  await editor._load();
+  const original = structuredClone(editor._config);
+  const choose = (householdTv, value) => editor._change({target: {dataset: {householdTv}, value}});
+  const grant = (value, checked) => editor._change({target: {dataset: {accessService: "jellyfin"}, value, checked}});
+  const markup = () => editor._renderPermissions();
+  assert.match(markup(), /Household TVs/);
+  choose("member", "viewer");
+  assert.match(markup(), /Enable Jellyfin library above/);
+  assert.doesNotMatch(markup(), /data-household-tv="device_id"/);
+  grant("viewer", true);
+  choose("device_id", "demo-tv");
+  assert.match(markup(), /Choose a Jellyfin profile for Viewer/);
+  assert.match(markup(), /data-permissions="save" disabled/);
+  choose("jellyfin_profile", "c".repeat(32));
+  choose("tv_entity", "media_player.demo_tv");
+  assert.match(markup(), /Living room Samsung TV/);
+  assert.match(markup(), /value="source:Jellyfin" selected/);
+  choose("member", "requester");
+  assert.doesNotMatch(markup(), /source:Jellyfin/);
+  choose("member", "viewer");
+  await editor._loadPermissions(true);
+  assert.deepEqual(editor._permissions.tvs.viewer, {
+    device_id: "demo-tv", jellyfin_profile: "c".repeat(32), tv_entity: "media_player.demo_tv", app_source: "Jellyfin",
+  });
+  assert.match(markup(), /Viewer · TV assigned/);
+  choose("launch", automation);
+  await editor._loadPermissions(true);
+  assert.equal(editor._permissions.tvs.viewer.wake_automation, automation);
+  assert.equal(editor._permissions.tvs.viewer.app_source, undefined);
+  choose("device_id", "");
+  await editor._loadPermissions(true);
+  assert.deepEqual(editor._permissions.tvs, {});
+  assert.deepEqual(editor._permissions.access.jellyfin, ["viewer"]);
+  assert.deepEqual(editor._config, original);
+});
+
+test("the shared card plays and resumes on the assigned TV without inheriting the admin TV or history", async () => {
+  const card = await connectedCard();
+  const hass = card._hass;
+  const send = hass.callWS;
+  const requests = [];
+  hass.callWS = message => { requests.push(message); return send(message); };
+  const profile = "c".repeat(32);
+  const config = {jellyfin_device_id: "admin-tv", webos_tv_entity: "media_player.owner",
+    webos_app_source: "Jellyfin", tv_wake_automation: "automation.owner", jellyfin_resume_profile: "b".repeat(32)};
+  const grant = {type: "akurr/permissions", entry_id: "akurr-demo",
+    changes: [{service: "jellyfin", user_id: "viewer", allowed: true}],
+    tv_changes: [{user_id: "viewer", device_id: "demo-tv", jellyfin_profile: profile, tv_entity: "media_player.demo_tv"}]};
+  try {
+    card.setConfig(config);
+    await send(grant);
+    assert.equal(card._tvSettings().jellyfin_device_id, "admin-tv");
+    requests.length = 0;
+    hass.setRole("viewer");
+    assert.equal(card._manage(), false);
+    assert.equal(card._canPlayOnTv(), true);
+    assert.equal(card._tvVolumeEntity(), "media_player.demo_tv");
+    assert.equal(card._service("jellystat"), undefined);
+    card._nav("jellyfin");
+    await card._loadJellyfinPage();
+    assert.match(card.shadowRoot.innerHTML, /Continue Watching/);
+    await card._openJellyfinMovie(card._jellyfinLibrary.page.movies[0]);
+    assert.match(card.shadowRoot.innerHTML, /data-action="play-on-tv"/);
+    await card._playOnTv();
+    const sent = requests.find(m => m.action === "play_on_tv");
+    assert.deepEqual(sent, {type: "akurr/action", entry_id: "akurr-demo", action: "play_on_tv",
+      device_id: "demo-tv", jellyfin_item: card._dialog.row.id});
+    card._closeDialog();
+    const episode = card._jellyfinResume.items.find(row => row.media_type === "tv");
+    await card._openJellyfinResume(episode);
+    await card._playOnTv();
+    assert.equal(requests.filter(m => m.action === "play_on_tv").at(-1).jellyfin_profile, profile);
+    assert.ok(requests.some(m => m.kind === "jellyfin_resume" && m.jellyfin_profile === profile));
+    assert.doesNotMatch(JSON.stringify(requests), /admin-tv|automation\.owner|media_player\.owner|bbbbbbbb/);
+    hass.setRole("requester");
+    assert.equal(card._canPlayOnTv(), false);
+    assert.equal(card._tvVolumeEntity(), null);
+    assert.equal(card._dialog, null);
+    assert.equal(card._jellyfinResume.items, undefined);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Continue Watching|Resume on TV|Play on TV/);
+    hass.setRole("admin");
+    assert.equal(card._tvVolumeEntity(), "media_player.owner");
+    await send({...grant, tv_changes: [{user_id: "viewer"}]});
+    hass.setRole("viewer");
+    assert.ok(card._service("jellyfin"));
+    assert.equal(card._canPlayOnTv(), false);
+    assert.equal(card._canContinueWatching(), false);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("a viewer cannot grant access through card YAML, visibility or the editor", async () => {
   const hass = createDemoHass();
   hass.setRole("viewer");
   const send = hass.callWS, messages = [];
   hass.callWS = msg => { messages.push(msg); return send(msg); };
-  const config = {allowed_requesters: ["viewer"], permissions: {request: true}, tab_visibility: {seerr: {mode: "everyone"}}};
+  const config = {allowed_requesters: ["viewer"], permissions: {request: true}, tab_visibility: {seerr: {mode: "everyone"}},
+    assigned_tv: {jellyfin_device_id: "demo-tv"}, jellyfin_device_id: "demo-tv", jellyfin_resume_profile: "c".repeat(32)};
   const editor = AkurrCard.getConfigElement();
   editor.setConfig(config);
   editor.hass = hass;
   await editor._load();
-  assert.doesNotMatch(editor.shadowRoot.innerHTML, /data-settings-section="permissions"|data-access-service/);
+  assert.doesNotMatch(editor.shadowRoot.innerHTML, /data-settings-section="permissions"|data-access-service|data-household-tv/);
   assert.ok(!messages.some(m => m.type === "akurr/permissions" || m.type === "config/auth/list"));
   const card = new AkurrCard();
   card.setConfig(config);
@@ -2648,6 +2747,8 @@ test("a viewer cannot grant access through card YAML, visibility or the editor",
     assert.match(card.shadowRoot.innerHTML, /Edit card → Permissions → Seerr requests/);
     assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="send-request"/);
     assert.equal(card._canRequest(), false);
+    assert.equal(card._canPlayOnTv(), false);
+    assert.equal(card._canContinueWatching(), false);
     await assert.rejects(send({type: "akurr/permissions", entry_id: "akurr-demo"}), /Administrator/);
   } finally { card.disconnectedCallback(); }
 });
@@ -2716,6 +2817,10 @@ test("permission controls fit phones and desktops with long account names", asyn
   editor._permissions.accounts[0].name = "Account".repeat(15);
   editor._openSections.add("permissions");
   editor._change({target: {dataset: {accessService: "seerr"}, value: "viewer", checked: true}});
+  editor._change({target: {dataset: {accessService: "jellyfin"}, value: "viewer", checked: true}});
+  editor._change({target: {dataset: {householdTv: "device_id"}, value: "demo-tv"}});
+  editor._change({target: {dataset: {householdTv: "jellyfin_profile"}, value: "c".repeat(32)}});
+  editor._change({target: {dataset: {householdTv: "tv_entity"}, value: "media_player.demo_tv"}});
   const markup = editor.shadowRoot.innerHTML.match(/<style>[\s\S]*?<\/style>/)[0] + editor._renderPermissions();
   const page = `<!doctype html><meta charset="utf-8"><div id="host"></div><script>
     const host = document.getElementById("host"), root = host.attachShadow({mode: "open"});
@@ -2723,7 +2828,9 @@ test("permission controls fit phones and desktops with long account names", asyn
     const results = [280, 320, 390, 600, 800].map(width => {
       host.style.width = width + "px";
       const inputs = [...root.querySelectorAll("input")];
-      return inputs.length === 6 && inputs.every(el => el.closest("label").offsetHeight >= 44) &&
+      const selects = [...root.querySelectorAll("select[data-household-tv]")];
+      return selects.length === 5 && selects.every(el => el.offsetHeight >= 44) &&
+        inputs.length === 6 && inputs.every(el => el.closest("label").offsetHeight >= 44) &&
         !root.querySelector('[data-permissions="save"]').disabled &&
         [...root.querySelectorAll("details,fieldset,.visibility-users,.category-controls,label")].every(el =>
           el.offsetWidth > 0 && el.scrollWidth <= el.clientWidth + 1);

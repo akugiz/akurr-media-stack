@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.59
+    - url: /akurr/akurr-card.js?v=0.1.60
       type: module
 ```
 
@@ -85,6 +85,7 @@ Sign in as a Home Assistant administrator and open **Edit card → Permissions**
 |---|---|
 | Seerr requests | Request movies and TV seasons, including from Torrent.ai, and see the shared Seerr request history. |
 | Jellyfin library | Browse movies, series and episodes. |
+| Household TVs | Play on the assigned TV, use its remote and see the assigned Jellyfin profile's Continue Watching list. Requires Jellyfin library access. |
 | Playback | See live streams and viewing history from Jellystat. |
 
 Akurr keeps the users selected in earlier versions. **Save permissions** updates the selected connection immediately, including other cards using it. Cancelling the dashboard editor afterwards leaves those permissions in place. Use **Tab visibility** to show or hide tabs on just one card.
@@ -93,10 +94,10 @@ Akurr keeps the users selected in earlier versions. **Save permissions** updates
 
 1. In **Settings → Devices & services → Akurr → Reconfigure**, enable **Jellyfin (Library & Play on TV)**. Enter the Jellyfin server URL and an API key from **Jellyfin Dashboard → API Keys**. If Jellyfin is already connected in Akurr, open the new **Jellyfin** tab.
 2. Open the Jellyfin app on the TV and sign in to that server. In **Edit card → Jellyfin → Play on TV**, select the TV under **Jellyfin device**. Use **Refresh devices** after opening the app.
-3. If you've paired an LG TV with the **LG webOS TV** integration, select it and its Jellyfin app source in the same card settings. From standby, Akurr uses the TV's Home Assistant power action, waits for the TV to finish starting, and opens Jellyfin. Verify that the TV's **Turn on** button in Home Assistant works with your Wake on LAN automation.
+3. If you've paired an LG webOS or Samsung TV, select it and its Jellyfin app source if available in the same card settings. From standby, Akurr uses the TV's Home Assistant power action, waits for the TV to finish starting, and opens the selected source. Verify that the TV's **Turn on** button in Home Assistant works with your Wake on LAN automation.
 4. Open a movie in the **Jellyfin** tab and press **Play on TV**, or choose **TV shows**, open a series and pick an episode. Shows imported by Sonarr appear here after Jellyfin scans the TV library. You can also play downloaded movies from **Radarr → Library** or **Discover**. If those tabs find several copies in Jellyfin, choose the one you want.
 
-In **Edit card → Jellyfin → Play on TV**, use **Wake TV when playing** to control automatic power-on. With wake enabled, choose a **Wake automation** such as **Wake LG TV**. Akurr runs the enabled automation with its conditions checked. Choose **Use TV power action** to send Home Assistant's usual power-on request to a paired LG. For other TVs, choose an automation that turns on the TV and opens Jellyfin.
+In **Edit card → Jellyfin → Play on TV**, use **Wake TV when playing** to control automatic power-on. With wake enabled, choose a **Wake automation** such as **Wake LG TV**. Akurr runs the enabled automation with its conditions checked. Choose **Use TV power action** to send Home Assistant's usual power-on request to your paired TV. For other TVs, choose an automation that turns on the TV and opens Jellyfin.
 
 Use **All movies** to browse the full catalogue. Search by title, or open **Filters** to choose a Jellyfin library, genre or sort order. Select **Recently added** above the results to see the newest additions first. It works with your current search and filters. Select it again to return to your chosen sort order. Open a movie poster for the synopsis, genres, runtime, age rating, director, and cast. The popup shows the actual file size reported by Jellyfin, along with available video, audio, and subtitle information. Movies with multiple stored versions show each file's size and format. Akurr also shows available ratings from connected Seerr and Radarr services when the Jellyfin movie has a TMDB ID.
 
@@ -104,7 +105,23 @@ Open a Jellyfin series for its cast, creators, available ratings, and episode ru
 
 Under **Edit card → Jellyfin → Library categories**, customize the shortcuts above the library. You can add, rename, reorder, and remove shortcuts. Each shortcut can filter by library, genre, or both. These settings are saved with that card.
 
-Administrators can browse the library by default. Choose **Edit card → Permissions → Jellyfin library** to share library access with other Home Assistant accounts. The **Tab visibility** setting controls whether the tab appears on an individual card. Play on TV requires administrator access and a Jellyfin app that supports remote playback. Open the TV app manually when automatic app launch is disabled.
+Administrators can browse the library by default. Choose **Edit card → Permissions → Jellyfin library** to share library access with other Home Assistant accounts. The **Tab visibility** setting controls whether the tab appears on an individual card. Play on TV requires a Jellyfin app that supports remote playback.
+
+### One card for multiple TVs
+
+Each person signs into Home Assistant with their own account. Administrators keep the card's existing TV and Continue Watching settings. To add a household member, sign in as an administrator.
+
+1. Open Jellyfin on the member's TV and sign in to their Jellyfin profile. Keep the app open during setup.
+2. In **Edit card → Permissions**, check their name under **Jellyfin library**. Leave **Playback** unchecked if they should only see their own viewing activity in Akurr.
+3. Under **Household TVs**, select their Home Assistant user. Press **Refresh devices** and select their **Jellyfin device** and **Jellyfin profile**. These control where playback goes and whose progress is shown.
+4. Optionally select their **TV in Home Assistant** for power and volume. Under **Open Jellyfin**, select the Jellyfin source if available. If the TV lacks an app source, choose an enabled automation that wakes that TV and opens Jellyfin, or open the app manually. An automation runs when the Jellyfin device is disconnected.
+5. Press **Save permissions**. Test **Play on TV** as that person. To remove an assignment, select **No TV access** and save. Removing library access also clears the assignment.
+
+Akurr uses the saved assignment across cards on the same connection. It checks the TV session's Jellyfin profile before sending playback commands. If a different profile is active, switch profiles on the TV and try again. Akurr does not store household Jellyfin passwords or switch the signed-in TV user. Changing the Jellyfin server address clears TV assignments.
+
+**Samsung Tizen** — Enable network wake on the TV and test power in the [Samsung Smart TV integration](https://www.home-assistant.io/integrations/samsungtv/). Some TVs only expose TV and HDMI inputs. If Jellyfin is missing from **Jellyfin device** even when it is open, confirm the app is connected to this server and supports remote playback.
+
+### Continue Watching and remote controls
 
 In **Edit card → Jellyfin → Continue Watching**, choose the Jellyfin profile you use on the TV. Home Assistant administrators can see its in-progress movies and episodes on **Overview** and **Jellyfin**. Open a title and select **Resume on TV** to start from its saved position. A series can also show **Play next episode** for the selected profile.
 
@@ -116,7 +133,7 @@ In **Edit card → Jellyfin → Continue Watching**, choose the Jellyfin profile
 - Tap the speaker to mute or unmute. The volume slider and **−** and **+** controls appear when supported. On phones, volume sits below playback.
 - Tap the TV name or playback method to expand **Stream details** for the Jellyfin user, app, video and audio formats, bitrate and transcode reasons when available.
 
-Configure the remote under **Edit card → Jellyfin → Play on TV**. The volume controls use the selected LG TV by default. Choose **TV volume device** to control a different Home Assistant media player, such as a soundbar. **Skip back (seconds)** and **Skip forward (seconds)** default to 10 seconds back and 30 seconds forward.
+Configure the admin remote under **Edit card → Jellyfin → Play on TV**. The volume controls use the selected TV by default. Choose **TV volume device** to control a different Home Assistant media player, such as a soundbar. Household members use the TV paired to their account, subject to Home Assistant's entity permissions. **Skip back (seconds)** and **Skip forward (seconds)** default to 10 seconds back and 30 seconds forward.
 
 ## Phone notifications
 

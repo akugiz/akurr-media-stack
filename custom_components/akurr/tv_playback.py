@@ -19,9 +19,9 @@ SKIP_SECONDS = {"skip_back": -10, "skip_forward": 30}
 MAX_SKIP_SECONDS = 2 ** 53 - 1
 
 
-def _webos_tv(hass, entity_id):
+def _paired_tv(hass, entity_id):
     entry = entity_registry.async_get(hass).async_get(entity_id)
-    if entry is not None and entry.platform == "webostv":
+    if entry is not None and entry.platform in ("webostv", "samsungtv", "samsungtv_smart"):
         return hass.states.get(entity_id)
     return None
 
@@ -30,13 +30,13 @@ async def player_options(hass, client):
     players = await client.players()
     tvs = []
     for state in hass.states.async_all("media_player"):
-        if _webos_tv(hass, state.entity_id) is not None:
+        if _paired_tv(hass, state.entity_id) is not None:
             tvs.append({
                 "id": state.entity_id, "name": state.name,
                 "sources": state.attributes.get("source_list") or [],
             })
     return {
-        "players": [{"id": player["device_id"], "name": player["name"]} for player in players],
+        "players": [{"id": p["device_id"], "name": p["name"], "profile_id": p.get("user_id")} for p in players],
         "tvs": tvs,
     }
 
@@ -66,7 +66,7 @@ async def _wake_tv(hass, tv, entity_id, source, context, wake_automation):
             while True:
                 state = hass.states.get(entity_id)
                 if state is not None and state.state not in TV_STANDBY_STATES:
-                    if state.attributes.get("source_list") or state.attributes.get("source") == source:
+                    if not source or state.attributes.get("source_list") or state.attributes.get("source") == source:
                         return state
                 await asyncio.sleep(0.5)
     except TimeoutError as err:
@@ -78,25 +78,27 @@ async def _wake_tv(hass, tv, entity_id, source, context, wake_automation):
         raise MediaError(f"Home Assistant could not turn on {tv.name}. Check its Wake on LAN automation.") from err
 
 
-async def _open_app(hass, entity_id, source, context, *, wake_tv, wake_automation):
-    tv = _webos_tv(hass, entity_id)
+async def _open_app(hass, entity_id, source, context, *, wake_tv, wake_automation, check_access):
+    tv = _paired_tv(hass, entity_id)
     if tv is None:
-        raise MediaError("Select an LG webOS TV in the Akurr card settings.")
+        raise MediaError("Select an LG webOS or Samsung TV in the Akurr card settings.")
     if tv.state in TV_STANDBY_STATES:
         if not wake_tv:
             raise MediaError(f"Automatic wake is off. Turn on {tv.name} and then try Play on TV again.")
         tv = await _wake_tv(hass, tv, entity_id, source, context, wake_automation)
-    if tv.attributes.get("source") == source:
+    if not source or tv.attributes.get("source") == source:
         return
     if source not in (tv.attributes.get("source_list") or []):
-        raise MediaError("Select the Jellyfin app from your LG TV's app sources in the card settings.")
+        raise MediaError("Open Jellyfin on the TV or select an available Jellyfin app source in the card settings.")
+    if check_access:
+        check_access()
     try:
         await hass.services.async_call(
             "media_player", "select_source",
             {"entity_id": entity_id, "source": source}, blocking=True, context=context,
         )
     except HomeAssistantError as err:
-        raise MediaError("Home Assistant could not open the app on your LG TV.") from err
+        raise MediaError("Home Assistant could not open the app on your TV.") from err
 
 
 async def _wait_for_player(client, device_id, auto_open, *, timeout=JELLYFIN_CONNECT_TIMEOUT):
@@ -117,15 +119,19 @@ async def _wait_for_player(client, device_id, auto_open, *, timeout=JELLYFIN_CON
 async def play_media(
     hass, client, context, *, device_id, tmdb_id=None, item_id=None, tv_entity=None, app_source=None,
     wake_tv=True, wake_automation=None, media_type="movie", resume_profile=None,
+    required_profile=None, check_access=None,
 ):
+    if required_profile and resume_profile and resume_profile != required_profile:
+        raise MediaError("Choose your assigned Jellyfin profile.")
     start_position = 0
     if tmdb_id is None:
         if not item_id:
             raise MediaError("Choose a Jellyfin title first.")
-        if media_type == "tv" or resume_profile:
+        if media_type == "tv" or resume_profile or required_profile:
             item_type = "Episode" if media_type == "tv" else "Movie"
-            item = await client.library_item(item_id, item_type, resume_profile)
-            start_position = item.get("resume_ticks", 0)
+            item = await client.library_item(item_id, item_type, required_profile or resume_profile)
+            if resume_profile:
+                start_position = item.get("resume_ticks", 0)
             if resume_profile and not start_position:
                 raise MediaError("Jellyfin no longer has a saved position for this title. Open it from the library to start playing.")
         else:
@@ -133,31 +139,40 @@ async def play_media(
     else:
         if media_type != "movie" or resume_profile:
             raise MediaError("Select the exact Jellyfin title before resuming a movie or playing a TV episode.")
-        movies = await client.movies(tmdb_id, item_id)
+        movies = await client.movies(tmdb_id, item_id, user_id=required_profile)
         if not movies:
             raise MediaError("This movie was not found in Jellyfin. Check that Jellyfin has scanned it into its library.")
         if len(movies) > 1:
             return {"movies": movies}
         item = movies[0]
 
-    if bool(tv_entity) != bool(app_source):
-        raise MediaError("Choose both the LG TV and its Jellyfin app in the card settings.")
+    if app_source and not tv_entity:
+        raise MediaError("Choose the TV for your Jellyfin app in the card settings.")
     wake_automation = wake_automation if wake_tv else None
     player = None
-    if tv_entity:
-        await _open_app(hass, tv_entity, app_source, context, wake_tv=wake_tv, wake_automation=wake_automation)
+    if check_access:
+        check_access()
+    if tv_entity and (app_source or not wake_automation):
+        await _open_app(hass, tv_entity, app_source, context, wake_tv=wake_tv,
+                        wake_automation=wake_automation, check_access=check_access)
     elif wake_automation:
         players = await client.players(device_id)
         if players:
             player = players[0]
         else:
+            if check_access:
+                check_access()
             await _run_wake_automation(hass, wake_automation, context)
     if player is None:
-        startup_timeout = TV_STARTUP_TIMEOUT if wake_automation and not tv_entity else 0
+        startup_timeout = TV_STARTUP_TIMEOUT if wake_automation and not app_source else 0
         player = await _wait_for_player(
             client, device_id, auto_open=bool(tv_entity or wake_automation),
             timeout=JELLYFIN_CONNECT_TIMEOUT + startup_timeout,
         )
+    if check_access:
+        check_access()
+    if required_profile and (player.get("device_id") != device_id or player.get("user_id") != required_profile):
+        raise MediaError("Open Jellyfin on your assigned TV, switch to your own profile and try again.")
     if resume_profile and player.get("user_id") != resume_profile:
         raise MediaError("Sign in to the same Jellyfin profile on the TV to resume this title.")
     try:
@@ -172,9 +187,11 @@ async def play_media(
     return {"device": player["name"], "item_id": item["id"]}
 
 
-async def _active_playback(client, device_id, item_id, session_id):
+async def _active_playback(client, device_id, item_id, session_id, required_profile, check_access):
     playback = await client.now_playing(device_id, item_id, session_id)
-    if playback is None:
+    if check_access:
+        check_access()
+    if playback is None or (required_profile and playback.get("jellyfin_user_id") != required_profile):
         raise MediaError("This title is no longer playing in the selected TV session.")
     return playback
 
@@ -185,20 +202,21 @@ async def _adjacent_episodes(client, playback):
     return await client.adjacent_episodes(playback["series_id"], playback["item_id"], playback.get("jellyfin_user_id"))
 
 
-async def episode_neighbors(client, device_id, item_id, session_id):
-    playback = await _active_playback(client, device_id, item_id, session_id)
+async def episode_neighbors(client, device_id, item_id, session_id, *, required_profile=None, check_access=None):
+    playback = await _active_playback(client, device_id, item_id, session_id, required_profile, check_access)
     return await _adjacent_episodes(client, playback)
 
 
-async def control_playback(client, device_id, item_id, session_id, control, *, position_seconds=None, skip_seconds=None):
-    playback = await _active_playback(client, device_id, item_id, session_id)
+async def control_playback(client, device_id, item_id, session_id, control, *, position_seconds=None, skip_seconds=None,
+                           required_profile=None, check_access=None):
+    playback = await _active_playback(client, device_id, item_id, session_id, required_profile, check_access)
 
     if control in EPISODE_CONTROLS:
         direction = EPISODE_CONTROLS[control]
         episode = (await _adjacent_episodes(client, playback))[direction]
         if not episode:
             raise MediaError(f"There is no {direction} playable episode for this title.")
-        current = await _active_playback(client, device_id, item_id, session_id)
+        current = await _active_playback(client, device_id, item_id, session_id, required_profile, check_access)
         if current.get("jellyfin_user_id") != playback.get("jellyfin_user_id"):
             raise MediaError("The Jellyfin profile on the TV changed. Try again.")
         await client.play(session_id, episode["id"])

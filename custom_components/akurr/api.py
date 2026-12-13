@@ -447,11 +447,13 @@ class JellyfinClient(JsonClient):
             raise MediaError("Jellyfin returned an invalid server response.")
         return result
 
-    async def library_options(self, *, media_type="movie"):
+    async def library_options(self, *, media_type="movie", user_id=None):
         folder_type, item_type = ("tvshows", "Series") if media_type == "tv" else ("movies", "Movie")
+        scope = {"userId": user_id} if user_id else {}
         folders, genres = await asyncio.gather(
-            self.request("GET", "Library/MediaFolders", timeout=10),
-            self.request("GET", "Genres", params={"includeItemTypes": item_type, "enableImages": "false"}, timeout=10),
+            self.request("GET", "UserViews", params=scope, timeout=10) if user_id
+            else self.request("GET", "Library/MediaFolders", timeout=10),
+            self.request("GET", "Genres", params={"includeItemTypes": item_type, "enableImages": "false", **scope}, timeout=10),
         )
         libraries = [
             item for row in self._items(folders)
@@ -469,7 +471,7 @@ class JellyfinClient(JsonClient):
             raise MediaError("Jellyfin returned an invalid library response.")
         return data["Items"]
 
-    async def library_page(self, *, offset, query, library_id, genre_id, sort, media_type="movie"):
+    async def library_page(self, *, offset, query, library_id, genre_id, sort, media_type="movie", user_id=None):
         item_type, result_key = ("Series", "shows") if media_type == "tv" else ("Movie", "movies")
         sort_by, sort_order = jellyfin_library.MOVIE_SORT[sort]
         params = {
@@ -477,7 +479,7 @@ class JellyfinClient(JsonClient):
             "enableUserData": "false", "enableImageTypes": "Primary", "imageTypeLimit": 1, "enableTotalRecordCount": "true",
             "startIndex": offset, "limit": jellyfin_library.MOVIES_PER_PAGE, "sortBy": sort_by, "sortOrder": sort_order,
         }
-        for key, value in (("parentId", library_id), ("genreIds", genre_id), ("searchTerm", query)):
+        for key, value in (("parentId", library_id), ("genreIds", genre_id), ("searchTerm", query), ("userId", user_id)):
             if value:
                 params[key] = value
         data = await self.request("GET", "Items", params=params, timeout=15)
@@ -487,8 +489,8 @@ class JellyfinClient(JsonClient):
             raise MediaError("Jellyfin returned an invalid library count.")
         return {result_key: items, "total": total, "offset": offset, "page_size": jellyfin_library.MOVIES_PER_PAGE}
 
-    async def library_movie(self, item_id):
-        return await self.library_item(item_id, "Movie", extra_fields=("MediaSources", "People", "ProviderIds"))
+    async def library_movie(self, item_id, user_id=None):
+        return await self.library_item(item_id, "Movie", user_id, extra_fields=("MediaSources", "People", "ProviderIds"))
 
     async def library_item(self, item_id, item_type, user_id=None, *, extra_fields=()):
         params = {
@@ -507,11 +509,12 @@ class JellyfinClient(JsonClient):
                 return item
         raise MediaError("This title is unavailable in your Jellyfin library.")
 
-    async def library_show(self, series_id):
+    async def library_show(self, series_id, user_id=None):
         show, data = await asyncio.gather(
-            self.library_item(series_id, "Series", extra_fields=("People", "ProviderIds")),
+            self.library_item(series_id, "Series", user_id, extra_fields=("People", "ProviderIds")),
             self.request("GET", f"Shows/{series_id}/Seasons", params={
                 "isMissing": "false", "enableImages": "false", "enableUserData": "false",
+                **({"userId": user_id} if user_id else {}),
             }, timeout=10),
         )
         seasons = []
@@ -521,10 +524,11 @@ class JellyfinClient(JsonClient):
         show["seasons"] = seasons
         return show
 
-    async def library_episodes(self, series_id, season_id):
+    async def library_episodes(self, series_id, season_id, user_id=None):
         data = await self.request("GET", f"Shows/{series_id}/Episodes", params={
             "seasonId": season_id, "isMissing": "false", "enableImages": "false",
             "enableUserData": "false", "sortBy": "IndexNumber", "fields": "MediaSources",
+            **({"userId": user_id} if user_id else {}),
         }, timeout=10)
         return [episode for row in self._items(data) if (episode := jellyfin_library.episode_with_files(row))
                 and episode["series_id"] == series_id]
@@ -600,10 +604,14 @@ class JellyfinClient(JsonClient):
         for row in await self._video_sessions(device_id):
             device, session = row["DeviceId"], row["Id"]
             label = " · ".join(str(value) for value in (row.get("DeviceName"), row.get("Client")) if value)
-            players.setdefault(device, {
+            profile = jellyfin_library.item_id(row.get("UserId"))
+            player = players.setdefault(device, {
                 "device_id": device, "session_id": session, "name": label or "Jellyfin device",
-                "user_id": jellyfin_library.item_id(row.get("UserId")),
+                "user_id": profile,
             })
+            if player["user_id"] != profile:
+                # Never guess which account owns a device with conflicting sessions.
+                player["user_id"] = None
         return list(players.values())
 
     async def now_playing(self, device_id, item_id=None, session_id=None):
@@ -616,9 +624,9 @@ class JellyfinClient(JsonClient):
                 continue
             playback = session_row(row)
             playback["item_id"] = playing_id
+            playback["jellyfin_user_id"] = jellyfin_library.item_id(row.get("UserId"))
             if item.get("Type") == "Episode":
                 playback["series_id"] = jellyfin_library.item_id(item.get("SeriesId"))
-                playback["jellyfin_user_id"] = jellyfin_library.item_id(row.get("UserId"))
             state = row.get("PlayState") or {}
             playback["can_seek"] = (
                 isinstance(state, dict) and state.get("CanSeek") is True
@@ -627,12 +635,14 @@ class JellyfinClient(JsonClient):
             return playback
         return None
 
-    async def movies(self, tmdb_id, item_id=None):
+    async def movies(self, tmdb_id, item_id=None, *, user_id=None):
         params = {
             "recursive": "true", "includeItemTypes": "Movie", "fields": "ProviderIds,Path",
             "enableImages": "false", "enableUserData": "false", "isPlaceHolder": "false", "hasTmdbId": "true",
             "enableTotalRecordCount": "false", "sortBy": "SortName", "limit": 500,
         }
+        if user_id:
+            params["userId"] = user_id
         if item_id is not None:
             params["ids"] = item_id
         matches, start = {}, 0
