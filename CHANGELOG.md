@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.58
+
+- Hide empty, retired and inaccessible folders from Radarr and Sonarr tabs. Keep all movies and shows in the library when folders change.
+- Refresh folder tabs while the page is open. If a selected tab disappears, return to **All**. Saved shortcuts stay editable so you can select the new folder.
+
 ## 0.1.57
 
 - Show **Folder** beside **Quality profile** for movies and series.

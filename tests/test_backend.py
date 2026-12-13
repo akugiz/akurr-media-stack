@@ -1791,13 +1791,53 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(results[2], {
             "root_folders": ["/media/movies", "/media/movies-lt", "/media/movies/animation/"], "genres": ["Animation"],
+            "active_root_folders": ["/media/movies/animation/"],
         })
+        self.assertEqual(results[1]["active_root_folders"], results[2]["active_root_folders"])
         self.assertEqual(results[3], [
             {key: value for key, value in row.items() if key != "root_folder"} for row in results[1]["rows"]
         ])
         self.assertEqual(results[4]["rows"][0]["root_folder"], r"D:\media\tv")
+        self.assertEqual(results[4]["active_root_folders"], [r"D:\media\tv"])
         self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in radarr.calls], ["movie", "rootfolder", "qualityprofile"])
         self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in sonarr.calls], ["series", "rootfolder", "qualityprofile"])
+
+    async def test_renamed_library_folders_do_not_create_empty_or_retired_categories(self):
+        for service, name in (("radarr", "Movies"), ("sonarr", "TV")):
+            with self.subTest(service=service):
+                old = f"/media/{name}"
+                new = old + " English"
+                records = [
+                    {"title": "Moved", "path": new + "/Moved", "rootFolderPath": old},
+                    {"title": "Missing", "rootFolderPath": "/media/Filmai Lietuviski/", "monitored": False},
+                    {"title": "Removed", "rootFolderPath": "/media/Lietuviski"},
+                    {"title": "Offline", "path": new + "/Animation/Offline"},
+                ]
+                folders = [
+                    {"path": old}, {"path": new}, {"path": new + "/", "accessible": True},
+                    {"path": "/media/Filmai Lietuviski"}, {"path": new + "/Animation", "accessible": False},
+                ]
+                session = Session(Response(records), Response(folders), Response([]))
+                coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+                coordinator.clients = {service: JsonClient(session, {"url": "http://manager.test"}, service)}
+                coordinator._cache, coordinator._locks = {}, {}
+                details = await coordinator.library_details(service)
+                self.assertEqual(details["active_root_folders"], ["/media/Filmai Lietuviski", new + "/"])
+                self.assertIn(old, details["root_folders"])
+                self.assertNotIn("/media/Lietuviski", details["root_folders"])
+                self.assertEqual({row["title"]: row["root_folder"] for row in details["rows"]}, {
+                    "Moved": new + "/", "Missing": "/media/Filmai Lietuviski",
+                    "Removed": "/media/Lietuviski", "Offline": new + "/Animation",
+                })
+
+    async def test_empty_configured_root_list_does_not_restore_retired_folders(self):
+        session = Session(Response([{"title": "Sample", "rootFolderPath": "/media/old"}]), Response([]), Response([]))
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.clients = {"radarr": JsonClient(session, {"url": "http://radarr.test"}, "radarr")}
+        coordinator._cache, coordinator._locks = {}, {}
+        result = await coordinator.library_details("radarr")
+        self.assertEqual(result["active_root_folders"], [])
+        self.assertEqual(result["rows"][0]["root_folder"], "/media/old")
 
     async def test_library_quality_profiles_use_the_assigned_id_and_service_and_refresh_after_edits(self):
         records = [
@@ -1843,6 +1883,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         coordinator._cache, coordinator._locks = {}, {}
         result = await coordinator.library_details("radarr")
         self.assertEqual(result["root_folders"], ["/media/movies"])
+        self.assertEqual(result["active_root_folders"], ["/media/movies"])
         self.assertEqual(result["rows"][0]["root_folder"], "/media/movies")
 
     async def test_fast_playback_reads_share_the_session_cache_and_require_access(self):

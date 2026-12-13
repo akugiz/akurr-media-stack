@@ -1,4 +1,4 @@
-import {esc} from "./helpers.js?v=0.1.57";
+import {esc} from "./helpers.js?v=0.1.58";
 
 const librarySortOptions = [
   ["", "Title A–Z"],
@@ -40,8 +40,16 @@ export function managerShortcuts(saved, folders) {
   if (!Array.isArray(saved)) {
     return managerFolderOptions(folders).map(({id, name}) => ({name, root_folder: id, genre: ""}));
   }
-  return saved.filter(category => typeof category?.name === "string" && category.name.trim() &&
-    (category.root_folder || category.genre));
+  const seen = new Set();
+  return saved.filter(category => {
+    if (typeof category?.name !== "string" || !category.name.trim()) return false;
+    const {root_folder, genre} = category;
+    if (root_folder ? !folders?.includes(root_folder) : !genre) return false;
+    const key = JSON.stringify([root_folder || "", genre || ""]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function renderManagerCategories(service, tab, categories, selected) {

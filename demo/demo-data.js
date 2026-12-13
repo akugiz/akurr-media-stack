@@ -339,15 +339,18 @@ export function createDemoHass(){
           if (role !== "admin") throw new Error("Only administrators can edit titles.");
           return demoEditOptions(message.service, message.media_id);
         }
-        if (message.kind === "library_details") {
-          const rows = libraries[message.service].map(row => ({
+        if (message.kind === "library_details" || message.kind === "library_options") {
+          const library = libraries[message.service];
+          const root_folders = demoManagerFolders[message.service];
+          const active_root_folders = root_folders.filter(folder => library.some(row => row.root_folder === folder));
+          if (message.kind === "library_options") {
+            const genres = [...new Set(library.flatMap(row => row.genres))].sort();
+            return structuredClone({root_folders, active_root_folders, genres});
+          }
+          const rows = library.map(row => ({
             ...row, quality_profile: demoQualityProfiles.find(p => p.id === profileFor(message.service, row.id))?.name,
           }));
-          return structuredClone({rows, root_folders: demoManagerFolders[message.service]});
-        }
-        if (message.kind === "library_options") {
-          const genres = [...new Set(libraries[message.service].flatMap(row => row.genres))].sort();
-          return structuredClone({root_folders: demoManagerFolders[message.service], genres});
+          return structuredClone({rows, root_folders, active_root_folders});
         }
         if(message.kind==="movie_files")return structuredClone(demoMovieFiles.get(message.media_id) || []);
         if (message.kind === "episode_files") {

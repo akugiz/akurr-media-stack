@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.57
+    - url: /akurr/akurr-card.js?v=0.1.58
       type: module
 ```
 
@@ -168,9 +168,11 @@ For an episode you already have, use **Grab & replace** to compare the current q
 
 Confirming requests the new release through Sonarr. The existing files stay available during the download and your quality profile stays unchanged. If Sonarr holds a completed replacement for a quality downgrade, open **Sonarr → Activity → Import replacement**. Check the listed episodes, files and quality before confirming **Import and replace**. For uncertain matches or other import problems, review the download in Sonarr itself.
 
-In **Radarr** and **Sonarr**, the row below **Activity**, **Library**, and **Missing** shows shortcuts for the service's configured root folders. Select a shortcut from Activity to open the filtered Library. In Missing, Unmonitored, or Upcoming, shortcuts filter the current view.
+In **Radarr** and **Sonarr**, the row below **Activity**, **Library**, and **Missing** shows accessible root folders with at least one assigned movie or series. Titles count even before they download. Select a shortcut from Activity to open the filtered Library. In Missing, Unmonitored, or Upcoming, shortcuts filter the current view.
 
-Open **Edit card → Radarr library categories** or **Sonarr library categories** to add, rename, reorder, or remove shortcuts. A shortcut can use a folder, a genre, or both. **Use automatic categories** restores the root folder shortcuts.
+After a folder rename, refresh Akurr or leave the Radarr or Sonarr page open for its periodic refresh. When the old folder is empty, its tab disappears. If it was selected, the card returns to **All**. Titles under retired or unavailable paths stay in the library. If both folders still have titles, both tabs remain.
+
+Open **Edit card → Radarr library categories** or **Sonarr library categories** to add, rename, reorder, or remove shortcuts. A shortcut can use a folder, a genre, or both. For a saved shortcut pointing to an old folder, select the new folder in the editor. **Use automatic categories** restores the current folder shortcuts. Removing a shortcut leaves your files and manager settings unchanged.
 
 Choose a folder from the category row. Use **Filters** beside the library search to narrow that category by download status, monitoring, year, or genre. Sort by title, release year, or recently added. **Reset filters** keeps your category selected. Choose **All movies** or **All TV shows** to browse across folders. Akurr remembers your selections separately for movies and TV while you use the card.
 

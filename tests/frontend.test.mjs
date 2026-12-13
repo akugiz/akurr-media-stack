@@ -1107,6 +1107,81 @@ test("manager category shortcuts open the library and filter the current view", 
   } finally { card.disconnectedCallback(); }
 });
 
+test("Radarr and Sonarr refresh renamed folder tabs and clear the old selection", async () => {
+  const card = await connectedCard();
+  const callWS = card._hass.callWS;
+  try {
+    for (const [service, name] of [["radarr", "Movies"], ["sonarr", "TV"]]) {
+      const old = "/media/" + name, current = old + " English";
+      const root_folders = [old, current];
+      let moved = false, reads = 0;
+      card._hass.callWS = async msg => {
+        if (msg.kind !== "library_details" || msg.service !== service) return callWS(msg);
+        reads++;
+        return {root_folders, active_root_folders: moved ? [current] : root_folders, rows: [
+          {id: 1, title: "First", root_folder: moved ? current : old},
+          {id: 2, title: "Second", root_folder: current},
+          {id: 3, title: "Unassigned", root_folder: "/media/retired"},
+        ]};
+      };
+      card._nav(service);
+      await card._loadLibrary(service);
+      await card._selectManagerCategory("0");
+      assert.deepEqual(card._managerCategories(service).map(c => c.name), [name, name + " English"]);
+      assert.deepEqual(card._visibleLibrary.map(row => row.id), [1]);
+      moved = true;
+      await card._loadLibrary(service);
+      assert.equal(reads, 1);
+      card._libraryRefreshAt[service] = Date.now() - 1;
+      await card._loadLibrary(service);
+      assert.equal(reads, 2);
+      assert.deepEqual(card._managerCategories(service).map(c => c.name), [name + " English"]);
+      assert.equal(card._selectedManagerCategories[service], undefined);
+      assert.match(card.shadowRoot.innerHTML, /data-category="all" aria-pressed="true"/);
+      assert.deepEqual(card._visibleLibrary.map(row => row.id), [1, 2, 3]);
+      await card._selectManagerCategory("0");
+      assert.deepEqual(card._visibleLibrary.map(row => row.id), [1, 2]);
+      card._hass.callWS = async msg => {
+        if (msg.kind === "library_details") throw new Error("Temporarily offline");
+        return callWS(msg);
+      };
+      await card._loadLibrary(service, true);
+      assert.match(card.shadowRoot.innerHTML, /Temporarily offline/);
+      assert.deepEqual(card._visibleLibrary.map(row => row.id), [1, 2]);
+    }
+  } finally { card.disconnectedCallback(); }
+});
+
+test("unavailable or duplicate saved folder tabs stay editable without hiding genre shortcuts", async () => {
+  const card = await connectedCard();
+  const saved = [
+    {name: "Previous", root_folder: "/media/old"},
+    {name: "Movies", root_folder: "/data/media/movies"},
+    {name: "Duplicate", root_folder: "/data/media/movies", genre: ""},
+    {name: "Drama", root_folder: "/data/media/movies", genre: "Drama"},
+    {name: "All comedy", genre: "Comedy"},
+  ];
+  try {
+    card.setConfig({radarr_categories: saved});
+    await card._loadLibrary("radarr");
+    assert.deepEqual(card._managerCategories("radarr").map(c => c.name), ["Movies", "Drama", "All comedy"]);
+    assert.equal(card._config.radarr_categories.length, 5);
+    const editor = AkurrCard.getConfigElement();
+    editor.setConfig(card._config);
+    editor.hass = card._hass;
+    await editor._load();
+    assert.match(editor.shadowRoot.innerHTML, /select its new location/);
+    assert.match(editor.shadowRoot.innerHTML, /\/media\/old \(saved\)/);
+    let updated;
+    editor.dispatchEvent = event => { updated = event.detail.config; };
+    editor._editCategories("reset", undefined, "radarr_categories");
+    editor._managerOptions.radarr.root_folders.push("/media/unused");
+    editor._editCategories("customize", undefined, "radarr_categories");
+    assert.deepEqual(updated.radarr_categories.map(c => c.name), ["Movies", "Lithuanian movies"]);
+    assert.match(editor.shadowRoot.innerHTML, /value="\/media\/unused"/);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("the editor stores independent Radarr and Sonarr shortcuts", async () => {
   const editor = AkurrCard.getConfigElement();
   editor.setConfig({title: "Akurr"});

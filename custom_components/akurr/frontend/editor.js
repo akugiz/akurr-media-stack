@@ -1,8 +1,8 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.57";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.57";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.57";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.57";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.57";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.58";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.58";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.58";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.58";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.58";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
@@ -170,7 +170,7 @@ function categorySelect(attributes, key, label, saved, options) {
   return `<label class="field">${label}<select data-category-field="${key}" ${attributes}>
     <option value="">Any ${label.toLowerCase()}</option>
     ${options.map(({id, name}) => `<option value="${esc(id)}" ${id === saved ? "selected" : ""}>${esc(name)}</option>`).join("")}
-    ${missing ? `<option value="${esc(saved)}" selected>Saved ${label.toLowerCase()}</option>` : ""}
+    ${missing ? `<option value="${esc(saved)}" selected>${key === "root_folder" ? esc(saved) + " (saved)" : "Saved " + label.toLowerCase()}</option>` : ""}
   </select></label>`;
 }
 
@@ -394,10 +394,13 @@ class AkurrEditor extends HTMLElement {
     const services = this._selectedEntry()?.services || [];
     return MANAGER_SERVICES.filter(([service]) => services.includes(service)).map(([service, label, iconName]) => {
       const key = `${service}_categories`;
-      const {root_folders, genres = [], error} = this._managerOptions?.[service] || {};
+      const {root_folders, active_root_folders, genres = [], error} = this._managerOptions?.[service] || {};
       const loading = !this._managerOptions;
+      const inactive = active_root_folders && Array.isArray(this._config[key]) && this._config[key].some(category =>
+        category?.root_folder && !active_root_folders.includes(category.root_folder));
       return this._renderSection(key, `${label} library categories`, iconName, `
-        <p>Save shortcuts for a folder, a genre, or both.</p>
+        <p>Save shortcuts for a folder, a genre, or both. Folder tabs appear when the folder is accessible and has titles.</p>
+        ${inactive ? "<p>Some saved folders are empty or unavailable. If you renamed a folder, select its new location below.</p>" : ""}
         ${loading ? '<p role="status">Loading folders and genres…</p>' : ""}
         ${error ? `<p role="alert">${esc(error)}</p>` : ""}
         ${renderCategoryEditor(key, this._config[key], [
@@ -422,8 +425,9 @@ class AkurrEditor extends HTMLElement {
     } else {
       const saved = this._config[key];
       const service = key.replace(/_categories$/, "");
+      const options = this._managerOptions?.[service];
       const defaults = jellyfin ? jellyfinShortcuts(undefined, this._jellyfinOptions?.libraries) :
-        managerShortcuts(undefined, this._managerOptions?.[service]?.root_folders);
+        managerShortcuts(undefined, options?.active_root_folders ?? options?.root_folders);
       const categories = Array.isArray(saved) ? [...saved] : defaults;
       if (action === "add") categories.push(jellyfin ? {name: "", library_id: "", genre_id: ""} : {name: "", root_folder: "", genre: ""});
       else if (action === "remove") categories.splice(index, 1);

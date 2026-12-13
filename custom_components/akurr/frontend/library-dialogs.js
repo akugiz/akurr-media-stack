@@ -1,5 +1,5 @@
-import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.57";
-import {managerFolderName} from "./library-filters.js?v=0.1.57";
+import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.58";
+import {managerFolderName} from "./library-filters.js?v=0.1.58";
 
 function tvMovieControls(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;

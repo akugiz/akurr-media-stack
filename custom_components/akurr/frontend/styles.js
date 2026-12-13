@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.57";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.58";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}

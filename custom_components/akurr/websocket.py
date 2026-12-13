@@ -136,6 +136,7 @@ async def ws_data(hass, connection, msg):
             if kind == "library_options":
                 result = {
                     "root_folders": result["root_folders"],
+                    "active_root_folders": result["active_root_folders"],
                     "genres": sorted({genre for row in result["rows"] for genre in row["genres"]}, key=str.casefold),
                 }
         elif kind == "edit_options":

@@ -256,10 +256,15 @@ async def library_root_folders(client):
     try:
         records = await client.request("GET", "rootfolder")
     except MediaError:
-        return []  # Browsing the library still works if folders are unavailable.
+        return None  # Fall back to the titles only when we cannot read the root list.
     if not isinstance(records, list):
-        return []
-    return [row["path"] for row in records if isinstance(row, dict) and _library_path(row.get("path"))]
+        return None
+    # Keep inaccessible roots for path matching so their titles don't fall
+    # through to an enclosing folder after a rename.
+    return {
+        row["path"]: row.get("accessible") is not False
+        for row in records if isinstance(row, dict) and _library_path(row.get("path"))
+    }
 
 
 def _library_row(media, is_tv):
@@ -293,9 +298,10 @@ def library_rows(records, service):
 
 def library_details(records, service, folders, profile_names):
     is_tv = service == "sonarr"
-    roots = {_library_path(folder): folder for folder in folders}
+    roots = {_library_path(folder): folder for folder in folders or ()}
     # Use the most specific configured root for the actual title path.
     configured_roots = sorted(roots, key=lambda root: len(root.parts), reverse=True)
+    used = set()
     rows = []
     for media in records:
         path = _library_path(media.get("path"))
@@ -305,7 +311,12 @@ def library_details(records, service, folders, profile_names):
         ), None)
         if root is None:
             root = _library_path(media.get("rootFolderPath"))
-        root_folder = roots.setdefault(root, str(root)) if root else ""
+        # A title may still report a retired folder. Keep its actual location
+        # in the details without adding the retired folder back to the tabs.
+        if root and folders is None:
+            roots.setdefault(root, str(root))
+        root_folder = roots.get(root, str(root)) if root else ""
+        used.add(root_folder)
         row = _library_row(media, is_tv)
         row["root_folder"] = root_folder
         profile_id = media.get("qualityProfileId")
@@ -314,9 +325,14 @@ def library_details(records, service, folders, profile_names):
         if is_tv and media.get("pendingPath"):
             row["moving"] = True
         rows.append(row)
+    available = sorted(
+        (folder for folder in roots.values() if folders is None or folders[folder]),
+        key=str.casefold,
+    )
     return {
         "rows": sorted(rows, key=lambda row: row["title"].casefold()),
-        "root_folders": sorted(roots.values(), key=str.casefold),
+        "root_folders": available,
+        "active_root_folders": [folder for folder in available if folder in used],
     }
 
 
