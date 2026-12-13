@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.54";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.55";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -340,28 +340,28 @@ dialog.torrent-delete-dialog{width:min(440px,calc(100vw - 20px))}
 .queue-seeders.no-seeders,.release-details .no-seeders{color:var(--om-warning-text);font-weight:600}
 .queue-search{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:10px;margin-bottom:16px}
 .queue-search strong{font-size:13px;color:var(--om-text)}
-.queue-search .tab,.sonarr-queue .button,.sonarr-grab .button{min-height:44px}
+.queue-search .tab,.queue-row-head .button,.release-grab-actions .button{min-height:44px}
 .queue-search p{margin:0;line-height:1.55}
 .queue-search .tab{font-size:12px;white-space:normal;flex:1}
 .queue-search .tabs{max-width:100%;flex-wrap:nowrap}
-.sonarr-grab .button{min-width:0;white-space:normal}
-.sonarr-filters select,.sonarr-filters .button,.sonarr-filters~.release-search-row .button{min-height:44px}
-.sonarr-filters~.release-search-row .rejections,.sonarr-filters~.release-search-row .release-details{overflow-wrap:anywhere}
+.release-grab-actions .button{min-width:0;white-space:normal}
+.release-filters select,.release-filters .release-indexer-list .button,.release-search-row .button{min-height:44px}
+.release-search-row .rejections,.release-search-row .release-details{overflow-wrap:anywhere}
 .replacement-qualities{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0;font-size:12px}
 .replacement-qualities small{display:block;color:var(--om-muted);font-size:11px;margin-bottom:3px}
-.sonarr-grab:empty{display:none}
+.release-grab-actions:not(:has(button)){display:none}
 .episode-import-files{list-style:none;padding:0;max-height:32vh;overflow-y:auto;font-size:12px}
 .episode-import-files li{padding:9px 0;border-bottom:1px solid var(--om-line)}
 .episode-import-files small{display:block;color:var(--om-muted);font-size:11px;margin-top:3px}
 .dialog-body:has(.queue-search) .back-button{max-width:100%;overflow-wrap:anywhere;text-align:left}
 @container(max-width:540px){
-  .sonarr-queue .queue-row-actions{grid-column:2/-1;justify-self:stretch}
-  .sonarr-queue .queue-row-actions .button{width:100%;padding-inline:6px;white-space:normal}
-  .queue-search .tabs,.sonarr-grab{width:100%}
+  .queue-row-head .queue-row-actions{grid-column:2/-1;justify-self:stretch}
+  .queue-row-head .queue-row-actions .button{width:100%;padding-inline:6px;white-space:normal}
+  .queue-search .tabs,.release-grab-actions{width:100%}
   .queue-search .tab{padding-inline:5px}
-  .sonarr-grab .button{flex:auto;padding-inline:8px}
-  .sonarr-filters~.release-search-row .release-search-bottom{flex-wrap:wrap}
-  .sonarr-filters~.release-search-row .file-actions>.button{flex:auto;white-space:normal}
+  .release-grab-actions .button{flex:auto;padding-inline:8px}
+  .release-search-row .release-search-bottom{flex-wrap:wrap}
+  .release-search-row .file-actions>.button{flex:auto;white-space:normal}
 }
 .import-reasons{color:var(--om-warning-text);font-size:12px;margin:6px 0;padding-inline-start:18px;overflow-wrap:anywhere}
 @container(max-width:480px){

@@ -1,4 +1,4 @@
-import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.54";
+import {age, bytes, empty, esc, icon, poster} from "./helpers.js?v=0.1.55";
 
 function tvMovieControls(dialog, pending) {
   const {tvMovies, tvMovie, tvError, tvMessage} = dialog;
@@ -240,9 +240,11 @@ function sonarrLibraryReview(row) {
 
 function renderReleaseReplacement(row, review, pending) {
   const file = row.replace_file;
-  const count = row.replace_options?.find(item => item.id === review.queueId)?.episode_count;
+  const queued = row.replace_options?.find(item => item.id === review.queueId);
+  const count = queued?.episode_count;
   const warning = count ? `Sonarr will remove the old download and its partial files only after confirming the new release for ${count === 1 ? "this episode" : count === 2 ? "both episodes" : `all ${count} episodes`}.` :
-    "Radarr will remove the selected download and its data after confirming the new grab.";
+    queued?.completed ? "Radarr will remove this completed download and its files after confirming the new release." :
+    "Radarr will remove the old download and its partial files only after confirming the new release. Progress won’t transfer.";
   const options = (row.replace_options || []).map(item => ({id: String(item.id), name: item.title}));
   if (file) options.push({id: `file-${file.id}`, name: file.name});
   const key = review.fileId != null ? `file-${review.fileId}` : String(review.queueId);
@@ -309,10 +311,14 @@ export function renderReplacementImports(dialog) {
 
 export function renderReleases(dialog, canDownload, pending, sent) {
   const rows = dialog.rows || [];
+  const queued = dialog.queueId != null;
+  if (!rows.length && queued && dialog.service === "radarr") {
+    return empty("No other movie releases found", "Your original download is unchanged.", "search");
+  }
   if (!rows.length) return empty("No releases found", "Check the manager's indexers and try again.", "search");
   const sort = dialog.releaseSort || "seeders_desc";
   const releaseType = dialog.releaseType || "all";
-  const tvQueue = dialog.service === "sonarr" && dialog.queueId != null;
+  const tvQueue = dialog.service === "sonarr" && queued;
   const scopeRows = tvQueue ? rows.filter(row => Boolean(row.full_season) === (releaseType === "season_packs")) : rows;
   const qualities = [...new Set(scopeRows.map(row => row.quality).filter(Boolean))].sort();
   const indexers = releaseIndexers(scopeRows);
@@ -333,11 +339,12 @@ export function renderReleases(dialog, canDownload, pending, sent) {
   const resultCount = results.length === scopeRows.length
     ? `${results.length} ${results.length === 1 ? "release" : "releases"}`
     : `${results.length} of ${scopeRows.length} releases`;
-  return `<div class="release-filters${dialog.service === "sonarr" ? " sonarr-filters" : ""}">
+  const finished = (queued || dialog.service === "sonarr") && dialog.replacementNotice;
+  return `<div class="release-filters">
     <label class="field">Sort releases<select data-change="release-sort">
       ${sortOptions.map(([id, label]) => `<option value="${id}" ${sort === id ? "selected" : ""}>${label}</option>`).join("")}
     </select></label>
-    ${tvQueue ? `<label class="field">Quality<select data-change="release-quality">
+    ${queued ? `<label class="field">Quality<select data-change="release-quality">
       <option value="">All qualities</option>
       ${qualities.map(name => `<option value="${esc(name)}" ${dialog.releaseQuality === name ? "selected" : ""}>${esc(name)}</option>`).join("")}
     </select></label>` : dialog.service === "sonarr" ? `<label class="field">Release type<select data-change="release-type">
@@ -357,12 +364,12 @@ export function renderReleases(dialog, canDownload, pending, sent) {
     const grabbing = pending.has(row.token);
     const grabbed = sent.has(row.token);
     const tvLibrary = dialog.service === "sonarr" && !tvQueue && row.replace_library;
-    const canReplace = canDownload && row.token && !grabbed && (dialog.service === "sonarr"
-      ? !dialog.replacementNotice && (tvLibrary || row.replace_options?.some(option => option.id === dialog.queueId))
-      : row.replace_options?.length || row.replace_file);
+    const actionable = canDownload && row.token && !finished;
+    const canReplace = actionable && !grabbed && (queued
+      ? row.replace_options?.some(option => option.id === dialog.queueId)
+      : tvLibrary || row.replace_options?.length || row.replace_file);
     const review = canReplace && dialog.replacement?.index === index ? dialog.replacement : null;
-    const canGrab = canDownload && row.token && !tvLibrary && !(tvQueue && review) &&
-      !(dialog.service === "sonarr" && dialog.replacementNotice);
+    const canGrab = actionable && !tvLibrary && !(queued && review);
     const notice = dialog.replacementNotice?.index === index ? dialog.replacementNotice : null;
     return `<div class="release-search-row" data-live-key="release-${index}">
     <strong class="release-title">${esc(row.title)}</strong>
@@ -370,9 +377,9 @@ export function renderReleases(dialog, canDownload, pending, sent) {
     ${row.rejections?.length ? `<p class="rejections">${row.rejections.map(esc).join(" · ")}</p>` : ""}
     <div class="release-search-bottom">
       <span class="tag ${row.rejected ? "warn" : "good"}">${row.rejected ? "Profile rejection" : "Accepted by profile"}</span>
-      <div class="release-grab-actions${dialog.service === "sonarr" ? " sonarr-grab" : ""}">
-        ${canReplace && !review ? `<button type="button" class="button${tvQueue || tvLibrary ? " primary" : ""}" data-action="review-release-replace" data-index="${index}" ${grabbing || dialog.replacing ? "disabled" : ""}>${tvQueue ? "Replace…" : "Grab &amp; replace"}</button>` : ""}
-        ${canGrab ? `<button class="button ${row.rejected || tvQueue ? "" : "primary"}" data-action="grab-release" data-index="${index}" ${grabbing || grabbed || review || dialog.replacing ? "disabled" : ""}>${grabbing ? "Sending…" : grabbed ? "Sent" : tvQueue ? "Download separately" : icon("download") + " Download"}</button>` : ""}
+      <div class="release-grab-actions">
+        ${canReplace && !review ? `<button type="button" class="button${queued || tvLibrary ? " primary" : ""}" data-action="review-release-replace" data-index="${index}" ${grabbing || dialog.replacing ? "disabled" : ""}>${queued ? "Replace…" : "Grab &amp; replace"}</button>` : ""}
+        ${canGrab ? `<button class="button ${row.rejected || queued ? "" : "primary"}" data-action="grab-release" data-index="${index}" ${grabbing || grabbed || review || dialog.replacing ? "disabled" : ""}>${grabbing ? "Sending…" : grabbed ? "Sent" : queued ? "Download separately" : icon("download") + " Download"}</button>` : ""}
       </div>
     </div>
     ${review ? renderReleaseReplacement(row, review, grabbing) : ""}
@@ -380,5 +387,5 @@ export function renderReleases(dialog, canDownload, pending, sent) {
   </div>`;
   }).join("") || (noPacks
     ? empty("No full-season packs found", "Choose All releases to see the other results from Sonarr.", "search")
-    : empty("No matching releases", tvQueue ? "Try another quality or indexer." : "Change the release type or indexer filters.", "search"))}`;
+    : empty("No matching releases", queued ? "Try another quality or indexer." : "Change the release type or indexer filters.", "search"))}`;
 }

@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.54
+    - url: /akurr/akurr-card.js?v=0.1.55
       type: module
 ```
 
@@ -145,9 +145,10 @@ In **Radarr → Activity**, a movie can appear as **Downloading · Waiting for R
 
 In **Radarr → Activity**, select **Import** beside a movie that is **Waiting to import** or **Import blocked**. Akurr shows the file, its quality, and any reason Radarr gives for holding it. Select **Review import** or **Review replacement** and confirm. If the movie already has a library file, **Import and replace** replaces that copy, including when you choose a lower-quality release. These actions require a Home Assistant administrator.
 
-Select **Find another release** beside a queued movie to search for a different version. In **Choose a release**, tap indexer buttons to filter the results and use **All** to see every indexer.
+Select **Find another release** beside a queued movie. The current download shows its progress, quality and connected seeders when qBittorrent reports them. The releases below show seeder counts reported by indexers. Filter by **Quality** or indexer and sort by seeders to find another version.
 
-Use **Grab & replace** on a release to review and replace the queued download. Akurr checks that Radarr grabbed a distinct download before asking it to remove the selected queue item and its download data.
+- **Download separately** sends the new release to Radarr and keeps the original download.
+- **Replace…** opens a review. Confirm **Grab & replace** to switch. Akurr checks that Radarr grabbed a different release for the same movie before asking it to remove the old download and its partial files. Progress does not transfer. If the original finishes during the switch or Akurr cannot verify the new download, check **Activity** before trying again.
 
 **Grab & replace** also works when you already have the movie file. Your current file stays available during the download. If Radarr holds the finished copy for review, reopen the movie and choose **Import replacement**. Confirm the finished file to submit it through Radarr's manual import.
 

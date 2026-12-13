@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.55
+
+- Give **Radarr → Activity → Find another release** the same **Replace…** and **Download separately** choices as Sonarr. Show connected seeders, filter by quality and hide releases already in the movie queue.
+- Recheck the selected download before removal. Keep it if it finishes during the switch or Radarr cannot verify one distinct new download.
+
 ## 0.1.54
 
 - Add **Grab & replace** to Sonarr Library searches for downloaded episodes and full seasons. Compare qualities and see how many episodes a pack will replace or add before confirming.

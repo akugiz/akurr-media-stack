@@ -148,6 +148,9 @@ def _apply_transfer(row, torrent):
     row["percent"] = torrent["progress"] * 100
     seconds = torrent.get("eta")
     row["eta"] = str(timedelta(seconds=seconds)) if type(seconds) is int and 0 < seconds < 8640000 else None
+    seeds = torrent.get("num_seeds")
+    if row["percent"] < 100 and type(seeds) is int and seeds >= 0:
+        row["connected_seeders"] = seeds
 
 
 def _download_key(row):
@@ -206,9 +209,6 @@ async def activity(client, *, with_movie_progress=False, downloads=None, cached=
         if counts and row["percent"] != 100 and (episode := _sonarr_episode(record)):
             row["episode_id"], row["season_number"] = episode
             row["shared_download"] = counts[_download_key(record)] > 1
-            seeds = torrent.get("num_seeds") if torrent else None
-            if type(seeds) is int and seeds >= 0:
-                row["connected_seeders"] = seeds
         rows.append(row)
 
     progress = {}
@@ -715,6 +715,18 @@ async def _radarr_movie_queue(client, movie_id):
             and type(row.get("id")) is int and row["id"] > 0}
 
 
+def _radarr_replacement_identity(entry):
+    """A download that finished after the review is no longer the approved target."""
+    if not entry or not _download_key(entry) or not isinstance(entry.get("title"), str) or not entry["title"].strip():
+        return None
+    held = _ready_for_queue_import(entry)
+    if not held and (entry.get("status") not in ("downloading", "queued", "paused", None)
+                     or (entry.get("trackedDownloadState") or entry.get("status")) not in ("downloading", "queued", "paused")
+                     or download_percent(entry) == 100):
+        return None
+    return _queue_identity(entry), held
+
+
 async def _radarr_grab_history(client, payload):
     movie_id = payload["movieId"]
     rows = await client.request("GET", "history/movie", params={"movieId": movie_id, "eventType": 1}, timeout=10)
@@ -730,7 +742,7 @@ async def _radarr_grab_history(client, payload):
             continue
         fields = {key.lower(): value for key, value in data.items()}
         if fields.get("guid") == payload["guid"] and str(fields.get("indexerid")) == str(payload["indexerId"]):
-            grabs[row["id"]] = row.get("downloadId")
+            grabs[row["id"]] = _download_key(row)
     return grabs
 
 
@@ -913,13 +925,19 @@ class ReleaseSelections:
         if not isinstance(rows, list):
             raise MediaError("The manager returned an invalid release list.")
         queue, current, library = {}, None, None
+        queued_titles, queued_hashes = set(), set()
         if client.service == "radarr" and user_id and rows:
             try:
                 queue = await _radarr_movie_queue(client, media_id)
             except MediaError:
-                pass  # Ordinary grabs still work if we cannot read the queue.
+                if replace_queue_id is not None:
+                    raise MediaError("Could not check the movie download. Reopen Radarr Activity and try again.") from None
             if replace_queue_id is not None:
-                queue = {replace_queue_id: queue[replace_queue_id]} if replace_queue_id in queue else {}
+                if replace_queue_id not in queue:
+                    raise MediaError("This movie is no longer queued. Check Radarr Activity again.")
+                queued_titles = {str(item.get("title") or "").strip().casefold() for item in queue.values()}
+                queued_hashes = {key for item in queue.values() if (key := _download_key(item))}
+                queue = {replace_queue_id: queue[replace_queue_id]}
             else:
                 try:
                     files = await movie_files(client, media_id)
@@ -933,6 +951,8 @@ class ReleaseSelections:
                                                 episode_ids={media_id} if media_id else None)
             except MediaError:
                 pass  # Keep ordinary downloads available when file details are unavailable.
+        movie_targets = {key: target for key, entry in queue.items()
+                         if (target := _radarr_replacement_identity(entry))}
         self.prune()
         result = []
         for raw in rows:
@@ -954,14 +974,22 @@ class ReleaseSelections:
                     continue
             else:
                 matches = raw.get("mappedMovieId") in (None, 0, media_id)
+                if replace_queue_id is not None and (
+                        not matches or raw.get("movieRequested") is False or not title
+                        or title in queued_titles or info_hash in queued_hashes):
+                    continue
             if user_id and raw.get("guid") and raw.get("indexerId") and matches:
                 token = secrets.token_urlsafe(24)
                 payload = {"guid": raw["guid"], "indexerId": raw["indexerId"], **grab_target}
-                replace_targets = {key: _queue_identity(entry) for key, entry in queue.items()
-                                   if _replaceable(entry) and entry["title"].strip().casefold() != title
-                                   and entry["downloadId"].strip().casefold() != info_hash}
+                replace_targets = {}
+                if (movie_targets and _valid_id(raw.get("mappedMovieId")) and raw["mappedMovieId"] == media_id
+                        and raw.get("movieRequested") is not False):
+                    replace_targets = {key: target for key, target in movie_targets.items()
+                                       if queue[key]["title"].strip().casefold() != title
+                                       and _download_key(queue[key]) != info_hash}
                 if replace_targets:
-                    row["replace_options"] = [{"id": key, "title": queue[key]["title"]} for key in replace_targets]
+                    row["replace_options"] = [{"id": key, "title": queue[key]["title"], **({"completed": True} if held else {})}
+                                              for key, (_, held) in replace_targets.items()]
                 if sonarr_target and sonarr_target.covers_same_episodes(raw):
                     replace_targets[replace_queue_id] = sonarr_target
                     row["replace_options"] = [{"id": replace_queue_id, "title": sonarr_target.title,
@@ -1039,7 +1067,7 @@ class ReleaseSelections:
             raise MediaError("Choose a queued Radarr download from this release search.")
         self._replacing_movies.add(movie_id)
         try:
-            return await self._replace(client, token, payload, replace_queue_id, target)
+            return await self._replace_radarr(client, token, payload, replace_queue_id, target)
         finally:
             self._replacing_movies.discard(movie_id)
 
@@ -1071,28 +1099,29 @@ class ReleaseSelections:
             return warning
         return None
 
-    async def _replace(self, client, token, payload, queue_id, target):
+    async def _replace_radarr(self, client, token, payload, queue_id, target):
         movie_id = payload["movieId"]
-        queued = (await _radarr_movie_queue(client, movie_id)).get(queue_id)
-        if not queued or _queue_identity(queued) != target or not _replaceable(queued):
+        queue = await _radarr_movie_queue(client, movie_id)
+        if _radarr_replacement_identity(queue.get(queue_id)) != target:
             raise MediaError("This queued download changed. Search again before replacing it.")
 
+        existing_ids = {_download_key(row) for row in queue.values()}
         before = await _radarr_grab_history(client, payload)
         self.tokens.pop(token, None)
         await client.request("POST", "release", payload=payload, timeout=60)
 
         # A successful grab can still refer to the same torrent under another indexer.
         # Check Radarr's new grab record before removing the old download or its data.
-        warning = "Radarr accepted the release. Check Activity to confirm the replacement."
+        warning = "Radarr accepted the release. Could not confirm the switch. Check Activity before trying again."
         try:
             after = await _radarr_grab_history(client, payload)
-            new_id = after.get(max(after.keys() - before.keys(), default=0))
-            if not isinstance(new_id, str) or not new_id.strip() or new_id.strip().casefold() == target[0].strip().casefold():
+            new_ids = {after[key] for key in after.keys() - before.keys()}
+            if len(new_ids) != 1 or "" in new_ids or new_ids & existing_ids:
                 return warning
             queued = (await _radarr_movie_queue(client, movie_id)).get(queue_id)
             if not queued:
                 return None
-            if _queue_identity(queued) != target or not _replaceable(queued):
+            if _radarr_replacement_identity(queued) != target:
                 return warning
             await client.request("DELETE", f"queue/{queue_id}", timeout=30, params={
                 "removeFromClient": "true", "blocklist": "false", "skipRedownload": "true",

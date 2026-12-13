@@ -195,13 +195,14 @@ export function createDemoHass(){
     }]];
   }));
   const demoReplacementImports = new Map();
+  const demoMovieSearches = new Map();
   const demoSonarrReplacements = new Map();
   const demoSonarrImports = new Map();
   const state={entry_id:"akurr-demo",title:"Akurr",services:{
     qbittorrent:{connected:true,error:null,data:{version:"v5.1.0",stats:{dl_info_speed:8.4*MiB,up_info_speed:512*1024,alltime_dl:4.2*1024**4,alltime_ul:1.6*1024**4,free_space_on_disk:1.24*1024**4},torrents}},
     radarr:{connected:true,error:null,data:{queue:{total:3,movie_progress:{[movies[0].id]:68,[movies[2].id]:14},rows:[
-      {...movies[0],media_id:1,percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00"},
-      {...movies[2],media_id:3,percent:14,state:"downloading",quality:"Bluray-1080p"},
+      {...movies[0],media_id:1,percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00",connected_seeders:0},
+      {...movies[2],media_id:3,percent:14,state:"downloading",quality:"Bluray-1080p",connected_seeders:5},
       {...movies[3],media_id:4,percent:100,state:"importPending",quality:"Bluray-1080p",can_import:true},
     ]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
     sonarr:{connected:true,error:null,data:{queue:{total:3,rows:[
@@ -445,7 +446,17 @@ export function createDemoHass(){
           const movie = libraries.radarr.find(item => item.id === message.media_id);
           const queued = state.services.radarr.data.queue.rows.find(row =>
             row.media_id === movie?.id && (message.replace_queue_id == null || row.id === message.replace_queue_id));
-          const current = message.replace_queue_id == null ? demoMovieFiles.get(message.media_id)?.[0] : null;
+          if (message.replace_queue_id != null) {
+            if (role !== "admin" || !queued) throw new Error("Check Radarr Activity again.");
+            return demoReleases.map(release => {
+              const token = `${release.token}-movie-${queued.id}-${demoMovieSearches.size}`;
+              demoMovieSearches.set(token, {release, queueId: queued.id});
+              return structuredClone({...release, token, replace_options: [{
+                id: queued.id, title: `${queued.title} · ${queued.quality}`, completed: queued.can_import,
+              }]});
+            });
+          }
+          const current = demoMovieFiles.get(message.media_id)?.[0];
           return structuredClone(role === "admin" ? demoReleases.map(release => ({
             ...release,
             ...(queued ? {replace_options: [{id: queued.id, title: `${queued.title} · ${queued.quality}`}]} : {}),
@@ -580,13 +591,22 @@ export function createDemoHass(){
             }
           }
           update();
-        } else if (message.action === "grab" && message.replace_queue_id) {
+        } else if (message.action === "grab" && (message.replace_queue_id || demoMovieSearches.has(message.token))) {
           const queue = state.services.radarr.data.queue;
-          const queued = queue.rows.find(row => row.id === message.replace_queue_id);
-          const release = demoReleases.find(row => row.token === message.token);
-          if (message.service !== "radarr" || !queued || !release) throw new Error("This queued download changed. Search again.");
-          Object.assign(queued, {quality: release.quality, percent: 0, state: "downloading", can_import: false});
-          queue.movie_progress[queued.id] = 0;
+          const selection = demoMovieSearches.get(message.token);
+          const queued = queue.rows.find(row => row.id === (selection?.queueId ?? message.replace_queue_id));
+          const release = selection?.release ?? demoReleases.find(row => row.token === message.token);
+          if (message.service !== "radarr" || !queued || !release || (message.replace_queue_id && message.replace_queue_id !== queued.id))
+            throw new Error("This queued download changed. Search again.");
+          demoMovieSearches.delete(message.token);
+          const next = {quality: release.quality, percent: 0, state: "downloading", can_import: false, eta: null, connected_seeders: 1};
+          if (message.replace_queue_id) {
+            Object.assign(queued, next);
+            queue.movie_progress[movies[queued.media_id - 1].id] = 0;
+          } else {
+            queue.rows.push({...queued, ...next, id: Math.max(...queue.rows.map(item => item.id)) + 1});
+            queue.total = queue.rows.length;
+          }
           update();
         }
         if (message.action === "grab" && message.replace_file_id) {

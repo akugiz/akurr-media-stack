@@ -573,6 +573,66 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                           for method, url, kwargs in session.calls],
                          [("GET", "release", {"movieId": 42}), ("GET", "queue/details", {"movieId": 42})])
 
+    async def test_radarr_queue_separate_grab_keeps_the_original_and_skips_duplicate_releases(self):
+        queued = {"id": 80, "movieId": 42, "title": "Original", "downloadId": "old-hash", "status": "downloading",
+                  "trackedDownloadState": "downloading", "size": 100, "sizeleft": 73}
+        other = {**queued, "id": 81, "title": "Another copy", "downloadId": "other-hash"}
+        release = {"guid": "new-guid", "indexerId": 7, "title": "Alternate", "mappedMovieId": 42, "movieRequested": True}
+        releases = [release, {**release, "infoHash": "OLD-HASH"}, {**release, "title": "  Original  "},
+                    {**release, "infoHash": "other-hash"}, {**release, "mappedMovieId": 99},
+                    {**release, "movieRequested": False}, {**release, "guid": "unknown", "mappedMovieId": None}]
+        session = Session(Response(releases), Response([queued, other]), Response({}))
+        client = JsonClient(session, {"url": "http://radarr.test"}, "radarr")
+        selections = ReleaseSelections()
+        row, unknown = await selections.search(client, 42, "admin", replace_queue_id=80)
+        self.assertNotIn("replace_options", unknown)
+        self.assertEqual(row["replace_options"], [{"id": 80, "title": "Original"}])
+        self.assertNotIn("old-hash", json.dumps(row))
+        with self.assertRaises(MediaError):
+            await selections.grab(client, unknown["token"], "admin", replace_queue_id=80)
+        await selections.grab(client, row["token"], "admin")
+        self.assertEqual([call[0] for call in session.calls], ["GET", "GET", "POST"])
+        self.assertTrue(session.calls[-1][1].endswith("/release"))
+        self.assertEqual(session.calls[-1][2]["json"], {"guid": "new-guid", "indexerId": 7, "movieId": 42})
+
+    async def test_radarr_queue_protects_completed_downloads_and_ambiguous_grabs(self):
+        current = {"id": 80, "movieId": 42, "title": "Original", "downloadId": "old-hash",
+                   "trackedDownloadState": "downloading", "status": "downloading", "size": 100, "sizeleft": 73}
+        held = {**current, "status": "completed", "trackedDownloadState": "importPending", "sizeleft": 0}
+        existing = {**current, "id": 81, "title": "Other", "downloadId": "existing-hash"}
+        candidate = {"guid": "new-guid", "indexerId": 7, "title": "New", "mappedMovieId": 42}
+        grab = {"id": 20, "movieId": 42, "eventType": "grabbed", "downloadId": "new-hash",
+                "data": {"Guid": "new-guid", "IndexerId": "7"}}
+        for case in ("no queue", "finished before", "finished after", "100 percent", "multiple", "already queued", "failed"):
+            with self.subTest(case=case):
+                session = Session(Response([candidate]), Response([] if case == "no queue" else [current, existing]))
+                client = JsonClient(session, {"url": "http://radarr.test"}, "radarr")
+                choices = ReleaseSelections()
+                if case == "no queue":
+                    with self.assertRaises(MediaError):
+                        await choices.search(client, 42, "admin", replace_queue_id=80)
+                    continue
+                [row] = await choices.search(client, 42, "admin", replace_queue_id=80)
+                session.responses.append(Response([held if case == "finished before" else current, existing]))
+                if case != "finished before":
+                    session.responses.extend((Response([]), Response(status=409 if case == "failed" else 200)))
+                if case in ("finished before", "failed"):
+                    with self.assertRaises(MediaError):
+                        await choices.grab(client, row["token"], "admin", replace_queue_id=80)
+                else:
+                    if case == "multiple":
+                        session.responses.append(Response([grab, {**grab, "id": 21, "downloadId": "other-hash"}]))
+                    elif case == "already queued":
+                        session.responses.append(Response([{**grab, "downloadId": "EXISTING-HASH"}]))
+                    else:
+                        session.responses.extend((Response([grab]), Response([
+                            held if case == "finished after" else {**current, "sizeleft": 0}])))
+                    warning = await choices.grab(client, row["token"], "admin", replace_queue_id=80)
+                    self.assertIn("Check Activity", warning)
+                self.assertEqual([method for method, *_ in session.calls if method != "GET"],
+                                 [] if case == "finished before" else ["POST"])
+                self.assertFalse(session.responses)
+
     async def test_radarr_activity_exposes_import_only_for_waiting_downloads(self):
         queued = {"id": 80, "movieId": 42, "title": "Download", "downloadId": "movie-hash", "status": "completed"}
         records = [
@@ -2340,10 +2400,10 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         grabbed = {"id": 7, "eventType": "grabbed", "movie": movie, "downloadId": key.upper()}
         queued = {"id": 30, "movie": movie, "movieId": 42, "downloadId": key.upper(), "title": "New movie",
                   "status": "downloading", "trackedDownloadState": "downloading", "size": 100, "sizeleft": 95}
-        transfer = {"hash": key.lower(), "state": "downloading", "name": "Different filename", "eta": 25}
+        transfer = {"hash": key.lower(), "state": "downloading", "name": "Different filename", "eta": 25, "num_seeds": 5}
         qb = SimpleNamespace(snapshot=AsyncMock(side_effect=[
             {"torrents": []}, {"torrents": [{**transfer, "progress": 0.45}]},
-            {"torrents": [{**transfer, "progress": 0.65}]}, {"torrents": [{**transfer, "progress": 0.79}]},
+            {"torrents": [{**transfer, "progress": 0.65, "num_seeds": 0}]}, {"torrents": [{**transfer, "progress": 0.79}]},
             MediaError("Offline"), {"torrents": [{**transfer, "progress": 0.88}]},
         ]))
         queue, history, requests = [], [], []
@@ -2383,6 +2443,7 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((row["id"], row["title"], row["state"], row["eta"]),
                          (None, movie["title"], "waitingForRadarr", "0:00:25"))
         self.assertFalse(row["can_import"])
+        self.assertEqual(row["connected_seeders"], 5)
         self.assertEqual(coordinator.data["services"]["radarr"]["data"]["history"]["rows"][0]["id"], 7)
         queue.append(queued)
         for expected in (65, 79):
@@ -2390,15 +2451,18 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(confirmed["total"], 1)
             row, = confirmed["rows"]
             self.assertEqual((row["id"], row["state"], row["percent"]), (30, "downloading", expected))
+            self.assertEqual(row["connected_seeders"], 0 if expected == 65 else 5)
             self.assertEqual(confirmed["movie_progress"], {"321": expected})
 
         fallback = await poll()
         self.assertFalse(coordinator.data["services"]["qbittorrent"]["connected"])
         self.assertEqual(fallback["rows"][0]["percent"], 5)
+        self.assertNotIn("connected_seeders", fallback["rows"][0])
         queue[0] = {**queued, "status": "completed", "trackedDownloadState": "importPending", "sizeleft": 0}
         waiting = await poll()
         self.assertEqual(waiting["movie_progress"], {"321": 100})
         self.assertTrue(waiting["rows"][0]["can_import"])
+        self.assertNotIn("connected_seeders", waiting["rows"][0])
         self.assertEqual(waiting["rows"][0]["state"], "importPending")
         self.assertEqual(qb.snapshot.await_count, 6)
         self.assertEqual(requests.count("queue"), 6)

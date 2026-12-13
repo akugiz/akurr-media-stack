@@ -2711,12 +2711,18 @@ test("Radarr Activity opens a replacement search for the selected queue item", a
     card._nav("radarr");
     const [queued] = card._serviceData("radarr").queue.rows;
     assert.match(card.shadowRoot.innerHTML, /data-action="find-queue-releases"/);
+    assert.match(card.shadowRoot.innerHTML, /0 connected seeders/);
+    assert.match(card.shadowRoot.innerHTML, /5 connected seeders/);
     await click("find-queue-releases", {queueId: String(queued.id)});
     assert.deepEqual(messages[0], {
       type: "akurr/data", entry_id: "akurr-demo", kind: "releases", service: "radarr",
       media_id: queued.media_id, replace_queue_id: queued.id,
     });
     assert.match(card.shadowRoot.innerHTML, /Back to download queue/);
+    assert.match(card.shadowRoot.innerHTML, /Current download · WEB-2160p · 68%/);
+    assert.match(card.shadowRoot.innerHTML, /All qualities/);
+    assert.match(card.shadowRoot.innerHTML, /Replace…<\/button>/);
+    assert.match(card.shadowRoot.innerHTML, /Download separately<\/button>/);
     assert.match(card.shadowRoot.innerHTML, /data-indexer="First indexer"\s+aria-pressed="false"/);
     click("release-indexer", {indexer: "First indexer"});
     assert.match(card.shadowRoot.innerHTML, /data-indexer="First indexer"\s+aria-pressed="true"/);
@@ -2727,13 +2733,128 @@ test("Radarr Activity opens a replacement search for the selected queue item", a
     assert.equal(card._dialog.releaseIndexers, null);
     click("review-release-replace", {index: "0"});
     assert.match(card.shadowRoot.innerHTML, /Replace queued download/);
+    assert.match(card.shadowRoot.innerHTML, /Radarr will remove the old download and its partial files only after confirming the new release/);
+    assert.match(card.shadowRoot.innerHTML, /Grab &amp; replace/);
+    click("cancel-release-replace");
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="confirm-release-replace"/);
+    click("review-release-replace", {index: "0"});
     assert.equal(messages.length, 1);
+    const pending = click("confirm-release-replace");
     await click("confirm-release-replace");
+    await pending;
+    assert.equal(messages.length, 2);
     assert.equal(messages[1].replace_queue_id, queued.id);
     assert.equal(messages[1].replace_file_id, undefined);
     assert.match(card.shadowRoot.innerHTML, /Replacement sent to Radarr/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="review-release-replace"|data-action="grab-release"/);
+    assert.equal(card._serviceData("radarr").queue.total, 3);
+    assert.equal(card._serviceData("radarr").queue.rows[0].quality, "WEB-1080p");
     click("close-dialog");
     assert.equal(card._managerTabs.radarr, "activity");
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Radarr Activity filters by quality and downloads separately without touching the old movie", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const messages = [], callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.action === "grab") messages.push(message);
+    return callWS(message);
+  };
+  try {
+    card._nav("radarr");
+    const [queued] = card._serviceData("radarr").queue.rows;
+    await click("find-queue-releases", {queueId: queued.id});
+    const html = () => card.shadowRoot.innerHTML;
+    assert.match(html(), /85 seeders[^]*42 seeders[^]*12 seeders/);
+    card._change({target: {dataset: {change: "release-quality"}, value: "Bluray-1080p"}});
+    assert.match(html(), /1 of 3 releases/);
+    assert.match(html(), /42 seeders/);
+    assert.doesNotMatch(html(), /85 seeders/);
+    const token = card._dialog.rows[1].token;
+    const pending = click("grab-release", {index: 1});
+    await click("grab-release", {index: 1});
+    await pending;
+    assert.deepEqual(messages, [{type: "akurr/action", entry_id: "akurr-demo", service: "radarr", action: "grab", token}]);
+    click("close-dialog");
+    const queue = card._serviceData("radarr").queue;
+    assert.equal(queue.total, 4);
+    assert.deepEqual(queue.rows.find(row => row.id === queued.id), queued);
+    const second = queue.rows.at(-1);
+    assert.equal(second.media_id, queued.media_id);
+    assert.equal(second.quality, "Bluray-1080p");
+    assert.notEqual(second.id, queued.id);
+    assert.equal(second.percent, 0);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Radarr Activity keeps replacement scoped to the selected movie and blocks stale controls", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const messages = [], callWS = card._hass.callWS;
+  card._hass.callWS = message => {
+    if (message.kind === "releases" || message.action === "grab") messages.push(message);
+    return callWS(message);
+  };
+  try {
+    card._nav("radarr");
+    const [queued, other] = card._serviceData("radarr").queue.rows;
+    card._service("radarr").connected = false;
+    await click("find-queue-releases", {queueId: queued.id});
+    assert.equal(messages.length, 0);
+    card._service("radarr").connected = true;
+    await click("find-queue-releases", {queueId: queued.id});
+    card._dialog.rows[0].replace_options = [{id: other.id, title: other.title}];
+    click("review-release-replace", {index: 0});
+    assert.equal(card._dialog.replacement, undefined);
+    click("review-release-replace", {index: 1});
+    await click("grab-release", {index: 1});
+    assert.equal(messages.length, 1);
+    card._service("radarr").connected = false;
+    await click("confirm-release-replace");
+    await click("grab-release", {index: 0});
+    assert.equal(messages.length, 1);
+    card._hass.setRole("requester");
+    assert.equal(card._dialog, null);
+    await click("find-queue-releases", {queueId: queued.id});
+    assert.equal(messages.length, 1);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Radarr queue controls and movie replacement fit phone and desktop layouts", async t => {
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const card = await connectedCard();
+  try {
+    card._nav("radarr");
+    const rows = card._serviceData("radarr").queue.rows.map(row => ({...row, poster: null, title: "Movie".repeat(30)}));
+    const queue = card._managerActivity("radarr", {queue: {total: rows.length, rows}});
+    await card._findLibraryReleases({queued: rows[0]});
+    card._dialog.rows[1].title = "Long.Movie.Release.".repeat(15);
+    card._dialog.rows[1].replace_options[0].title = "Old.Release.".repeat(15);
+    card._reviewReleaseReplacement(1);
+    const confirm = card._releasesDialog(card._dialog);
+    const page = `<!doctype html><div id="host"></div><script>
+      const host = document.getElementById("host");
+      const root = host.attachShadow({mode: "open"});
+      root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${queue}</main><div class="dialog-body">${confirm}</div>`)};
+      const results = [280, 320, 360, 390, 540, 760, 1100].map(width => {
+        host.style.width = width + "px";
+        const controls = [...root.querySelectorAll(".queue-row-head button,.release-search-row button,.release-filters button,select")];
+        const layout = [...root.querySelectorAll(".queue-row-head,.dialog-body,.file-confirm,.release-search-row,.release-grab-actions")];
+        return controls.length >= 12 && controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
+          layout.every(el => el.scrollWidth <= el.clientWidth + 1) &&
+          root.querySelector(".file-confirm").textContent.includes("partial files") &&
+          root.querySelector(".queue-search").textContent.includes("0 connected seeders");
+      });
+      document.body.textContent = JSON.stringify(results);
+    </script>`;
+    const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+      `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+    assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), Array(7).fill(true));
   } finally { card.disconnectedCallback(); }
 });
 
@@ -3057,7 +3178,7 @@ test("Sonarr queue controls and pack confirmation fit phone and desktop layouts"
       root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${queue}</main><div class="dialog-body">${confirm}</div><div class="dialog-body">${library}</div>`)};
       const results = [280, 320, 360, 390, 540, 760, 1100].map(width => {
         host.style.width = width + "px";
-        const controls = [...root.querySelectorAll(".sonarr-queue button,.queue-search button,.release-grab-actions button,.file-confirm button,select")];
+        const controls = [...root.querySelectorAll(".queue-row-head button,.queue-search button,.release-grab-actions button,.file-confirm button,select")];
         const layout = [...root.querySelectorAll(".queue-row-head,.dialog-body,.file-confirm,.release-search-row,.replacement-qualities")];
         return controls.length >= 12 && controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
           layout.every(el => el.scrollWidth <= el.clientWidth + 1) &&
