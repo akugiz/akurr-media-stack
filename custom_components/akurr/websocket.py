@@ -465,7 +465,10 @@ async def ws_data(hass, connection, msg):
     vol.Optional("tmdb_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("playback_session"): vol.All(str, vol.Length(min=1, max=1024)),
-    vol.Optional("playback_control"): vol.In((*tv_playback.PLAYSTATE_COMMANDS, *tv_playback.SKIP_SECONDS, *tv_playback.EPISODE_CONTROLS, "seek")),
+    vol.Optional("playback_control"): vol.In((*tv_playback.PLAYSTATE_COMMANDS, *tv_playback.SKIP_SECONDS,
+                                              *tv_playback.EPISODE_CONTROLS, "seek", "set_audio")),
+    vol.Optional("audio_index"): vol.All(int, vol.Range(min=0, max=2**31 - 1)),
+    vol.Optional("audio_revision"): vol.Match(r"^[a-f0-9]{64}$"),
     vol.Optional("position_seconds"): vol.All(int, vol.Range(min=0)),
     vol.Optional("skip_seconds"): vol.All(int, vol.Range(min=1, max=tv_playback.MAX_SKIP_SECONDS)),
     vol.Optional("jellyfin_item"): vol.Match(r"^[a-f0-9]{32}$"),
@@ -510,7 +513,8 @@ async def ws_action(hass, connection, msg):
             episode_id = await tv_playback.control_playback(
                 coordinator.client("jellyfin"), msg["device_id"], msg["jellyfin_item"],
                 msg["playback_session"], msg["playback_control"],
-                position_seconds=msg.get("position_seconds"), skip_seconds=msg.get("skip_seconds"), **guard,
+                position_seconds=msg.get("position_seconds"), skip_seconds=msg.get("skip_seconds"),
+                audio_index=msg.get("audio_index"), audio_revision=msg.get("audio_revision"), **guard,
             )
             if episode_id:
                 result["item_id"] = episode_id

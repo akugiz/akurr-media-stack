@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.62
+
+- Switch audio tracks in **Jellyfin → Now playing** for movies and episodes with multiple tracks. The menu shows the tracks from the file playing on your TV.
+- Check the assigned TV, profile and current file before sending a change. If the TV app cannot switch tracks remotely, the card explains where to change them.
+
 ## 0.1.61
 
 - Link Home Assistant users to Jellyfin profiles under **Permissions → Household TVs & profiles**. The profile ID, individual library categories and Continue Watching work with **No TV access**.

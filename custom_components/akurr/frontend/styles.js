@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.61";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.62";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -503,6 +503,14 @@ input:placeholder-shown+.clear-input{display:none}
 .tv-player .tv-volume-mute.is-muted{color:var(--om-warning-text);background:var(--om-warning-bg)}
 .tv-volume p,.tv-playback [role="alert"]{color:var(--om-danger-text);overflow-wrap:anywhere}
 .tv-volume p{margin:0 0 4px;text-align:center}
+.tv-audio{grid-column:1/-1;min-width:0;width:100%;max-width:480px;margin:0 auto 14px;color:var(--om-muted);font-size:12px}
+.tv-audio label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px;font-weight:550}
+.tv-audio select{min-height:44px;text-overflow:ellipsis;cursor:pointer;font-size:13px;font-weight:500}
+.tv-audio select:disabled{cursor:default;opacity:.72}
+.tv-audio [role="status"]{display:block;text-align:center;margin-top:6px}
+@container tv-remote (max-width:359px){
+  .tv-audio label{grid-template-columns:minmax(0,1fr);gap:6px}
+}
 .tv-status,.tv-details{min-width:0;grid-column:1/-1}
 .tv-status{
   display:flex;align-items:center;gap:9px;border-top:1px solid var(--om-line);

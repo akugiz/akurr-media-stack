@@ -1,4 +1,4 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.61";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.62";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -166,6 +166,27 @@ function renderTvTransport(session, disabled, choices, skipBack, skipForward) {
   </div>`;
 }
 
+function renderTvAudio(row, disabled, switching) {
+  const tracks = row.audio_tracks;
+  if (!Array.isArray(tracks) || tracks.length < 2) return "";
+  const current = switching?.index ?? row.audio_index;
+  const hint = !row.audio_revision ? "Change audio in the Jellyfin app on your TV."
+    : switching ? "Switching audio…" : "";
+  return `<div class="tv-audio" data-live-key="tv-audio">
+    <label>Audio track
+      <select aria-label="Audio track" data-change="tv-audio" data-revision="${esc(row.audio_revision)}"
+        ${disabled || !row.audio_revision || switching ? "disabled" : ""}>
+        ${tracks.some(track => track.index === current) ? "" : '<option value="" disabled selected>Choose a track</option>'}
+        ${tracks.map(({index, label}) => {
+          const duplicate = tracks.some(other => other.index !== index && other.label === label);
+          return `<option value="${esc(index)}"${index === current ? " selected" : ""}>${esc(label)}${duplicate ? " · Track " + esc(index) : ""}</option>`;
+        }).join("")}
+      </select>
+    </label>
+    ${hint ? `<span role="status">${hint}</span>` : ""}
+  </div>`;
+}
+
 function renderTvDetails(row) {
   const connection = [row.user, row.client].filter(Boolean).map(esc).join(" · ");
   const content = `${connection ? `<div class="playback-meta">${connection}</div>` : ""}${playbackCodecs(row)}${renderPlaybackDiagnostics(row)}`.trim();
@@ -178,7 +199,7 @@ function renderTvDetails(row) {
   </details>`;
 }
 
-function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, skipBack, skipForward, pending, readError, stopping}) {
+function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, skipBack, skipForward, pending, readError, stopping, audioSwitch}) {
   const disabled = pending || stopping || Boolean(readError);
   const transport = renderTvTransport(row, disabled, episodeChoices,
     skipBack ?? TV_SKIP_SETTINGS.jellyfin_skip_back_seconds, skipForward ?? TV_SKIP_SETTINGS.jellyfin_skip_forward_seconds);
@@ -196,6 +217,7 @@ function renderTvSession(row, {showCover, volume, seekPosition, episodeChoices, 
     ${renderPlaybackPosition(row, {position: seekPosition, disabled})}
     ${transport}
     ${renderTvVolume(volume)}
+    ${renderTvAudio(row, disabled, audioSwitch)}
     ${renderTvDetails(row)}
   </article>`;
 }

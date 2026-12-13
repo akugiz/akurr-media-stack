@@ -126,10 +126,19 @@ When the assigned app is playing, look for **Now playing** above **Continue Watc
 | Timeline | Drag to jump to a different point if the app allows it. |
 | Previous or Next | Play the adjacent available episode, even across seasons. |
 | Speaker, slider or − / + | Mute or change volume when supported. Members use their paired TV. An admin can choose a soundbar under **TV volume device**. |
+| Audio track | Choose another language, sound format or commentary track in the current movie or episode. |
 | Stop ■ | End the video and leave the TV on. |
 | TV name or playback method | Expand **Stream details** to see how the file is playing. |
 
 If volume controls fail, check whether that Home Assistant user can control the paired media player.
+
+### Change the language while watching
+
+1. Open **Jellyfin** on the card while the movie or episode plays on your TV.
+2. In **Now playing**, open **Audio track** below the player controls.
+3. Pick the track you want, for example **Lithuanian**. Give the TV a few seconds to switch. You can also use this menu when you open the title.
+
+The menu appears when Jellyfin reports at least two audio tracks in the file you are watching. A separate copy of the movie in another library has its own tracks. If the menu is disabled or the TV does not confirm the change, open the audio menu in the Jellyfin app on the TV.
 
 ## See who is watching
 

@@ -21,7 +21,7 @@ const demoJellyfinGenresByMovie = [[0, 3], [2, 3], [1], [2, 4], [3], [2], [0, 4]
 const demoJellyfinMovies = movies.map((movie, index) => {
   const genres = demoJellyfinGenresByMovie[index].map(genre => demoJellyfinGenres[genre]);
   const video = {codec: "hevc", width: 1920, height: 1080};
-  const audio = index === 2 ? ["Lithuanian", "English"] : ["English"];
+  const audio = index === 2 ? ["Lithuanian", "English"] : index === 0 ? ["English", "Lithuanian"] : ["English"];
   const file = {
     name: "1080p Blu-ray", size: [6.5, 9.2, 4.7, 7.1, 8.3, 10.4, 8.7, 6.2][index] * 1024 ** 3,
     container: "mkv", bitrate: 8_000_000, video, audio, subtitles: ["English"],
@@ -87,7 +87,7 @@ function demoJellyfinEpisodes(show, season) {
     title, media_type: "tv", series: show.title, series_id: show.id, season_number: season.number, episode_number: index + 1,
     poster: show.poster, files: [{
       name: "WEB-1080p", size: (index + 2) * 1024 ** 3, container: "mkv", bitrate: 6_000_000,
-      video: {codec: "hevc", width: 1920, height: 1080}, audio: ["English"], subtitles: ["English"],
+      video: {codec: "hevc", width: 1920, height: 1080}, audio: ["English", "Lithuanian"], subtitles: ["English"],
     }],
   }));
 }
@@ -147,6 +147,19 @@ function demoSonarrReleases(message) {
   const single = {...demoReleases[0], title: `${label}${episodeLabel}.1080p.WEB-DL`, token: `demo-sonarr-episode-${label}${episodeLabel}`, full_season: false};
   const pack = {...demoReleases[1], title: `${label}.COMPLETE.1080p.WEB-DL`, token: `demo-sonarr-season-pack-${label}`, full_season: true};
   return season > 0 ? [single, pack] : [single];
+}
+
+function demoTvAudio(item) {
+  const languages = item.files?.[0]?.audio || [];
+  if (languages.length < 2) return {};
+  return {
+    audio_index: 1, audio_revision: item.id.padStart(64, "0"),
+    audio_tracks: [
+      {index: 1, label: "English · AC3 · 5.1"},
+      {index: 3, label: "Lithuanian · AAC · Stereo"},
+    ],
+    audio: {mode: "direct", source: {codec: "ac3", layout: "5.1"}},
+  };
 }
 
 export function createDemoHass(){
@@ -262,6 +275,7 @@ export function createDemoHass(){
       ...sample, id: "demo-tv-session", item_id: item.id, title: item.series || item.title, series_id: item.series_id,
       poster: item.poster, poster_id: item.poster_id || item.series_id || item.id,
       episode: item.series ? item.title : null, device: "Living room TV", user: "Erin", client: "Jellyfin for webOS",
+      ...demoTvAudio(item),
       duration: (item.minutes || 47) * 60, position, paused: false, can_seek: true,
     };
     tvUpdated = Date.now();
@@ -536,6 +550,16 @@ export function createDemoHass(){
         if (message.action === "tv_playback_control") {
           if (message.device_id !== "demo-tv" || !tvPlayback || tvPlayback.id !== message.playback_session ||
               tvPlayback.item_id !== message.jellyfin_item) throw new Error("The TV session has changed.");
+          if (message.playback_control === "set_audio") {
+            if (!tvPlayback.audio_revision || message.audio_revision !== tvPlayback.audio_revision ||
+                !tvPlayback.audio_tracks.some(track => track.index === message.audio_index)) {
+              throw new Error("Choose an available audio track.");
+            }
+            tvPlayback.audio_index = message.audio_index;
+            tvPlayback.audio = {mode: "direct", source: message.audio_index === 1 ?
+              {codec: "ac3", layout: "5.1"} : {codec: "aac", layout: "Stereo"}};
+            return {ok: true};
+          }
           const direction = {previous_episode: "previous", next_episode: "next"}[message.playback_control];
           if (direction) {
             const episode = tvNeighbors()[direction];

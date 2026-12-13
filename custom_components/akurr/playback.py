@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from hashlib import sha256
+import json
 from math import isfinite
 from uuid import UUID
 
@@ -91,7 +93,50 @@ def _title_and_episode(title, series, season, episode):
     return title or "Unknown title", None
 
 
-def session_row(row):
+def _audio_label(track):
+    """Prefer the same title that Jellyfin shows in its audio menu."""
+    if title := _text(track.get("DisplayTitle")):
+        return title
+    language = _text(track.get("DisplayLanguage")) or _text(track.get("LocalizedLanguage")) or _text(track.get("Language"))
+    if language:
+        language = {"en": "English", "eng": "English", "lt": "Lithuanian", "lit": "Lithuanian"}.get(language.lower(), language)
+    codec = (_text(track.get("Codec")) or "").upper()
+    channels = _text(track.get("ChannelLayout"))
+    if not channels and type(track.get("Channels")) is int:
+        channels = f'{track["Channels"]} ch'
+    parts = (language, _text(track.get("Title")), codec, channels)
+    return " · ".join(dict.fromkeys(part for part in parts if part)) or f'Track {track["Index"]}'
+
+
+def _audio_options(row, tracks, index, source_id):
+    """Return only TV controls, without file paths or raw media source data."""
+    choices = {}
+    for track in tracks:
+        key = track.get("Index")
+        if type(key) is not int or not 0 <= key <= 2**31 - 1:
+            continue
+        if key in choices:
+            return {}  # The app could not distinguish these streams.
+        choices[key] = _audio_label(track)
+    if len(choices) < 2:
+        return {}
+    commands = row.get("SupportedCommands")
+    if commands is None and isinstance(row.get("Capabilities"), dict):
+        commands = row["Capabilities"].get("SupportedCommands")
+    # A session can stay open while the TV changes versions of the same movie.
+    # Bind choices to this source and profile, independently of the current selection.
+    revision = None
+    if isinstance(commands, list) and "SetAudioStreamIndex" in commands:
+        identity = [row.get("Id"), row.get("UserId"), row["NowPlayingItem"].get("Id"), source_id, choices]
+        revision = sha256(json.dumps(identity).encode()).hexdigest()
+    return {
+        "audio_tracks": [{"index": key, "label": label} for key, label in choices.items()],
+        "audio_index": index if type(index) is int and index in choices else None,
+        "audio_revision": revision,
+    }
+
+
+def session_row(row, *, tv_remote=False):
     if not isinstance(row, dict) or not isinstance(row.get("NowPlayingItem"), dict) or not row["NowPlayingItem"]:
         return None
     item = row["NowPlayingItem"]
@@ -100,11 +145,17 @@ def session_row(row):
     title, episode = _title_and_episode(item.get("Name"), item.get("SeriesName"), item.get("ParentIndexNumber"), item.get("IndexNumber"))
     position, duration = _number(state.get("PositionTicks")), _number(item.get("RunTimeTicks"))
     source_id = state.get("MediaSourceId")
-    source = next((source for source in _objects(item.get("MediaSources")) if source_id and source.get("Id") == source_id), {})
+    sources = _objects(item.get("MediaSources"))
+    source = next((source for source in sources if source_id and source.get("Id") == source_id), {})
+    if not source_id and len(sources) == 1:
+        source = sources[0]
     streams = _objects(source.get("MediaStreams")) or _objects(item.get("MediaStreams"))
     audio_index = state.get("AudioStreamIndex")
     video = next((stream for stream in streams if stream.get("Type") == "Video"), {})
     audio_tracks = [stream for stream in streams if stream.get("Type") == "Audio"]
+    options = {}
+    if tv_remote and (source or not sources):
+        options = _audio_options(row, audio_tracks, audio_index, source_id or source.get("Id"))
     if audio_index is None:
         audio = next((stream for stream in audio_tracks if stream.get("IsDefault")), next(iter(audio_tracks), {}))
     else:
@@ -117,6 +168,7 @@ def session_row(row):
     source_audio = _audio_format(audio.get("Codec"), audio.get("Channels"), audio.get("ChannelLayout"), audio.get("BitRate"))
     output_audio = _audio_format(audio_output.get("AudioCodec"), audio_output.get("AudioChannels"), None, audio_output.get("AudioBitrate"))
     return {
+        **options,
         "id": _text(row.get("Id")), "title": title, "episode": episode,
         "user": _text(row.get("UserName")), "device": _text(row.get("DeviceName")), "client": _text(row.get("Client")),
         "paused": state.get("IsPaused") is True, "method": method,

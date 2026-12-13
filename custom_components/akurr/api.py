@@ -627,7 +627,7 @@ class JellyfinClient(JsonClient):
             playing_id = jellyfin_library.item_id(item.get("Id")) if isinstance(item, dict) else None
             if not playing_id or (item_id is not None and playing_id != item_id):
                 continue
-            playback = session_row(row)
+            playback = session_row(row, tv_remote=True)
             playback["item_id"] = playing_id
             playback["jellyfin_user_id"] = jellyfin_library.item_id(row.get("UserId"))
             if item.get("Type") == "Episode":
@@ -688,6 +688,13 @@ class JellyfinClient(JsonClient):
         await self.request(
             "POST", f"Sessions/{quote(session_id, safe='')}/Playing/{command}",
             params={"seekPositionTicks": seek_ticks} if seek_ticks is not None else None,
+            timeout=5,
+        )
+
+    async def set_audio_stream(self, session_id, index):
+        await self.request(
+            "POST", f"Sessions/{quote(session_id, safe='')}/Command",
+            payload={"Name": "SetAudioStreamIndex", "Arguments": {"Index": str(index)}},
             timeout=5,
         )
 

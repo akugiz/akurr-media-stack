@@ -208,8 +208,19 @@ async def episode_neighbors(client, device_id, item_id, session_id, *, required_
 
 
 async def control_playback(client, device_id, item_id, session_id, control, *, position_seconds=None, skip_seconds=None,
-                           required_profile=None, check_access=None):
+                           audio_index=None, audio_revision=None, required_profile=None, check_access=None):
     playback = await _active_playback(client, device_id, item_id, session_id, required_profile, check_access)
+
+    if control == "set_audio":
+        if not playback.get("audio_revision"):
+            raise MediaError("Change the audio track in the Jellyfin app on your TV.")
+        if audio_revision != playback["audio_revision"]:
+            raise MediaError("The audio tracks have changed. Choose a track again.")
+        if type(audio_index) is not int or not any(track["index"] == audio_index for track in playback["audio_tracks"]):
+            raise MediaError("Choose an available audio track.")
+        if audio_index != playback["audio_index"]:
+            await client.set_audio_stream(session_id, audio_index)
+        return
 
     if control in EPISODE_CONTROLS:
         direction = EPISODE_CONTROLS[control]

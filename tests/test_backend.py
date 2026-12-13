@@ -1606,6 +1606,72 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.errors), 2)
         self.assertEqual(sum(call[0] == "POST" for call in session.calls), 1)
 
+    async def test_tv_audio_tracks_use_active_version_and_native_jellyfin_command(self):
+        await self.assign_tv()
+        tracks = [
+            {"Type": "Video", "Index": 0}, {"Type": "Subtitle", "Index": 1},
+            {"Type": "Audio", "Index": 2, "DisplayTitle": "English · 5.1", "Path": "/private/file"},
+            {"Type": "Audio", "Index": 7, "Language": "lit", "Codec": "aac", "Channels": 2},
+            {"Type": "Audio", "Index": -1}, {"Type": "Audio", "Index": True}, {"Type": "Audio"},
+        ]
+        active = {
+            "Id": "bed", "DeviceId": "bedroom", "UserId": "a" * 32, "SupportsMediaControl": True,
+            "SupportedCommands": ["SetAudioStreamIndex"], "Client": "Jellyfin for webOS",
+            "NowPlayingItem": {"Id": "c" * 32, "Type": "Episode", "Name": "Pilot",
+                               "MediaSources": [{"Id": "other", "MediaStreams": [{"Type": "Audio", "Index": 9}]},
+                                                {"Id": "playing", "MediaStreams": tracks}]},
+            "PlayState": {"MediaSourceId": "playing", "AudioStreamIndex": 2, "CanSeek": False, "IsPaused": True},
+        }
+        session = Session(Response([active]), Response([active]), Response(status=204, raw=""))
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        self.coordinator.client = lambda name: client
+        target = {"id": 1, "entry_id": "home", "device_id": "bedroom", "jellyfin_item": "c" * 32}
+        await COMMANDS.ws_data(self.hass, self.conn, {**target, "kind": "tv_playback_status"})
+        result = self.results[-1]
+        self.assertEqual(result["audio_index"], 2)
+        self.assertEqual(result["audio_tracks"], [{"index": 2, "label": "English · 5.1"},
+                                                  {"index": 7, "label": "Lithuanian · AAC · 2 ch"}])
+        self.assertNotIn("/private", json.dumps(result))
+        action = {**target, "action": "tv_playback_control", "playback_control": "set_audio",
+                  "playback_session": "bed", "audio_index": 7, "audio_revision": result["audio_revision"]}
+        await COMMANDS.ws_action(self.hass, self.conn, action)
+        self.assertFalse(self.errors)
+        self.assertEqual(session.calls[-1][:2], ("POST", "https://media.test/Sessions/bed/Command"))
+        self.assertEqual(session.calls[-1][2]["json"], {"Name": "SetAudioStreamIndex", "Arguments": {"Index": "7"}})
+        for invalid in (1, 9, True, None, -1, "7", 7.0):
+            session.responses.append(Response([active]))
+            await COMMANDS.ws_action(self.hass, self.conn, {**action, "audio_index": invalid})
+            self.assertIn("available audio track", self.errors[-1][2])
+        for change in ({"UserId": "b" * 32}, {"Id": "another"}, {"SupportedCommands": []},
+                       {"NowPlayingItem": {"Id": "d" * 32}}, {"PlayState": {"MediaSourceId": "other"}},
+                       {"NowPlayingItem": {"Id": "c" * 32, "MediaStreams": tracks},
+                        "PlayState": {"MediaSourceId": "different-file"}}):
+            before = len(self.errors)
+            session.responses.append(Response([{**active, **change}]))
+            await COMMANDS.ws_action(self.hass, self.conn, action)
+            self.assertEqual(len(self.errors), before + 1)
+        self.assertEqual(sum(call[0] == "POST" for call in session.calls), 1)
+
+    async def test_movie_audio_uses_real_stream_indexes_and_requires_multiple_unambiguous_tracks(self):
+        tracks = [{"Type": "Audio", "Index": 0, "DisplayLanguage": "English"},
+                  {"Type": "Audio", "Index": 4, "Title": "Commentary"}]
+        def playing(streams, **extra):
+            return Response([{"Id": "session", "DeviceId": "screen", "SupportsMediaControl": True,
+                              "NowPlayingItem": {"Id": "f" * 32, "Type": "Movie", "MediaStreams": streams}, **extra}])
+
+        session = Session(playing(tracks, Capabilities={"SupportedCommands": ["SetAudioStreamIndex"]},
+                                  PlayState={"AudioStreamIndex": 0}),
+                          playing(tracks), playing(tracks[:1]), playing(tracks + tracks))
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        supported = await client.now_playing("screen")
+        self.assertEqual(supported["audio_index"], 0)
+        self.assertTrue(supported["audio_revision"])
+        unsupported = await client.now_playing("screen")
+        self.assertIsNone(unsupported["audio_revision"])
+        self.assertIsNone(unsupported["audio_index"])
+        for _ in range(2):
+            self.assertNotIn("audio_tracks", await client.now_playing("screen"))
+
     async def test_assigned_tv_limits_browsing_progress_and_next_episode_to_its_profile(self):
         await self.assign_tv()
         session = Session(Response({"Items": []}), Response({"Items": []}), Response({"Items": [], "TotalRecordCount": 0}),

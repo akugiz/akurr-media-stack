@@ -448,6 +448,84 @@ test("the TV remote keeps the title and controls outside the collapsed stream de
   assert.match(info, /Viewer · Jellyfin for webOS[\s\S]*H264 · 1080p/);
 });
 
+test("the audio menu handles sparse indexes, duplicate labels, unsupported players and untrusted titles", () => {
+  const tracks = [{index: 0, label: "English & <notes>"}, {index: 6, label: "English & <notes>"}];
+  const session = {title: "Film", audio_tracks: tracks, audio_index: 0, audio_revision: "a".repeat(64)};
+  const enabled = renderTvPlayback(session, {});
+  assert.match(enabled, /<option value="0" selected>English &amp; &lt;notes&gt; · Track 0/);
+  assert.match(enabled, /<option value="6">English &amp; &lt;notes&gt; · Track 6/);
+  assert.doesNotMatch(enabled, /<notes>|<select[^>]*disabled/);
+  assert.doesNotMatch(renderTvPlayback({...session, audio_tracks: tracks.slice(0, 1)}, {}), /tv-audio/);
+  assert.match(renderTvPlayback({...session, audio_revision: null}, {}), /<select[^>]*disabled[\s\S]*Jellyfin app on your TV/);
+  assert.match(renderTvPlayback({...session, audio_index: null}, {}), /disabled selected>Choose a track/);
+  assert.match(renderTvPlayback(session, {readError: "offline"}), /<select[^>]*disabled/);
+});
+
+test("TV audio changes wait for the playing session, work without seeking and recover on timeout", async () => {
+  const card = await connectedCard();
+  const callWS = card._hass.callWS;
+  const actions = [];
+  let playing = {id: "tv-session", item_id: "c".repeat(32), title: "Movie", can_seek: false, paused: true,
+    audio_tracks: [{index: 1, label: "English"}, {index: 4, label: "Lithuanian"}],
+    audio_index: 1, audio_revision: "a".repeat(64)};
+  let reject = false;
+  card._hass.callWS = async message => {
+    if (message.kind === "tv_playback_status") return playing;
+    if (message.action === "tv_playback_control") {
+      actions.push(message);
+      if (reject) throw new Error("Audio change failed");
+      return {ok: true};
+    }
+    return callWS(message);
+  };
+  const choose = (value, revision = playing.audio_revision) =>
+    card._change({target: {dataset: {change: "tv-audio", revision}, value}});
+  try {
+    card.setConfig({jellyfin_device_id: "demo-tv"});
+    card.isConnected = true;
+    card._nav("jellyfin");
+    const state = card._tvPlaybackRefresh;
+    const refresh = () => { clearTimeout(state.timer); return card._refreshTvPlayback(state); };
+    await new Promise(resolve => setImmediate(resolve));
+    await choose("1");
+    await choose("5");
+    await choose("4", "stale");
+    assert.equal(actions.length, 0);
+    await choose("4");
+    assert.deepEqual(actions[0], {
+      type: "akurr/action", entry_id: "akurr-demo", device_id: "demo-tv", action: "tv_playback_control",
+      jellyfin_item: playing.item_id, playback_session: playing.id, playback_control: "set_audio",
+      audio_index: 4, audio_revision: playing.audio_revision,
+    });
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /Switching audio/);
+    await choose("4");
+    assert.equal(actions.length, 1);
+    playing = {...playing, audio_index: 4};
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /value="4" selected>Lithuanian/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Switching audio/);
+    await choose("1");
+    state.audioSwitch.until = Date.now() - 1;
+    await refresh();
+    assert.match(card.shadowRoot.innerHTML, /did not confirm/);
+    assert.match(card.shadowRoot.innerHTML, /value="4" selected>Lithuanian/);
+    reject = true;
+    await choose("1");
+    assert.match(card.shadowRoot.innerHTML, /Audio change failed/);
+    assert.equal(state.audioSwitch, null);
+    reject = false;
+    await choose("1");
+    playing = null;
+    await refresh();
+    assert.equal(state.audioSwitch, null);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /tv-audio" data-|Switching audio/);
+  } finally {
+    card.isConnected = false;
+    card.disconnectedCallback();
+  }
+});
+
 test("episode controls flank the skips and play button, including with missing TV capabilities", () => {
   const tv = {id: "tv", title: "Series", series_id: "show", episode: "S01E01", position: 0, duration: 3600};
   const markup = renderTvPlayback(tv, {
@@ -478,6 +556,8 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
   const remote = renderTvPlayback({
     title: "Test show", episode: "S01E01 · Pilot", series_id: "series", device: "Living room TV",
     duration: 7200, position: 1800, can_seek: true, client: "Jellyfin", method: "Direct Play",
+    audio_revision: "a".repeat(64), audio_index: 1,
+    audio_tracks: [{index: 1, label: "A very long audio description".repeat(6)}, {index: 3, label: "Lithuanian"}],
     video: {mode: "direct", source: {codec: "hevc", height: 1080}},
   }, {showCover: true, volume: {level: 4, muted: false, set: true}});
   // Measure the production HTML and container queries in an isolated shadow root.
@@ -499,6 +579,7 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
       get("summary").click();
       const expanded = info.open && rect(".tv-player").height > panel.height;
       const fits = get(".tv-player").scrollWidth <= panel.width &&
+        rect(".tv-audio select").height >= 44 && rect(".tv-audio select").right <= panel.right &&
         stop.width >= 44 && stop.height >= 44 && stop.bottom <= rect(".tv-timeline").top &&
         stop.left >= rect(".tv-header").right && (width < 600 || stop.left >= volume.right) &&
         buttons.every((b, i) =>
