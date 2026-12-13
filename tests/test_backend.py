@@ -1229,7 +1229,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
 
     def make_monitor(self, client, library=None):
         coordinator = SimpleNamespace(
-            entry=SimpleNamespace(options=self.options), clients={client.service: client},
+            entry=SimpleNamespace(options=self.options, data={}), clients={client.service: client},
             client={client.service: client}.__getitem__, library=library,
         )
         return self.monitor_type(self.hass, coordinator, self.store)
@@ -1335,6 +1335,152 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("image", _phone_notice("sonarr", {1: first, 2: other}, phones, now))
 
 
+    async def test_library_query_always_scopes_every_page_and_skips_missing_items(self):
+        def row(index, **fields):
+            return {"Id": str(index) * 32, "Name": f"Movie {index}", "Type": "Movie", **fields}
+
+        session = Session(
+            Response({"TotalRecordCount": 6, "Items": [row(1), row(2, LocationType="Virtual"), row(3, IsMissing=True)]}),
+            Response({"TotalRecordCount": 6, "Items": [row(4, IsPlaceHolder=True), row(5, Type="Episode"), row(6)]}),
+            Response({"TotalRecordCount": 1, "Items": []}),
+        )
+        client = JellyfinClient(session, {"url": "http://jellyfin.test", "api_key": "test-key"})
+        for invalid in (None, "", "0" * 32, "not-a-profile"):
+            with self.assertRaises(MediaError):
+                await client.library_updates(invalid, ("Movie",))
+        self.assertFalse(session.calls)
+        movies = await client.library_updates("a" * 32, ("Movie",), self.enabled.isoformat())
+        self.assertEqual(list(movies["Movie"]), ["1" * 32, "6" * 32])
+        for offset, (_, url, kwargs) in zip((0, 3), session.calls, strict=True):
+            self.assertTrue(url.endswith("/Items"))
+            params = kwargs["params"]
+            self.assertEqual(params["userId"], "a" * 32)
+            self.assertEqual(params["includeItemTypes"], "Movie")
+            self.assertEqual(params["startIndex"], offset)
+            self.assertEqual(params["minDateLastSaved"], self.enabled.isoformat())
+        with self.assertRaises(MediaError):
+            await client.library_updates("a" * 32, ("Movie",))
+
+    def personal(self):
+        from akurr_test.notifications import LibraryNotifications
+
+        users = {uid: SimpleNamespace(id=uid, is_active=True, is_admin=False, system_generated=False)
+                 for uid in ("one", "two")}
+        self.hass.auth = SimpleNamespace(async_get_user=AsyncMock(side_effect=users.get))
+        self.available.add("mobile_app_tablet")
+        entry = SimpleNamespace(data={
+            "connections": {"jellyfin": {"allowed_library_viewers": ["one", "two"]}},
+            "tv_assignments": {
+                "one": {"jellyfin_profile": "a" * 32, "notify_phone": "mobile_app_phone",
+                        "notify_for": "both", "notify_key": "first"},
+                "two": {"jellyfin_profile": "b" * 32, "notify_phone": "mobile_app_tablet",
+                        "notify_for": "episodes", "notify_key": "second"},
+            },
+        }, options={})
+        self.items = {"a": [], "b": []}
+        self.profiles = [{"Id": p * 32, "Name": p} for p in self.items]
+        self.client = JellyfinClient(Session(), {"url": "http://jellyfin.test", "api_key": "test-key"})
+
+        async def request(method, path, *, params, **kwargs):
+            if path == "Users":
+                self.assertEqual(params["isDisabled"], "false")
+                return self.profiles
+            self.assertEqual(path, "Items")
+            rows = self.items[params["userId"][0]]
+            if isinstance(rows, Exception):
+                raise rows
+            return {"Items": rows, "TotalRecordCount": len(rows)}
+
+        self.client.request = AsyncMock(side_effect=request)
+        self.users, self.entry = users, entry
+        self.links = entry.data["tv_assignments"]
+        coordinator = SimpleNamespace(entry=entry, client={"jellyfin": self.client}.__getitem__)
+        self.new_monitor = lambda: LibraryNotifications(self.hass, coordinator, self.store)
+        return self.new_monitor()
+
+    async def test_personal_alerts_seed_silently_then_send_only_visible_titles_and_survive_restart(self):
+        monitor = self.personal()
+        old = {"Id": "7" * 32, "Name": "Already here", "Type": "Movie"}
+        self.items["a"].append(old)
+        await monitor.async_poll(self.enabled)
+        self.send.assert_not_awaited()
+        self.items["a"] += [{"Id": "1" * 32, "Name": "Visible movie", "ProductionYear": 2026, "Type": "Movie"}]
+        episode = {"Id": "2" * 32, "Name": "New chapter", "SeriesName": "Another show", "Type": "Episode",
+                   "ParentIndexNumber": 1, "IndexNumber": 3}
+        self.items["b"] += [old, episode]
+        await self.new_monitor().async_poll(self.enabled + timedelta(minutes=1))
+        self.assertEqual([(c.args[1], c.args[2]["message"]) for c in self.send.await_args_list], [
+            ("mobile_app_phone", "Visible movie (2026)"), ("mobile_app_tablet", "Another show · S01E03 · New chapter"),
+        ])
+        self.assertNotIn("Visible movie", json.dumps(self.saved))
+        self.assertNotIn("Another show", json.dumps(self.saved))
+        self.assertEqual(self.client.request.await_args.kwargs["params"]["includeItemTypes"], "Episode")
+        self.assertIn("minDateLastSaved", self.client.request.await_args.kwargs["params"])
+        await self.new_monitor().async_poll(self.enabled + timedelta(minutes=2))
+        self.assertEqual(self.send.await_count, 2)
+
+    async def test_personal_alerts_recheck_current_access_and_visibility_before_retry(self):
+        monitor = self.personal()
+        await monitor.async_poll(self.enabled)
+        self.available.remove("mobile_app_phone")
+        self.items["a"].append({"Id": "4" * 32, "Name": "No longer visible", "Type": "Movie"})
+        await monitor.async_poll(self.enabled + timedelta(minutes=1))
+        self.send.assert_not_awaited()
+        self.available.add("mobile_app_phone")
+        self.items["a"] = [{"Id": "5" * 32, "Name": "Still visible", "Type": "Movie"}]
+        self.send.side_effect = COMMANDS.tv_playback.HomeAssistantError("offline")
+        await monitor.async_poll(self.enabled + timedelta(minutes=2))
+        self.send.side_effect = None
+        await self.new_monitor().async_poll(self.enabled + timedelta(minutes=3))
+        self.assertEqual([call.args[2]["message"] for call in self.send.await_args_list], ["Still visible"] * 2)
+        self.send.reset_mock()
+        self.items["a"].append({"Id": "6" * 32, "Name": "Revoked", "Type": "Movie"})
+        self.users["one"].is_active = False
+        await self.new_monitor().async_poll(self.enabled + timedelta(minutes=4))
+        self.send.assert_not_awaited()
+
+    async def test_personal_alerts_skip_disabled_profiles_and_failed_lookups_independently(self):
+        monitor = self.personal()
+        await monitor.async_poll(self.enabled)
+        self.items["a"] = MediaError("offline")
+        self.items["b"] = [{"Id": "5" * 32, "Name": "New episode", "Type": "Episode"}]
+        await monitor.async_poll(self.enabled + timedelta(minutes=1))
+        self.assertEqual(self.send.await_args.args[1], "mobile_app_tablet")
+        self.items["a"] = [{"Id": "1" * 32, "Name": "Disabled", "Type": "Movie"}]
+        self.profiles[0]["Policy"] = {"IsDisabled": True}
+        await monitor.async_poll(self.enabled + timedelta(minutes=2))
+        self.send.assert_awaited_once()
+        self.assertNotIn("first", self.saved)
+
+    async def test_revoke_library_while_personal_scan_is_running(self):
+        monitor = self.personal()
+        await monitor.async_poll(self.enabled)
+        self.items["a"] = [{"Id": "6" * 32, "Name": "Private", "Type": "Movie"}]
+        read = self.client.library_updates
+
+        async def revoke(*args):
+            result = await read(*args)
+            self.entry.data["connections"]["jellyfin"]["allowed_library_viewers"] = ["two"]
+            return result
+
+        self.client.library_updates = revoke
+        await monitor.async_poll(self.enabled + timedelta(minutes=1))
+        self.send.assert_not_awaited()
+
+    async def test_shared_import_queue_excludes_a_phone_moved_to_a_personal_library(self):
+        client = JsonClient(Session(Response([]), Response([])), {"url": "http://radarr.test"}, "radarr")
+        monitor = self.make_monitor(client, AsyncMock(return_value=[]))
+        await monitor.async_poll(self.enabled)
+        monitor._state["pending"] = [{"phones": self.options["notify_phones"], "title": "Movie ready", "tag": "shared",
+                                      "message": "Shared title", "created": self.enabled.timestamp()}]
+        monitor._coordinator.entry.data["tv_assignments"] = {"one": {"notify_phone": "mobile_app_phone"}}
+        self.available.add("mobile_app_tablet")
+        await monitor.async_poll(self.enabled + timedelta(minutes=1))
+        self.send.assert_awaited_once()
+        self.assertEqual(self.send.await_args.args[1], "mobile_app_tablet")
+        self.assertEqual(self.saved["settings"]["phones"], ["mobile_app_tablet"])
+
+
 class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = NoNetworkLoop
 
@@ -1344,7 +1490,7 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
 
         self.admin, self.viewer = account("admin", admin=True), account("viewer")
         users = [self.admin, self.viewer, account("family"), account("inactive", active=False), account("system", system=True)]
-        self.entry = SimpleNamespace(entry_id="home", data={
+        self.entry = SimpleNamespace(entry_id="home", options={}, data={
             "allowed_requesters": ["family"], "poll_interval": 15,
             "connections": {
                 "seerr": {"api_key": "private", "user_id": 7},
@@ -1358,9 +1504,10 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         )
         self.hass = SimpleNamespace(
             data={"akurr": {"home": self.coordinator, "other": SimpleNamespace(entry=SimpleNamespace(data={}))}},
+            services=SimpleNamespace(async_services=lambda: {"notify": {"mobile_app_alex": {}, "send_message": {}}}),
             auth=SimpleNamespace(async_get_users=AsyncMock(return_value=users)),
             config_entries=SimpleNamespace(
-                async_update_entry=Mock(side_effect=lambda entry, data, **kw: setattr(entry, "data", data)),
+                async_update_entry=Mock(side_effect=lambda entry, **kw: vars(entry).update(kw)),
                 async_reload=AsyncMock(),
             ),
         )
@@ -1381,6 +1528,54 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         self.conn.context = lambda msg: self.viewer.id
         self.conn.refresh_token_id = "token"
         self.results.clear()
+
+    async def test_personal_phone_is_admin_only_and_moved_out_of_shared_alerts_until_explicitly_added(self):
+        self.entry.options = {"notify_phones": ["mobile_app_alex", "mobile_app_household"], "notify_movies": True}
+        link = {"user_id": "family", "jellyfin_profile": "a" * 32, "notify_phone": "mobile_app_alex", "notify_for": "both"}
+        await self.command(tv_changes=[link])
+        self.assertFalse(self.errors)
+        self.assertEqual(self.results[-1]["phones"], ["mobile_app_alex"])
+        self.assertEqual(self.results[-1]["shared_phones"], ["mobile_app_household"])
+        self.assertEqual(self.entry.options, {"notify_phones": ["mobile_app_household"], "notify_movies": True})
+        self.assertNotIn("notify_key", self.results[-1]["tv_assignments"]["family"])
+        token = self.entry.data["tv_assignments"]["family"]["notify_key"]
+        user = SimpleNamespace(id="family", is_active=True, is_admin=False)
+        self.assertNotIn("mobile_app", json.dumps(COMMANDS.snapshot(self.coordinator, user)))
+        await self.command(tv_changes=[{**link, "device_id": "tv"}])
+        self.assertEqual(self.entry.data["tv_assignments"]["family"]["notify_key"], token)
+        await self.command(tv_changes=[{**link, "notify_for": "episodes"}])
+        self.assertNotEqual(self.entry.data["tv_assignments"]["family"]["notify_key"], token)
+        await self.command(changes=[{"service": "jellyfin", "user_id": "family", "allowed": False}])
+        self.assertFalse(self.entry.data["tv_assignments"])
+        self.assertEqual(self.entry.options["notify_phones"], ["mobile_app_household"])
+
+    async def test_personal_phone_rejects_non_companion_missing_unlinked_and_duplicate_targets(self):
+        link = {"user_id": "family", "jellyfin_profile": "b" * 32, "notify_phone": "mobile_app_alex", "notify_for": "movies"}
+        for update in ({"notify_phone": "send_message"}, {"notify_phone": "mobile_app_unknown"},
+                       {"notify_for": "invalid"}, {"jellyfin_profile": ""}, {"user_id": "viewer"}):
+            await self.command(tv_changes=[{**link, **update}])
+        self.assertEqual(len(self.errors), 5)
+        self.hass.config_entries.async_update_entry.assert_not_called()
+        await self.command(tv_changes=[link])
+        await self.command(changes=[{"service": "jellyfin", "user_id": "viewer", "allowed": True}],
+                           tv_changes=[{**link, "user_id": "viewer"}])
+        self.assertIn("another phone", self.errors[-1][2])
+        self.assertNotIn("viewer", self.entry.data["connections"]["jellyfin"]["allowed_library_viewers"])
+        self.hass.config_entries.async_update_entry.assert_called_once()
+
+    async def test_shared_options_cannot_add_a_personal_phone(self):
+        from akurr_test.config_flow import AkurrOptionsFlow
+
+        await self.command(tv_changes=[{"user_id": "family", "jellyfin_profile": "b" * 32,
+                                        "notify_phone": "mobile_app_alex", "notify_for": "episodes"}])
+        flow = AkurrOptionsFlow()
+        flow.config_entry, flow.hass = self.entry, self.hass
+        flow.async_abort = lambda reason: reason
+        self.assertEqual(await flow.async_step_init(), "all_phones_personal")
+        flow.async_create_entry = lambda title, data: data
+        self.hass.services.async_services = lambda: {"notify": {"mobile_app_alex": {}, "mobile_app_other": {}}}
+        options = await flow.async_step_init({"notify_phones": ["mobile_app_alex", "mobile_app_other"], "notify_movies": True})
+        self.assertEqual(options["notify_phones"], ["mobile_app_other"])
 
     async def test_each_member_gets_only_their_own_tv_and_revoking_library_also_removes_the_tv(self):
         await self.command(tv_changes=[{"user_id": "family", "device_id": "lounge", "jellyfin_profile": "b" * 32}])
@@ -1859,6 +2054,7 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         await self.command()
         self.assertEqual(self.results[0], {
             "accounts": [{"id": "viewer", "name": "Viewer"}, {"id": "family", "name": "Family"}],
+            "phones": ["mobile_app_alex"], "shared_phones": [],
             "access": {"seerr": ["family"], "jellyfin": ["family"], "jellystat": []},
         })
         self.hass.config_entries.async_update_entry.assert_not_called()

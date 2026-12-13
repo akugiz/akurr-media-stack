@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.65
+
+- 🔔 Choose a phone for each household member under **Edit card → Permissions → Household TVs & profiles**. Send alerts for new movies, TV episodes or both in their Jellyfin library.
+- The first scan skips existing titles. Personal alerts work without a TV. Assigning a phone removes it from shared Radarr and Sonarr alerts on that connection.
+
 ## 0.1.64
 
 - Turn off a paired TV from **Jellyfin → Now playing**. Tap the power button next to **Stop**, check the TV name, then choose **Cancel** or **Turn off**.

@@ -16,7 +16,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import MediaError, clean_url, make_client
 from .const import DOMAIN, LABELS, NAME, SERVICES, VIEWER_FIELDS
-from .notifications import NOTIFY_EPISODES, NOTIFY_MOVIES, NOTIFY_PHONES, NOTIFY_STARTED, phone_services
+from .notifications import NOTIFY_EPISODES, NOTIFY_MOVIES, NOTIFY_PHONES, NOTIFY_STARTED, personal_phones, phone_services
 
 
 class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -173,10 +173,11 @@ class AkurrOptionsFlow(config_entries.OptionsFlow):
 
         old = entry.options
         registered = phone_services(self.hass.services.async_services().get("notify", {}))
-        saved = phone_services(old.get(NOTIFY_PHONES))
-        phones = sorted(set(registered) | set(saved))
+        reserved = personal_phones(entry.data)
+        saved = [p for p in phone_services(old.get(NOTIFY_PHONES)) if p not in reserved]
+        phones = sorted((set(registered) | set(saved)) - reserved)
         if not phones:
-            return self.async_abort(reason="no_companion_phones")
+            return self.async_abort(reason="all_phones_personal" if registered else "no_companion_phones")
 
         if user_input is not None:
             next_phones = [phone for phone in phone_services(user_input.get(NOTIFY_PHONES)) if phone in phones]

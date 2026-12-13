@@ -476,6 +476,39 @@ class JellyfinClient(JsonClient):
             raise MediaError("Jellyfin returned an invalid library response.")
         return data["Items"]
 
+    async def library_updates(self, user_id, kinds, since=None):
+        """Only read the linked user's visible items, including backdated imports."""
+        profile = jellyfin_library.item_id(user_id)
+        if not profile or profile == "0" * 32 or not kinds or set(kinds) - {"Movie", "Episode"}:
+            raise MediaError("Choose a Jellyfin profile and a notification type.")
+        params = {
+            "userId": profile, "includeItemTypes": ",".join(kinds), "recursive": "true",
+            "isPlaceHolder": "false", "excludeLocationTypes": "Virtual", "collapseBoxSetItems": "false",
+            "enableUserData": "false", "enableImages": "false", "enableTotalRecordCount": "true",
+            "sortBy": "SortName", "limit": 300, "startIndex": 0,
+        }
+        # A file's creation date can be years before it was added to this server.
+        if since:
+            params["minDateLastSaved"] = since
+        items = {kind: {} for kind in kinds}
+        while True:
+            data = await self.request("GET", "Items", params=params.copy(), timeout=20)
+            rows = self._items(data)
+            total = data.get("TotalRecordCount")
+            if type(total) is not int or total < 0 or (not rows and params["startIndex"] < total):
+                raise MediaError("Jellyfin returned an incomplete library page.")
+            for row in rows:
+                kind = row.get("Type") if isinstance(row, dict) else None
+                if kind not in items or row.get("IsMissing"):
+                    continue
+                item = (jellyfin_library.episode_summary(row) if kind == "Episode"
+                        else jellyfin_library.media_summary(row, "Movie"))
+                if item:
+                    items[kind][item["id"]] = item
+            params["startIndex"] += len(rows)
+            if params["startIndex"] >= total:
+                return items
+
     async def library_page(self, *, offset, query, library_id, genre_id, sort, media_type="movie", user_id=None):
         item_type, result_key = ("Series", "shows") if media_type == "tv" else ("Movie", "movies")
         sort_by, sort_order = jellyfin_library.MOVIE_SORT[sort]
@@ -560,7 +593,8 @@ class JellyfinClient(JsonClient):
         if not isinstance(data, list):
             raise MediaError("Jellyfin returned an invalid profile list.")
         return sorted(
-            (user for row in data if (user := jellyfin_library.named_item(row))),
+            (user for row in data if (user := jellyfin_library.named_item(row))
+             and not (row.get("Policy") or {}).get("IsDisabled")),
             key=lambda row: row["name"].casefold(),
         )
 

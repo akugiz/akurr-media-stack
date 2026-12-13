@@ -2910,6 +2910,54 @@ test("admins save Seerr, library and Playback permissions separately from card s
   stop();
 });
 
+test("Personal phone notifications follow the linked profile and stay outside card YAML", async () => {
+  const hass = createDemoHass();
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig({title: "Family"});
+  editor.hass = hass;
+  await editor._load();
+  const original = structuredClone(editor._config);
+  const grant = (value, checked) => editor._change({target: {dataset: {accessService: "jellyfin"}, value, checked}});
+  const choose = (householdTv, value) => editor._change({target: {dataset: {householdTv}, value}});
+  const markup = () => editor._renderPermissions();
+  grant("viewer", true);
+  assert.doesNotMatch(markup(), /data-household-tv="notify_phone"/);
+  choose("jellyfin_profile", "c".repeat(32));
+  assert.match(markup(), /Phone notifications[\s\S]*Send to[\s\S]*Off[\s\S]*Alex Phone/);
+  choose("notify_phone", "mobile_app_shared_tablet");
+  assert.match(markup(), /Saving will turn off shared Radarr and Sonarr alerts/);
+  assert.match(markup(), /value="both" selected>Movies and TV episodes/);
+  choose("notify_for", "episodes");
+  await editor._loadPermissions(true);
+  assert.deepEqual(editor._permissions.tvs.viewer, {
+    jellyfin_profile: "c".repeat(32), notify_phone: "mobile_app_shared_tablet", notify_for: "episodes",
+  });
+  assert.doesNotMatch(markup(), /turn off shared/);
+  choose("device_id", "demo-tv");
+  choose("device_id", "");
+  assert.match(markup(), /value="episodes" selected>TV episodes only/);
+  grant("requester", true);
+  choose("jellyfin_profile", "c".repeat(32));
+  assert.doesNotMatch(markup(), /mobile_app_shared_tablet/);
+  choose("notify_phone", "mobile_app_alex_phone");
+  choose("notify_for", "movies");
+  await editor._loadPermissions(true);
+  assert.equal(editor._permissions.tvs.requester.notify_for, "movies");
+  assert.equal(editor._permissions.tvs.viewer.notify_for, "episodes");
+  choose("member", "viewer");
+  choose("notify_phone", "");
+  await editor._loadPermissions(true);
+  assert.deepEqual(editor._permissions.tvs.viewer, {jellyfin_profile: "c".repeat(32)});
+  assert.deepEqual(editor._permissions.sharedPhones, []);
+  choose("member", "requester");
+  choose("jellyfin_profile", "d".repeat(32));
+  assert.doesNotMatch(markup(), /data-household-tv="notify_for"/);
+  grant("requester", false);
+  await editor._loadPermissions(true);
+  assert.equal(editor._permissions.tvs.requester, undefined);
+  assert.deepEqual(editor._config, original);
+});
+
 test("Household TVs keeps per-person settings outside YAML and supports Samsung sources or an automation", async () => {
   const hass = createDemoHass();
   const editor = AkurrCard.getConfigElement();
@@ -3167,6 +3215,7 @@ test("permission controls fit phones and desktops with long account names", asyn
   editor._change({target: {dataset: {householdTv: "device_id"}, value: "demo-tv"}});
   editor._change({target: {dataset: {householdTv: "jellyfin_profile"}, value: "c".repeat(32)}});
   editor._change({target: {dataset: {householdTv: "tv_entity"}, value: "media_player.demo_tv"}});
+  editor._change({target: {dataset: {householdTv: "notify_phone"}, value: "mobile_app_shared_tablet"}});
   const markup = editor.shadowRoot.innerHTML.match(/<style>[\s\S]*?<\/style>/)[0] + editor._renderPermissions();
   const page = `<!doctype html><meta charset="utf-8"><div id="host"></div><script>
     const host = document.getElementById("host"), root = host.attachShadow({mode: "open"});
@@ -3175,7 +3224,9 @@ test("permission controls fit phones and desktops with long account names", asyn
       host.style.width = width + "px";
       const inputs = [...root.querySelectorAll("input")];
       const selects = [...root.querySelectorAll("select[data-household-tv]")];
-      return selects.length === 5 && selects.every(el => el.offsetHeight >= 44) &&
+      return selects.length === 7 && selects.every(el => el.offsetHeight >= 44) &&
+        root.querySelector('[data-household-tv="notify_phone"]').value === "mobile_app_shared_tablet" &&
+        root.querySelector('[data-household-tv="notify_for"]').value === "both" &&
         inputs.length === 6 && inputs.every(el => el.closest("label").offsetHeight >= 44) &&
         !root.querySelector('[data-permissions="save"]').disabled &&
         [...root.querySelectorAll("details,fieldset,.visibility-users,.category-controls,label")].every(el =>

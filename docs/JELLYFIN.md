@@ -31,8 +31,10 @@ Suppose Alex can open only `Filmai Lietuviski` and `Serialai Lietuviskai` in Jel
 
 These limits apply to the **Jellyfin** tab and personal progress. Other services have their own data. A movie may still appear in Seerr search, Radarr or a download list.
 
+🔔 Under **Phone notifications**, choose Alex's phone and the types of [personal alerts](SETTINGS.md#phone-notifications) to send. These follow Alex's Jellyfin access and work without a TV.
+
 > [!IMPORTANT]
-> Choosing **Shared library · all titles** clears the profile and TV link and opens the full shared catalogue. To stop sharing entirely, untick **Jellyfin library** and save. To remove only the remote, select **No TV access** and save.
+> Choosing **Shared library · all titles** clears the profile, TV and personal alerts and opens the full shared catalogue. To stop sharing entirely, untick **Jellyfin library** and save. To remove only the remote, select **No TV access** and save.
 
 **Profile linked** means the person has a profile without a TV. **TV assigned** means they have both. Repeat the steps for each household member. You can add their TV later.
 

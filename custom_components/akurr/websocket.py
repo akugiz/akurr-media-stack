@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from uuid import uuid4
 
 try:
     import probatio as vol
@@ -17,6 +18,7 @@ from . import feed, jellyfin_library, manager, playback, tv_playback
 from .api import MediaError
 from .const import DOMAIN, JELLYFIN_POSTER_URL, MAX_SEERR_EXPLORE_TITLES, TORRENT_HASH_PATTERN, VIEWER_FIELDS
 from .models import media_result
+from .notifications import LIBRARY_ALERTS, NOTIFY_PHONES, personal_phones, phone_services
 
 
 def permissions(coordinator, user):
@@ -114,7 +116,7 @@ def ws_entries(hass, connection, msg):
                                       for c in hass.data.get(DOMAIN, {}).values()])
 
 
-def _update_permissions(data, accounts, changes, tv_changes=()):
+def _update_permissions(data, accounts, changes, tv_changes=(), phones=()):
     """Apply only the permissions changed by this editor to the latest entry."""
     connections = dict(data["connections"])
     updated = {**data, "connections": connections}
@@ -151,15 +153,29 @@ def _update_permissions(data, accounts, changes, tv_changes=()):
         profile = jellyfin_library.item_id(change.get("jellyfin_profile"))
         if not profile or profile == "0" * 32:
             raise MediaError("Select a Jellyfin profile.")
-        if not change.get("device_id") and set(change) != {"user_id", "jellyfin_profile"}:
+        if not change.get("device_id") and set(change) - {"user_id", "jellyfin_profile", "notify_phone", "notify_for"}:
             raise MediaError("Select a Jellyfin device to enable TV controls.")
         if change.get("app_source") and (not change.get("tv_entity") or change.get("wake_automation")):
             raise MediaError("Select a TV with an app source or choose a launch automation.")
-        assignments[uid] = {key: value for key, value in change.items() if key != "user_id"}
+        assignment = {key: value for key, value in change.items() if key != "user_id"}
+        if "notify_phone" in change or "notify_for" in change:
+            phone = change.get("notify_phone")
+            previous = assignments.get(uid, {})
+            if not phone_services([phone]) or change.get("notify_for") not in LIBRARY_ALERTS:
+                raise MediaError("Choose a phone and the alerts to send.")
+            if phone not in phones and phone != previous.get("notify_phone"):
+                raise MediaError("That phone is unavailable. Reload permissions and choose a Companion App phone.")
+            # A new subscription always starts quietly, even after an immediate unlink and relink.
+            same = all(change[key] == previous.get(key) for key in ("jellyfin_profile", "notify_phone", "notify_for"))
+            assignment["notify_key"] = (same and previous.get("notify_key")) or uuid4().hex
+        assignments[uid] = assignment
     # Revoking library access also revokes the TV. Re-enabling browsing alone
     # must never silently restore permission to start a TV or read watch history.
     if assignments or "tv_assignments" in data:
         updated["tv_assignments"] = {uid: tv for uid, tv in assignments.items() if uid in viewers}
+        assigned = [tv["notify_phone"] for tv in updated["tv_assignments"].values() if tv.get("notify_phone")]
+        if len(assigned) != len(set(assigned)):
+            raise MediaError("That phone already gets alerts for someone else. Choose another phone.")
     return updated
 
 
@@ -175,6 +191,8 @@ def _update_permissions(data, accounts, changes, tv_changes=()):
         vol.Required("user_id"): str,
         vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
         vol.Optional("jellyfin_profile"): vol.Match(r"^[a-f0-9]{32}$"),
+        vol.Optional("notify_phone"): vol.Match(r"^mobile_app_[a-z0-9_]+$"),
+        vol.Optional("notify_for"): vol.In(tuple(LIBRARY_ALERTS)),
         vol.Optional("tv_entity"): vol.Match(r"^media_player\.[a-z0-9_]+$"),
         vol.Optional("app_source"): vol.All(str, vol.Length(min=1, max=200)),
         vol.Optional("wake_automation"): vol.Match(r"^automation\.[a-z0-9_]+$"),
@@ -198,10 +216,18 @@ async def ws_permissions(hass, connection, msg):
             raise MediaError("Select an Akurr connection as an administrator.")
         coordinator = hub(hass, msg)
         entry = coordinator.entry
+        phones = phone_services(hass.services.async_services().get("notify", {})) if "jellyfin" in entry.data["connections"] else []
+        shared = phone_services(entry.options.get(NOTIFY_PHONES))
         if msg.get("changes") or msg.get("tv_changes"):
-            data = _update_permissions(entry.data, accounts, msg.get("changes", ()), msg.get("tv_changes", ()))
+            data = _update_permissions(entry.data, accounts, msg.get("changes", ()), msg.get("tv_changes", ()), phones)
             if data != entry.data:
-                hass.config_entries.async_update_entry(entry, data=data)
+                # Move a phone out of shared alerts atomically. Unlinking it later must leave it off.
+                reserved = personal_phones(data)
+                updates = {}
+                if reserved.intersection(shared):
+                    shared = [phone for phone in shared if phone not in reserved]
+                    updates["options"] = {**entry.options, NOTIFY_PHONES: shared}
+                hass.config_entries.async_update_entry(entry, data=data, **updates)
                 coordinator.async_update_listeners()
 
         checks = {
@@ -209,9 +235,11 @@ async def ws_permissions(hass, connection, msg):
             "jellyfin": jellyfin_library.can_view_library,
             "jellystat": _playback_enabled,
         }
-        assignments = {uid: tv for uid, tv in entry.data.get("tv_assignments", {}).items() if uid in accounts}
+        assignments = {uid: {k: v for k, v in tv.items() if k != "notify_key"}
+                       for uid, tv in entry.data.get("tv_assignments", {}).items() if uid in accounts}
         connection.send_result(msg["id"], {
             "accounts": [{"id": u.id, "name": u.name or u.id} for u in accounts.values()],
+            **({"phones": phones, "shared_phones": shared} if "jellyfin" in entry.data["connections"] else {}),
             **({"tv_assignments": assignments} if assignments else {}),
             "access": {
                 service: [u.id for u in accounts.values() if check(coordinator, u)]

@@ -27,5 +27,6 @@ These are checks for the next installation, not claims that live testing has alr
    - On a paired TV, tap the power icon beside **Stop**. Check the TV name and cancel. Playback should continue. Try again on the simulated TV and confirm. Only that TV should turn off. A volume device alone should never enable the power button.
 10. Temporarily stop one test service. Check the offline/stale indicator and that other pages still work; restart the service and verify recovery.
 11. Restart Home Assistant and hard-refresh the browser once. Confirm card resource registration and reconnect behavior.
+12. With test accounts and phones, link two Jellyfin profiles with different library access. Assign personal alerts to each under **Permissions → Household TVs & profiles**. Verify the first scan is silent. Add a movie to one library and an episode to the other. Check the phone, title and episode number. Repeat with the dashboard closed, then restart and check for duplicates. Remove library access and confirm the phone stays off, including for shared imports.
 
 Record your HA version, qBittorrent version, manager versions and any error text. Remove addresses, keys and private tracker URLs from any logs or screenshots you share.

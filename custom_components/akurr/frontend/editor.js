@@ -1,8 +1,8 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.64";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.64";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.64";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.64";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.64";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.65";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.65";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.65";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.65";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.65";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
@@ -179,7 +179,7 @@ function defaultSelect(config, key, label, values = []) {
 function tvSelect(config, key, label, placeholder, options = [], household = false) {
   const saved = config[key] || "";
   return `<label class="field">${label}<select ${household ? "data-household-tv" : "data-key"}="${key}">
-    <option value="">${placeholder}</option>
+    ${placeholder == null ? "" : `<option value="">${placeholder}</option>`}
     ${options.map(({id, name}) => `<option value="${esc(id)}" ${id === saved ? "selected" : ""}>${esc(name)}</option>`).join("")}
     ${saved && !options.some(option => option.id === saved) ? `<option value="${esc(saved)}" selected>${esc(saved)} (saved)</option>` : ""}
   </select></label>`;
@@ -314,6 +314,8 @@ class AkurrEditor extends HTMLElement {
       state.accounts = result.accounts.slice().sort((a, b) => a.name.localeCompare(b.name));
       state.access = result.access;
       state.tvs = result.tv_assignments || {};
+      state.phones = result.phones;
+      state.sharedPhones = result.shared_phones || [];
       state.tvChanges.clear();
       state.changes.clear();
       state.saved = save;
@@ -368,13 +370,39 @@ class AkurrEditor extends HTMLElement {
     return state.changes.get(`jellyfin/${id}`)?.allowed ?? state.access.jellyfin.includes(id);
   }
 
+  _renderPhoneAlerts(state, tv, assigned) {
+    if (!Array.isArray(state.phones)) return "";
+    if (!tv.jellyfin_profile) return "<p>Choose a personal Jellyfin profile to set up phone notifications.</p>";
+    const taken = new Set(state.accounts.filter(({id}) => id !== state.member && this._libraryAllowed(state, id))
+      .map(({id}) => assigned(id).notify_phone));
+    const phones = state.phones.filter(id => !taken.has(id)).map(id => ({
+      id, name: id.replace(/^mobile_app_/, "").replaceAll("_", " ").replace(/\b\w/g, char => char.toUpperCase())
+        + (state.sharedPhones.includes(id) ? " · shared alerts" : ""),
+    }));
+    const phone = tv.notify_phone;
+    return `<fieldset><legend>Phone notifications</legend>
+      ${tvSelect(tv, "notify_phone", "Send to", "Off", phones, true)}
+      ${phone ? tvSelect(tv, "notify_for", "Send alerts for", null, [
+        {id: "both", name: "Movies and TV episodes"}, {id: "movies", name: "Movies only"},
+        {id: "episodes", name: "TV episodes only"},
+      ], true) : ""}
+      ${phone && state.sharedPhones.includes(phone) ?
+        "<p role=\"alert\">Saving will turn off shared Radarr and Sonarr alerts for this phone.</p>" : ""}
+      ${phone && !state.phones.includes(phone) ? "<p role=\"alert\">This saved phone is unavailable.</p>" : ""}
+      <p>${phone ? "Only new titles this profile can see. The TV can be off." :
+        "Choose this person’s phone. Each phone can receive alerts for one profile."}</p>
+      ${!phones.length ? "<p>Missing a phone? Connect the Home Assistant Companion App, allow notifications and reload permissions.</p>" : ""}
+    </fieldset>`;
+  }
+
   _renderHouseholdTvs(state) {
     const {member, accounts, tvChanges} = state;
     const assigned = id => tvChanges.get(id) || state.tvs[id] || {};
     const members = accounts.map(({id, name}) => {
       const settings = assigned(id);
       if (!this._libraryAllowed(state, id) || !settings.jellyfin_profile) return {id, name};
-      return {id, name: `${name} · ${settings.device_id ? "TV assigned" : "Profile linked"}`};
+      const alerts = settings.notify_phone ? " · Alerts on" : "";
+      return {id, name: `${name} · ${settings.device_id ? "TV assigned" : "Profile linked"}${alerts}`};
     });
     const enabled = member && this._libraryAllowed(state, member);
     const tv = assigned(member);
@@ -396,12 +424,13 @@ class AkurrEditor extends HTMLElement {
     return `<fieldset ${state.busy ? "disabled" : ""}><legend>Household TVs &amp; profiles</legend>
       <p>Link a Home Assistant user to their Jellyfin libraries and Continue Watching. A TV is optional.</p>
       ${tvSelect(state, "member", "Home Assistant user", "Choose a person", members, true)}
-      ${member && !enabled ? "<p>Enable Jellyfin library above for this person first. Removing library access also removes their profile and TV.</p>" : ""}
+      ${member && !enabled ? "<p>Enable Jellyfin library above for this person first. Removing library access also removes their profile, TV and personal alerts.</p>" : ""}
       ${enabled ? `${tvSelect(tv, "jellyfin_profile", "Jellyfin profile", "Shared library · all titles", profiles, true)}
         ${this._jellyfinProfilesError ? `<p role="alert">${esc(this._jellyfinProfilesError)}</p>` : ""}
         ${tv.jellyfin_profile ? `<p>Profile ID <code>${esc(tv.jellyfin_profile)}</code></p>` :
           '<p>Without a linked profile, this person can browse the entire shared Jellyfin library.</p>'}
         <button type="button" class="tv-refresh" data-tv-refresh ${this._tvLoading ? "disabled" : ""}>${this._tvLoading ? "Refreshing…" : "Refresh profiles and devices"}</button>
+        ${this._renderPhoneAlerts(state, tv, assigned)}
         ${tvSelect(tv, "device_id", "Jellyfin device (optional)", "No TV access", devices, true)}
         ${this._tvError ? `<p role="alert">${esc(this._tvError)}</p>` : ""}
         ${tv.device_id ? `
@@ -428,10 +457,25 @@ class AkurrEditor extends HTMLElement {
       let tv = {...(state.tvChanges.get(id) || saved)};
       if (field === "device_id") {
         if (value !== tv.device_id) {
-          tv = tv.jellyfin_profile ? {jellyfin_profile: tv.jellyfin_profile} : {};
+          for (const key of ["device_id", "tv_entity", "app_source", "wake_automation"]) delete tv[key];
           if (value) tv.device_id = value;
         }
+      } else if (field === "notify_phone" && tv.jellyfin_profile) {
+        if (value) {
+          if (!state.phones?.includes(value)) return;
+          tv.notify_phone = value;
+          tv.notify_for ||= "both";
+        } else {
+          delete tv.notify_phone;
+          delete tv.notify_for;
+        }
+      } else if (field === "notify_for" && tv.notify_phone && ["both", "movies", "episodes"].includes(value)) {
+        tv.notify_for = value;
       } else if (field === "jellyfin_profile" || field === "tv_entity") {
+        if (field === "jellyfin_profile" && value !== tv.jellyfin_profile) {
+          delete tv.notify_phone;
+          delete tv.notify_for;
+        }
         if (field === "jellyfin_profile" && !value) tv = {};
         if (value) tv[field] = value;
         else delete tv[field];

@@ -177,6 +177,8 @@ export function createDemoHass(){
   const subscribers=new Set();
   const access = {seerr: ["requester"], jellyfin: [], jellystat: []};
   const hasAccess = service => role === "admin" || access[service].includes(role);
+  const phones = ["mobile_app_alex_phone", "mobile_app_guest_phone", "mobile_app_shared_tablet"];
+  const sharedPhones = new Set(["mobile_app_shared_tablet"]);
   const tvAssignments = {};
   const assignedTv = () => hasAccess("jellyfin") && tvAssignments[role];
   const canViewPlayback = () => hasAccess("jellystat") && (role === "admin" || Boolean(assignedTv()));
@@ -313,18 +315,32 @@ export function createDemoHass(){
       if (message.type === "akurr/permissions") {
         if (role !== "admin" || message.entry_id !== "akurr-demo") throw new Error("Administrator access required.");
         const selectable = accounts.filter(user => user.is_active && !user.is_admin);
+        const nextAccess = structuredClone(access);
+        const nextTvs = structuredClone(tvAssignments);
         for (const {service, user_id, allowed} of message.changes || []) {
           if (!Object.hasOwn(access, service) || !selectable.some(user => user.id === user_id)) throw new Error("Choose an active user.");
-          access[service] = access[service].filter(id => id !== user_id);
-          if (allowed) access[service].push(user_id);
-          else if (service === "jellyfin") delete tvAssignments[user_id];
+          nextAccess[service] = nextAccess[service].filter(id => id !== user_id);
+          if (allowed) nextAccess[service].push(user_id);
+          else if (service === "jellyfin") delete nextTvs[user_id];
         }
         for (const {user_id, ...tv} of message.tv_changes || []) {
-          if (tv.jellyfin_profile && access.jellyfin.includes(user_id)) tvAssignments[user_id] = tv;
-          else delete tvAssignments[user_id];
+          if (tv.notify_phone && (!tv.jellyfin_profile || !nextAccess.jellyfin.includes(user_id) ||
+              !phones.includes(tv.notify_phone) || !["both", "movies", "episodes"].includes(tv.notify_for))) {
+            throw new Error("Select a Jellyfin profile, a sample phone and an alert type.");
+          }
+          if (tv.jellyfin_profile && nextAccess.jellyfin.includes(user_id)) nextTvs[user_id] = tv;
+          else delete nextTvs[user_id];
         }
-        if (message.changes || message.tv_changes) update();
-        return structuredClone({accounts: selectable, access, tv_assignments: tvAssignments});
+        const used = Object.values(nextTvs).map(tv => tv.notify_phone).filter(Boolean);
+        if (new Set(used).size !== used.length) throw new Error("That phone already gets alerts for someone else.");
+        if (message.changes || message.tv_changes) {
+          Object.assign(access, nextAccess);
+          for (const key of Object.keys(tvAssignments)) delete tvAssignments[key];
+          Object.assign(tvAssignments, nextTvs);
+          for (const phone of used) sharedPhones.delete(phone);
+          update();
+        }
+        return structuredClone({accounts: selectable, access, tv_assignments: tvAssignments, phones, shared_phones: [...sharedPhones]});
       }
       if(message.type==="akurr/data"){
         if (message.kind === "tv_playback_status") {

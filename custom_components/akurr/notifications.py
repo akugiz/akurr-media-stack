@@ -1,4 +1,4 @@
-"""Send phone alerts when Radarr or Sonarr makes media available."""
+"""Shared import alerts and opt-in alerts from individual Jellyfin libraries."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from homeassistant.exceptions import HomeAssistantError
 
+from . import jellyfin_library
 from .api import MediaError
 from .const import DOMAIN
 from .models import poster_url
@@ -20,6 +21,7 @@ NOTIFY_PHONES = "notify_phones"
 NOTIFY_MOVIES = "notify_movies"
 NOTIFY_EPISODES = "notify_episodes"
 NOTIFY_STARTED = "notify_started"
+LIBRARY_ALERTS = {"both": ("Movie", "Episode"), "movies": ("Movie",), "episodes": ("Episode",)}
 NOTIFICATION_INTERVAL = timedelta(minutes=1)
 _HISTORY_OVERLAP = 120
 _MISSING_INTERVAL = 180
@@ -32,6 +34,11 @@ def phone_services(values):
     return sorted({
         value for value in values if isinstance(value, str) and re.fullmatch(r"mobile_app_[a-z0-9_]+", value)
     }) if isinstance(values, (list, tuple, dict)) else []
+
+
+def personal_phones(data):
+    """Reserve each linked phone even while its profile or device is offline."""
+    return set(phone_services([tv.get("notify_phone") for tv in data.get("tv_assignments", {}).values()]))
 
 
 def storage_key(entry_id):
@@ -157,7 +164,7 @@ async def _read_missing(coordinator, service, previously_missing):
 
 
 def _phone_notice(service, titles, phones, now):
-    singular, plural = ("Movie", "movies") if service == "radarr" else ("TV episode", "TV episodes")
+    singular, plural = ("Movie", "movies") if service in ("radarr", "Movie") else ("TV episode", "TV episodes")
     items = sorted(titles.values(), key=lambda item: item["label"].casefold())
     count = len(items)
     title = f"{singular} ready" if count == 1 else f"{count} {plural} ready"
@@ -185,8 +192,10 @@ class ImportNotifications:
         self._lock = asyncio.Lock()
 
     def _settings(self):
-        options = self._coordinator.entry.options
-        phones = phone_services(options.get(NOTIFY_PHONES))
+        entry = self._coordinator.entry
+        options = entry.options
+        reserved = personal_phones(entry.data)
+        phones = [p for p in phone_services(options.get(NOTIFY_PHONES)) if p not in reserved]
         if not phones:
             return None
         sources = {
@@ -236,6 +245,13 @@ class ImportNotifications:
             if self._state is None:
                 self._state = await self._store.async_load() or {}
             state = self._state
+            previous = state.get("settings", {})
+            if (previous != settings and {**previous, "phones": settings["phones"]} == settings
+                    and set(settings["phones"]) < set(previous["phones"])):
+                # Moving one phone to a profile must not reset other phones' queues.
+                pending = [{**job, "phones": [p for p in job["phones"] if p in settings["phones"]]}
+                           for job in state["pending"]]
+                state = {**state, "settings": settings, "pending": [job for job in pending if job["phones"]]}
             if state.get("settings") != settings:
                 # Changing servers starts a fresh observation period for those connections.
                 started = _timestamp(settings["started"]) or timestamp
@@ -286,3 +302,107 @@ class ImportNotifications:
             updated = {**state, "pending": remaining}
             await self._store.async_save(updated)
             self._state = updated
+
+
+def _personal_title(kind, item):
+    if kind == "Movie":
+        return _ready_movie(item)
+    return _ready_episode({
+        "title": item["title"] if item["series"] else "",
+        "seasonNumber": item["season_number"], "episodeNumber": item["episode_number"],
+    }, {"title": item["series"] or item["title"]})
+
+
+class LibraryNotifications:
+    """Track visible Jellyfin IDs separately from the household's import history."""
+
+    def __init__(self, hass, coordinator, store):
+        self._hass = hass
+        self._coordinator = coordinator
+        self._store = store
+        self._state = None
+        self._lock = asyncio.Lock()
+        self._checked = {}
+
+    def _subscriptions(self):
+        data = self._coordinator.entry.data
+        return {uid: tv for uid, tv in data.get("tv_assignments", {}).items()
+                if tv.get("notify_key") and phone_services([tv.get("notify_phone")])
+                and tv.get("notify_for") in LIBRARY_ALERTS and jellyfin_library.item_id(tv.get("jellyfin_profile"))}
+
+    async def _allowed(self, uid, subscription):
+        user = await self._hass.auth.async_get_user(uid)
+        return (jellyfin_library.can_view_library(self._coordinator, user) and not user.is_admin
+                and not user.system_generated and self._subscriptions().get(uid) == subscription)
+
+    async def async_poll(self, now):
+        if self._lock.locked():
+            return
+        async with self._lock:
+            subscriptions = self._subscriptions()
+            if self._state is None:
+                self._state = await self._store.async_load() or {}
+            keys = {tv["notify_key"] for tv in subscriptions.values()}
+            state = {key: value for key, value in self._state.items() if key in keys}
+            self._checked = {key: value for key, value in self._checked.items() if key in keys}
+            if subscriptions:
+                client = self._coordinator.client("jellyfin")
+                try:
+                    profiles = {row["id"] for row in await client.resume_users()}
+                except (MediaError, ValueError, TypeError, KeyError):
+                    _LOGGER.debug("Could not verify Jellyfin profiles for personal notifications")
+                    return
+                for uid, tv in subscriptions.items():
+                    key = tv["notify_key"]
+                    if tv["jellyfin_profile"] not in profiles or not await self._allowed(uid, tv):
+                        state.pop(key, None)
+                        self._checked.pop(key, None)
+                        continue
+                    try:
+                        state[key] = await self._check(client, uid, tv, state.get(key), now.timestamp())
+                    except (MediaError, ValueError, TypeError, KeyError):
+                        _LOGGER.debug("Could not check a personal Jellyfin library")
+            # An admin may have unlinked a phone while Jellyfin was responding.
+            keys = {tv["notify_key"] for tv in self._subscriptions().values()}
+            state = {key: value for key, value in state.items() if key in keys}
+            if state != self._state:
+                await self._store.async_save(state)
+                self._state = state
+
+    async def _check(self, client, uid, tv, previous, now):
+        kinds = LIBRARY_ALERTS[tv["notify_for"]]
+        phone = tv["notify_phone"]
+        token = tv["notify_key"]
+        # Narrow each poll in memory, checkpoint on delivery or once an hour when idle.
+        since = _iso_time(self._checked.get(token, previous["checked"]) - _HISTORY_OVERLAP) if previous else None
+        updates = await client.library_updates(tv["jellyfin_profile"], kinds, since)
+        # Seed the full set once. Later metadata edits to old files are not new arrivals.
+        # Keep IDs only. Failed deliveries must read current visibility again on retry.
+        if not previous:
+            return {"checked": now, "seen": sorted(key for kind in kinds for key in updates[kind])}
+        seen = set(previous["seen"])
+        retry = False
+        for kind in kinds:
+            fresh = {key: _personal_title(kind, row) for key, row in updates[kind].items() if key not in seen}
+            if not fresh:
+                continue
+            if not await self._allowed(uid, tv):
+                return previous
+            if not self._hass.services.has_service("notify", phone):
+                retry = True
+                continue
+            notice = _phone_notice(kind, fresh, [phone], now)
+            try:
+                await self._hass.services.async_call("notify", phone, {
+                    "title": notice["title"], "message": notice["message"], "data": {"tag": notice["tag"]},
+                }, blocking=True)
+            except HomeAssistantError:
+                _LOGGER.debug("Could not deliver a personal library notification")
+                retry = True
+            else:
+                seen.update(fresh)
+        if not retry:
+            self._checked[token] = now
+        if len(seen) == len(previous["seen"]) and (retry or now - previous["checked"] < 3600):
+            return previous
+        return {"checked": previous["checked"] if retry else now, "seen": sorted(seen)}

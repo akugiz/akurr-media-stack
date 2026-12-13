@@ -105,8 +105,8 @@
   "options": {
     "step": {
       "init": {
-        "title": "Phone notifications",
-        "description": "Choose the Home Assistant Companion App devices that should receive alerts when a movie or episode is ready. Clear the device list to turn off alerts.",
+        "title": "Shared phone notifications",
+        "description": "These phones get all selected Radarr and Sonarr alerts, including titles outside their Jellyfin libraries. For personal alerts, edit the Akurr card and open Permissions → Household TVs & profiles.",
         "data": {
           "notify_phones": "Phones",
           "notify_movies": "Movies ready (Radarr)",
@@ -115,7 +115,8 @@
       }
     },
     "abort": {
-      "no_media_managers": "Connect Radarr or Sonarr to use phone notifications.",
+      "no_media_managers": "Shared alerts need Radarr or Sonarr. For personal Jellyfin alerts, edit the card and open Permissions → Household TVs & profiles.",
+      "all_phones_personal": "All connected phones already have personal alerts. Manage them in the card under Permissions → Household TVs & profiles.",
       "no_companion_phones": "Connect a phone with the Home Assistant Companion App and enable notifications on the phone."
     }
   }

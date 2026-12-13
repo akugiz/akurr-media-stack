@@ -7,8 +7,8 @@
 | Place | What it changes |
 | --- | --- |
 | **Settings → Devices & services → Akurr → ⋮ → Reconfigure** | Name, services, addresses, sign-in details and download refresh interval for one connection. |
-| **Settings → Devices & services → Akurr → Configure** | Phones and ready alerts for that connection. |
-| **Edit card → Permissions** | Access, profiles and TVs for members on every card using the selected connection. |
+| **Settings → Devices & services → Akurr → Configure** | Shared alerts from Radarr and Sonarr. |
+| **Edit card → Permissions** | Access, profiles, personal phone alerts and TVs on every card using this connection. |
 | **Edit card** elsewhere | The layout, defaults and administrator's TV on this card. |
 
 If you have two media servers, you can add another Akurr integration entry. Give each a clear name and pick the right one under **General** on each card. Each entry connects to one instance of each service.
@@ -29,18 +29,35 @@ Open the dashboard editor, find Akurr and select **Edit**. Save the card after m
 
 ## Phone notifications
 
-Use this if you want a message when a movie or episode is ready, even with the dashboard closed.
+First, sign in to the **Home Assistant Companion App** on the phone and allow notifications. Alerts work with the dashboard closed.
+
+### 🔔 Personal alerts from Jellyfin
+
+Use this when people have different libraries. If Alex can only see Lithuanian movies and shows in Jellyfin, Alex's phone only gets alerts for those libraries.
+
+1. As an admin, open **Edit card → Permissions**. Tick the person under **Jellyfin library**.
+2. Open **Household TVs & profiles**. Choose their Home Assistant user and [their Jellyfin profile](JELLYFIN.md#link-a-household-member).
+3. Under **Phone notifications → Send to**, choose their phone. Check the name carefully. Titles can appear on the lock screen.
+4. Pick **Movies only**, **TV episodes only** or **Movies and TV episodes**.
+5. Tap **Save permissions**. Repeat for each person. The TV can be off or unassigned.
+
+The first check is quiet. After that, Akurr checks Jellyfin about once a minute. It groups new movies or episodes in a text alert. It waits until Jellyfin can show the title to that person. A new show triggers an alert when an episode arrives.
+
+Each phone can belong to one member per Akurr connection. Saving a personal phone removes it from that connection's shared alerts. To stop personal alerts, choose **Off** and save. Shared alerts stay off. If you change profiles, choose the phone again.
+
+**Phone missing?** Check that it can receive other Home Assistant alerts. Check whether another member already uses it. Save any changes, then tap **Reload** in Permissions.
+
+### 📢 Shared alerts from Radarr and Sonarr
+
+These phones get **all selected imports**, even titles outside their Jellyfin libraries. Use this for a household phone or an admin.
 
 1. Connect **Radarr** for movies or **Sonarr** for episodes.
-2. Connect the phone to Home Assistant with the Companion App. Allow notifications on the phone.
-3. Open **Settings → Devices & services → Akurr → Configure**.
-4. Choose the **Phones**. Tick **Movies ready (Radarr)**, **Episodes ready (Sonarr)** or both. Save.
+2. Open **Settings → Devices & services → Akurr → Configure**.
+3. Choose the **Phones**. Tick **Movies ready (Radarr)**, **Episodes ready (Sonarr)** or both. Save.
 
-All selected phones get the chosen types of alert. Choose recipients carefully because the message can show a title and cover. Clear the phone list to switch alerts off.
+Akurr checks successful imports about once a minute. It also checks for missing files that appear during a later scan. Expand an alert to see artwork when available. Clear the phone list to stop shared alerts.
 
-Akurr checks successful imports about once a minute. It also checks for files that were missing and appear during a later library scan. Several items can arrive in one message. Expand the notification to see artwork when available.
-
-**No alert yet?** Check that the phone can receive other Home Assistant notifications. Then check whether Radarr or Sonarr imported the file. A finished transfer can still be [waiting to import](DOWNLOADS.md#the-download-is-finished-but-i-cannot-watch-it).
+**No alert yet?** For personal alerts, open Jellyfin as that person and check the title is there. For shared alerts, check whether Radarr or Sonarr imported the file. A finished transfer can still be [waiting to import](DOWNLOADS.md#the-download-is-finished-but-i-cannot-watch-it).
 
 ## Update Akurr
 
@@ -140,7 +157,7 @@ tv_root_folder: /data/media/tv
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.64
+    - url: /akurr/akurr-card.js?v=0.1.65
       type: module
 ```
 

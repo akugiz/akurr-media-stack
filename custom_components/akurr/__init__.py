@@ -17,7 +17,10 @@ from homeassistant.helpers.storage import Store
 from .const import CARD_PATH, CARD_URL, DOMAIN
 from .coordinator import AkurrCoordinator
 from .jellyfin_posters import JellyfinPosterView
-from .notifications import ImportNotifications, NOTIFICATION_INTERVAL, NOTIFY_PHONES, phone_services, storage_key
+from .notifications import (
+    ImportNotifications, LibraryNotifications, NOTIFICATION_INTERVAL, NOTIFY_PHONES, personal_phones,
+    phone_services, storage_key,
+)
 from .websocket import register_commands
 
 _LOGGER = logging.getLogger(__name__)
@@ -55,7 +58,7 @@ async def async_setup_entry(hass, entry):
     await coordinator.async_config_entry_first_refresh()
     hass.data[DOMAIN][entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    if {"radarr", "sonarr"} & coordinator.clients.keys():
+    if {"radarr", "sonarr", "jellyfin"} & coordinator.clients.keys():
         _start_notifications(hass, entry, coordinator)
     return True
 
@@ -63,14 +66,17 @@ async def async_setup_entry(hass, entry):
 @callback
 def _start_notifications(hass, entry, coordinator):
     monitor = ImportNotifications(hass, coordinator, Store(hass, 1, storage_key(entry.entry_id)))
+    library = LibraryNotifications(hass, coordinator, Store(hass, 1, storage_key(entry.entry_id) + ".library"))
 
     @callback
-    def check(now):
+    def check(now, *, settings_changed=False):
         if phone_services(entry.options.get(NOTIFY_PHONES)):
             entry.async_create_background_task(hass, monitor.async_poll(now), "Akurr media notifications")
+        if "jellyfin" in coordinator.clients and (settings_changed or personal_phones(entry.data)):
+            entry.async_create_background_task(hass, library.async_poll(now), "Akurr personal library notifications")
 
     async def options_updated(_hass, _entry):
-        check(datetime.now(UTC))
+        check(datetime.now(UTC), settings_changed=True)
 
     entry.async_on_unload(async_track_time_interval(hass, check, NOTIFICATION_INTERVAL))
     entry.async_on_unload(entry.add_update_listener(options_updated))
@@ -85,3 +91,4 @@ async def async_unload_entry(hass, entry):
 
 async def async_remove_entry(hass, entry):
     await Store(hass, 1, storage_key(entry.entry_id)).async_remove()
+    await Store(hass, 1, storage_key(entry.entry_id) + ".library").async_remove()

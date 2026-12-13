@@ -137,9 +137,10 @@ Give each person their own Home Assistant login.
 1. As an admin, open **Edit card → Permissions**.
 2. Tick their name under **Jellyfin library**.
 3. Under **Household TVs & profiles**, choose their Home Assistant user and Jellyfin profile.
-4. Choose their TV or leave **No TV access**. Tap **Save permissions**.
+4. 🔔 Want [personal alerts](docs/SETTINGS.md#phone-notifications)? Choose their phone and pick movies, TV episodes or both.
+5. Choose their TV or leave **No TV access**. Tap **Save permissions**.
 
-Now **Continue Watching** shows where that person stopped, even without a TV.
+**Continue Watching** shows where that person stopped. Personal alerts only include new titles their Jellyfin profile can see. Both work without a TV.
 
 > [!IMPORTANT]
 > **Shared library · all titles** shows every Jellyfin title. To limit what someone sees in Jellyfin, link their own profile. Hiding a tab only changes the menu.
@@ -171,7 +172,7 @@ Now **Continue Watching** shows where that person stopped, even without a TV.
 | ⚙️ Choose a download folder | [Set the folder and quality](docs/REQUESTS.md#choose-quality-and-folder) |
 | 📁 Fix duplicate folders | [Check renamed folders](docs/DOWNLOADS.md#after-renaming-a-folder) |
 | ⏳ Fix a download stuck at 100% | [Check why it's missing from Jellyfin](docs/DOWNLOADS.md#the-download-is-finished-but-i-cannot-watch-it) |
-| 🔔 Get a phone alert | [Set up notifications](docs/SETTINGS.md#phone-notifications) |
+| 🔔 Get a phone alert | [Choose personal or shared alerts](docs/SETTINGS.md#phone-notifications) |
 | 🔄 Update Akurr | [Update with HACS](docs/SETTINGS.md#update-akurr) |
 
 Still stuck? [Report a problem](https://github.com/akugiz/akurr-media-stack/issues) with your Home Assistant version, Akurr version and error message. Hide private details first.
