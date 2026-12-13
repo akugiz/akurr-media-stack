@@ -19,11 +19,31 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity, DataUpda
 from . import jellyfin_library, tv_playback
 from .api import MediaError
 from .const import DOMAIN, NAME, PHONE_PLAYER_MODES
+from .phone_volume import VolumeButtons
 
 _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 1
 _TRANSPORT = Feature.PLAY | Feature.PAUSE | Feature.STOP
 _SOUND = Feature.VOLUME_SET | Feature.VOLUME_STEP | Feature.VOLUME_MUTE
+_SKIP_SECONDS = 10
+
+
+def _episode_buttons(target, row):
+    """Only change titles when the owner has explicitly chosen episode navigation."""
+    return target.get("phone_buttons") == "episodes" and row["kind"] == "Episode"
+
+
+def _volume_level(tv):
+    level = tv.attributes.get("volume_level")
+    return level if type(level) in (float, int) and 0 <= level <= 1 else None
+
+
+def _sound_features(tv):
+    features = _SOUND & tv.attributes.get("supported_features", 0)
+    # Android can send volume_up/down even when a TV only has an absolute slider.
+    if features & Feature.VOLUME_SET and _volume_level(tv) is not None:
+        features |= Feature.VOLUME_STEP
+    return features
 
 
 def _target(hub, user):
@@ -37,7 +57,8 @@ def _target(hub, user):
     if (tv.get("phone_player") not in PHONE_PLAYER_MODES or not tv.get("device_id")
             or not profile or profile == "0" * 32):
         return None
-    return {key: tv.get(key) for key in ("device_id", "jellyfin_profile", "tv_entity", "phone_player")}
+    fields = ("device_id", "jellyfin_profile", "tv_entity", "phone_player", "phone_buttons", "volume_phone")
+    return {key: tv.get(key) for key in fields}
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -120,11 +141,19 @@ class PhonePlayer(CoordinatorEntity, MediaPlayerEntity):
         self._attr_unique_id = unique_id
         self._attr_name = f"{hub.entry.title or NAME} – {owner.name or 'Household'} TV"
         self._attr_device_info = {"identifiers": {(DOMAIN, hub.entry.entry_id)}, "name": hub.entry.title}
+        self._buttons = None
         self._set_session(None)
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
+        self._buttons = VolumeButtons(self.hass, self._attr_unique_id, self.owner.id, self._volume_step)
         self._set_session(self._current())
+
+    async def async_will_remove_from_hass(self):
+        buttons, self._buttons = self._buttons, None
+        if buttons:
+            await buttons.async_close()
+        await super().async_will_remove_from_hass()
 
     def _current(self):
         pair = (self.coordinator.data or {}).get(self.owner.id)
@@ -150,15 +179,24 @@ class PhonePlayer(CoordinatorEntity, MediaPlayerEntity):
         self._attr_media_content_type = self._attr_media_title = self._attr_media_artist = None
         self._attr_media_position = self._attr_media_position_updated_at = self._attr_media_duration = None
         self._attr_media_image_hash = self._attr_volume_level = self._attr_is_volume_muted = None
+        if pair and (tv := self._sound(pair[0])):
+            self._attr_supported_features |= _sound_features(tv)
+            self._attr_volume_level = _volume_level(tv)
+            self._attr_is_volume_muted = tv.attributes.get("is_volume_muted")
+        if self._buttons:
+            self._buttons.update(pair if self._attr_supported_features & Feature.VOLUME_STEP else None)
         if not pair:
             return
         target, row = pair
         self._attr_state = MediaPlayerState.PAUSED if row["paused"] else MediaPlayerState.PLAYING
         self._attr_media_title = "TV playback"
         self._attr_media_content_type = MediaType.VIDEO
+        # Companion uses the artist as the second line of the Android player.
+        self._attr_media_artist = row.get("method") or "Jellyfin"
         if target["phone_player"] == "details":
             self._attr_media_title = row["title"]
-            self._attr_media_artist = row["episode"]
+            if row["episode"]:
+                self._attr_media_artist += f" · {row['episode']}"
             self._attr_media_content_type = MediaType.TVSHOW if row["kind"] == "Episode" else MediaType.MOVIE
             if row["poster_id"]:
                 self._attr_media_image_hash = sha256(row["poster_id"].encode()).hexdigest()[:16]
@@ -169,12 +207,9 @@ class PhonePlayer(CoordinatorEntity, MediaPlayerEntity):
             self._attr_media_position_updated_at = _position_time(row.get("checked_in"))
         if row["can_seek"]:
             self._attr_supported_features |= Feature.SEEK
-        if row.get("series_id"):
+        can_step = row.get("series_id") if _episode_buttons(target, row) else row["can_seek"]
+        if can_step:
             self._attr_supported_features |= Feature.NEXT_TRACK | Feature.PREVIOUS_TRACK
-        if tv := self._sound(target):
-            self._attr_supported_features |= _SOUND & tv.attributes.get("supported_features", 0)
-            self._attr_volume_level = tv.attributes.get("volume_level")
-            self._attr_is_volume_muted = tv.attributes.get("is_volume_muted")
 
     async def async_get_media_image(self):
         """Use HA's media proxy. Never attach a Jellyfin token or URL to an entity."""
@@ -194,9 +229,10 @@ class PhonePlayer(CoordinatorEntity, MediaPlayerEntity):
             return None, None
         return image, mime
 
-    async def _command(self, control, *, seconds=None, sound=None):
+    async def _command(self, control, *, seconds=None, sound=None, context=None):
         pair = self._session
-        context = self._context
+        if context is None:
+            context = self._context
         if not context or context.user_id != self.owner.id or not pair:
             raise HomeAssistantError("Only the assigned account can use this active TV player.")
         target, row = pair
@@ -214,14 +250,30 @@ class PhonePlayer(CoordinatorEntity, MediaPlayerEntity):
                                                    target["jellyfin_profile"], check)
                 feature, values = sound
                 tv = self._sound(target)
-                if not tv or not tv.attributes.get("supported_features", 0) & feature:
+                if not tv or not _sound_features(tv) & feature:
                     raise HomeAssistantError("This TV volume control is unavailable.")
+                if feature == Feature.VOLUME_STEP and not tv.attributes["supported_features"] & Feature.VOLUME_STEP:
+                    level = _volume_level(tv) + (0.01 if control == "volume_up" else -0.01)
+                    control, values = "volume_set", {"volume_level": min(1.0, max(0.0, round(level, 4)))}
                 await self.hass.services.async_call("media_player", control, {"entity_id": tv.entity_id, **values},
                                                     blocking=True, context=context)
             else:
+                # The two buttons beside Pause arrive as previous/next track.
+                # Use Jellyfin's live position rather than the last phone poll.
+                skip = None
+                if control in ("next", "previous"):
+                    if _episode_buttons(target, row):
+                        if not row.get("series_id"):
+                            raise HomeAssistantError("This episode has no series information.")
+                        control += "_episode"
+                    else:
+                        if not row["can_seek"]:
+                            raise HomeAssistantError("This stream does not support skipping.")
+                        control = "skip_forward" if control == "next" else "skip_back"
+                        skip = _SKIP_SECONDS
                 await tv_playback.control_playback(
                     client, target["device_id"], row["item_id"], row["id"], control,
-                    position_seconds=seconds, required_profile=target["jellyfin_profile"], check_access=check,
+                    position_seconds=seconds, skip_seconds=skip, required_profile=target["jellyfin_profile"], check_access=check,
                 )
         except MediaError as err:
             raise HomeAssistantError(str(err)) from err
@@ -242,21 +294,24 @@ class PhonePlayer(CoordinatorEntity, MediaPlayerEntity):
         await self._command("seek", seconds=round(position))
 
     async def async_media_next_track(self):
-        await self._command("next_episode")
+        await self._command("next")
 
     async def async_media_previous_track(self):
-        await self._command("previous_episode")
+        await self._command("previous")
 
     async def async_set_volume_level(self, volume):
         if not isfinite(volume) or not 0 <= volume <= 1:
             raise HomeAssistantError("Choose a valid volume.")
         await self._command("volume_set", sound=(Feature.VOLUME_SET, {"volume_level": volume}))
 
+    async def _volume_step(self, control, context=None):
+        await self._command(control, sound=(Feature.VOLUME_STEP, {}), context=context)
+
     async def async_volume_up(self):
-        await self._command("volume_up", sound=(Feature.VOLUME_STEP, {}))
+        await self._volume_step("volume_up")
 
     async def async_volume_down(self):
-        await self._command("volume_down", sound=(Feature.VOLUME_STEP, {}))
+        await self._volume_step("volume_down")
 
     async def async_mute_volume(self, mute):
         await self._command("volume_mute", sound=(Feature.VOLUME_MUTE, {"is_volume_muted": mute}))

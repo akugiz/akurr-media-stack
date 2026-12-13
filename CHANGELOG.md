@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.67
+
+- ⏮️ Use the buttons beside Pause on the Android player to jump **−10 s / +10 s**. For shows, you can still choose **Previous / next episode** in the card settings.
+- 🎬 The second line shows **Direct Play**, **Direct Stream** or **Transcoding** when Jellyfin reports it. Episode details stay hidden in **Controls only** mode.
+- 🔊 Pair your TV for volume control. For extra **Vol − / Vol +** buttons in a silent notification, choose your phone under [On-screen volume buttons](docs/JELLYFIN.md#android-media-controls). This starts off for everyone.
+
 ## 0.1.66
 
 - 📱 Control Jellyfin on your TV from the [Home Assistant Android app](docs/JELLYFIN.md#android-media-controls). Each person can add their own player. Supported phones also show controls on the lock screen.

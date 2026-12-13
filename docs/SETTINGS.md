@@ -157,7 +157,7 @@ tv_root_folder: /data/media/tv
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.66
+    - url: /akurr/akurr-card.js?v=0.1.67
       type: module
 ```
 

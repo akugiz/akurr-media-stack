@@ -16,9 +16,13 @@ from homeassistant.core import callback
 
 from . import feed, jellyfin_library, manager, playback, tv_playback
 from .api import MediaError
-from .const import DOMAIN, JELLYFIN_POSTER_URL, MAX_SEERR_EXPLORE_TITLES, PHONE_PLAYER_MODES, TORRENT_HASH_PATTERN, VIEWER_FIELDS
+from .const import (
+    DOMAIN, JELLYFIN_POSTER_URL, MAX_SEERR_EXPLORE_TITLES, PHONE_BUTTON_MODES, PHONE_PLAYER_MODES,
+    TORRENT_HASH_PATTERN, VIEWER_FIELDS,
+)
 from .models import media_result
 from .notifications import LIBRARY_ALERTS, NOTIFY_PHONES, personal_phones, phone_services
+from .phone_volume import android_phone_owners
 
 
 def permissions(coordinator, user):
@@ -116,7 +120,7 @@ def ws_entries(hass, connection, msg):
                                       for c in hass.data.get(DOMAIN, {}).values()])
 
 
-def _update_permissions(data, accounts, changes, tv_changes=(), phones=(), admin_id=None):
+def _update_permissions(data, accounts, changes, tv_changes=(), phones=(), admin_id=None, volume_phones=None):
     """Apply only the permissions changed by this editor to the latest entry."""
     connections = dict(data["connections"])
     updated = {**data, "connections": connections}
@@ -159,8 +163,17 @@ def _update_permissions(data, accounts, changes, tv_changes=(), phones=(), admin
             raise MediaError("Select a Jellyfin device to enable TV controls.")
         if (own or "phone_player" in change) and change.get("phone_player") not in PHONE_PLAYER_MODES:
             raise MediaError("Select a phone player display mode.")
+        if "phone_buttons" in change and (not change.get("phone_player") or change["phone_buttons"] not in PHONE_BUTTON_MODES):
+            raise MediaError("Choose TV show buttons for an enabled phone player.")
+        if "volume_phone" in change:
+            phone = change["volume_phone"]
+            if not change.get("phone_player") or not change.get("tv_entity"):
+                raise MediaError("Enable the phone player and pair a TV for volume first.")
+            if phone not in phones or (volume_phones or {}).get(phone) != uid:
+                raise MediaError("Choose an Android phone registered to this Home Assistant user.")
         if own:
-            if set(change) - {"user_id", "jellyfin_profile", "device_id", "tv_entity", "phone_player"}:
+            allowed = {"user_id", "jellyfin_profile", "device_id", "tv_entity", "phone_player", "phone_buttons", "volume_phone"}
+            if set(change) - allowed:
                 raise MediaError("Only your own phone player can be saved here.")
             admin_players[uid] = {key: value for key, value in change.items() if key != "user_id"}
             continue
@@ -205,6 +218,8 @@ def _update_permissions(data, accounts, changes, tv_changes=(), phones=(), admin
         vol.Optional("notify_phone"): vol.Match(r"^mobile_app_[a-z0-9_]+$"),
         vol.Optional("notify_for"): vol.In(tuple(LIBRARY_ALERTS)),
         vol.Optional("phone_player"): vol.In(PHONE_PLAYER_MODES),
+        vol.Optional("phone_buttons"): vol.In(PHONE_BUTTON_MODES),
+        vol.Optional("volume_phone"): vol.Match(r"^mobile_app_[a-z0-9_]+$"),
         vol.Optional("tv_entity"): vol.Match(r"^media_player\.[a-z0-9_]+$"),
         vol.Optional("app_source"): vol.All(str, vol.Length(min=1, max=200)),
         vol.Optional("wake_automation"): vol.Match(r"^automation\.[a-z0-9_]+$"),
@@ -229,9 +244,12 @@ async def ws_permissions(hass, connection, msg):
         coordinator = hub(hass, msg)
         entry = coordinator.entry
         phones = phone_services(hass.services.async_services().get("notify", {})) if "jellyfin" in entry.data["connections"] else []
+        volume_phones = {phone: uid for phone, uid in android_phone_owners(hass).items()
+                         if phone in phones and (uid in accounts or uid == admin.id)} if phones else {}
         shared = phone_services(entry.options.get(NOTIFY_PHONES))
         if msg.get("changes") or msg.get("tv_changes"):
-            data = _update_permissions(entry.data, accounts, msg.get("changes", ()), msg.get("tv_changes", ()), phones, admin.id)
+            data = _update_permissions(entry.data, accounts, msg.get("changes", ()), msg.get("tv_changes", ()),
+                                       phones, admin.id, volume_phones)
             if data != entry.data:
                 # Move a phone out of shared alerts atomically. Unlinking it later must leave it off.
                 reserved = personal_phones(data)
@@ -251,7 +269,8 @@ async def ws_permissions(hass, connection, msg):
                        for uid, tv in entry.data.get("tv_assignments", {}).items() if uid in accounts}
         connection.send_result(msg["id"], {
             "accounts": [{"id": u.id, "name": u.name or u.id} for u in accounts.values()],
-            **({"phones": phones, "shared_phones": shared, "own_player": entry.data.get("admin_players", {}).get(admin.id, {})}
+            **({"phones": phones, "volume_phones": volume_phones, "shared_phones": shared,
+                "own_player": entry.data.get("admin_players", {}).get(admin.id, {})}
                if "jellyfin" in entry.data["connections"] else {}),
             **({"tv_assignments": assignments} if assignments else {}),
             "access": {

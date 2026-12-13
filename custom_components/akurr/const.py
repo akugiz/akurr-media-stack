@@ -3,7 +3,8 @@
 DOMAIN = "akurr"
 NAME = "Akurr"
 PHONE_PLAYER_MODES = ("controls", "details")
-VERSION = "0.1.66"
+PHONE_BUTTON_MODES = ("skip", "episodes")
+VERSION = "0.1.67"
 TORRENT_HASH_PATTERN = r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\Z"
 MAX_SEERR_EXPLORE_TITLES = 480
 SERVICES = ("qbittorrent", "radarr", "sonarr", "seerr", "prowlarr", "jellystat", "jellyfin")

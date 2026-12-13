@@ -1,8 +1,8 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.66";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.66";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.66";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.66";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.66";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.67";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.67";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.67";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.67";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.67";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
@@ -318,6 +318,7 @@ class AkurrEditor extends HTMLElement {
       state.ownPlayer = result.own_player || {};
       state.ownDraft = state.ownPlayer.phone_player ? {...state.ownPlayer} : null;
       state.phones = result.phones;
+      state.volumePhones = result.volume_phones || {};
       state.sharedPhones = result.shared_phones || [];
       state.tvChanges.clear();
       state.changes.clear();
@@ -411,13 +412,28 @@ class AkurrEditor extends HTMLElement {
   _renderPhonePlayer(state, tv, name) {
     if (!state.selfId || !tv.jellyfin_profile || !tv.device_id) return "";
     const label = `${this._selectedEntry().title || "Akurr"} – ${name || "Household"} TV`;
+    const phones = Object.keys(state.volumePhones).filter(id => state.volumePhones[id] === state.member)
+      .map(id => ({id, name: id.replace(/^mobile_app_/, "").replaceAll("_", " ").replace(/\b\w/g, char => char.toUpperCase())}));
+    const missing = tv.volume_phone && !phones.some(item => item.id === tv.volume_phone);
     return `<fieldset><legend>Android media controls</legend>
       ${tvSelect(tv, "phone_player", "Phone player", "Off", [
         {id: "controls", name: "Controls only"}, {id: "details", name: "Title and poster"},
       ], true)}
       <p>Home Assistant users who can see this player can see playback activity and progress.${tv.phone_player === "details" ?
         " They can also see the title and artwork." : " Choose Controls only to hide titles and posters."}</p>
-      ${tv.phone_player ? `<p>Save permissions, then open <b>Settings → Companion app → Media controls → Add media player</b>
+      ${tv.phone_player ? `
+      <p>For movies, the buttons beside Pause jump back or forward 10 seconds when the stream allows it. Android chooses the icons.</p>
+      ${tvSelect({phone_buttons: tv.phone_buttons || "skip"}, "phone_buttons", "TV show buttons", null, [
+        {id: "skip", name: "−10 s / +10 s"}, {id: "episodes", name: "Previous / next episode"},
+      ], true)}
+      <p>${tv.tv_entity ? "Use the phone’s side buttons for volume when the TV supports it." :
+        "Pair an LG or Samsung TV here to enable volume controls."}</p>
+      ${tv.tv_entity ? `
+      ${tvSelect(tv, "volume_phone", "On-screen volume buttons", "Off", phones, true)}
+      ${missing ? '<p role="alert">This Android phone is unavailable. Choose another phone or Off.</p>' : ""}
+      <p>${!phones.length ? "Sign in to the Android Companion app with this person’s account, allow notifications and reload permissions." :
+        "Choose a phone for a separate silent Vol − / Vol + notification during playback. Anyone holding the phone may be able to use it while locked."}</p>` : ""}
+      <p>Save permissions, then open <b>Settings → Companion app → Media controls → Add media player</b>
         on this person’s phone. Choose <b>${esc(label)}</b>. Only their Home Assistant account can control this player.</p>` : ""}
     </fieldset>`;
   }
@@ -479,11 +495,11 @@ class AkurrEditor extends HTMLElement {
         ${this._tvError ? `<p role="alert">${esc(this._tvError)}</p>` : ""}
         ${tv.device_id ? `
           ${warning}
-          ${this._renderPhonePlayer(state, tv, name)}
           ${tvSelect(tv, "tv_entity", "TV in Home Assistant (optional)", "No paired TV", tvs, true)}
           ${tvSelect({launch}, "launch", "Open Jellyfin", tv.tv_entity ? "Wake TV and open the app manually" : "Open the app manually", launches, true)}
           <p>${tv.wake_automation ? "Choose an automation that turns on this TV and opens Jellyfin. It runs when the app is disconnected." :
             "Pair a Samsung or LG TV for power and volume. If Jellyfin is missing from the sources, use a launch automation or open the app manually."}</p>
+          ${this._renderPhonePlayer(state, tv, name)}
           <p>Choose <b>No TV access</b> to keep the profile and remove TV controls.</p>` :
           "<p>To add a TV later, open Jellyfin on it and refresh devices.</p>"}` : ""}
     </fieldset>`;
@@ -503,11 +519,20 @@ class AkurrEditor extends HTMLElement {
       let tv = {...(self ? this._ownTv(state) : state.tvChanges.get(id) || saved)};
       if (field === "phone_player" && state.selfId && tv.device_id && tv.jellyfin_profile) {
         if (value === "controls" || value === "details") tv.phone_player = value;
-        else if (!value) delete tv.phone_player;
+        else if (!value) {
+          delete tv.phone_player;
+          delete tv.phone_buttons;
+          delete tv.volume_phone;
+        } else return;
+      } else if (field === "phone_buttons" && tv.phone_player && ["skip", "episodes"].includes(value)) {
+        tv.phone_buttons = value;
+      } else if (field === "volume_phone" && tv.phone_player && tv.tv_entity) {
+        if (!value) delete tv.volume_phone;
+        else if (state.volumePhones[value] === id) tv.volume_phone = value;
         else return;
       } else if (field === "device_id") {
         if (value !== tv.device_id) {
-          for (const key of ["device_id", "tv_entity", "app_source", "wake_automation", "phone_player"]) delete tv[key];
+          for (const key of ["device_id", "tv_entity", "app_source", "wake_automation", "phone_player", "phone_buttons", "volume_phone"]) delete tv[key];
           if (value) tv.device_id = value;
         }
       } else if (field === "notify_phone" && tv.jellyfin_profile) {
@@ -522,11 +547,13 @@ class AkurrEditor extends HTMLElement {
       } else if (field === "notify_for" && tv.notify_phone && ["both", "movies", "episodes"].includes(value)) {
         tv.notify_for = value;
       } else if (field === "jellyfin_profile" || field === "tv_entity") {
+        if (value !== tv[field]) delete tv.volume_phone;
         if (field === "jellyfin_profile" && value !== tv.jellyfin_profile) {
           delete tv.notify_phone;
           delete tv.notify_for;
+          delete tv.phone_player;
+          delete tv.phone_buttons;
         }
-        if (field === "jellyfin_profile" && value !== tv.jellyfin_profile) delete tv.phone_player;
         if (!self && field === "jellyfin_profile" && !value) tv = {};
         if (value) tv[field] = value;
         else delete tv[field];

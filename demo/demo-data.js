@@ -177,7 +177,8 @@ export function createDemoHass(){
   const subscribers=new Set();
   const access = {seerr: ["requester"], jellyfin: [], jellystat: []};
   const hasAccess = service => role === "admin" || access[service].includes(role);
-  const phones = ["mobile_app_alex_phone", "mobile_app_guest_phone", "mobile_app_shared_tablet"];
+  const phones = ["mobile_app_alex_phone", "mobile_app_guest_phone", "mobile_app_shared_tablet", "mobile_app_erin_phone"];
+  const volumePhones = {mobile_app_erin_phone: "admin", mobile_app_alex_phone: "requester", mobile_app_guest_phone: "viewer"};
   const sharedPhones = new Set(["mobile_app_shared_tablet"]);
   let ownPlayer = {};
   const tvAssignments = {};
@@ -329,6 +330,12 @@ export function createDemoHass(){
           if (tv.phone_player && (!tv.device_id || !tv.jellyfin_profile || !["controls","details"].includes(tv.phone_player))) {
             throw new Error("Select the Jellyfin profile and device for this phone player.");
           }
+          if (tv.phone_buttons && (!tv.phone_player || !["skip", "episodes"].includes(tv.phone_buttons))) {
+            throw new Error("Choose how to skip in a TV show.");
+          }
+          if (tv.volume_phone && (!tv.phone_player || !tv.tv_entity || volumePhones[tv.volume_phone] !== user_id)) {
+            throw new Error("Choose this person's sample phone and pair a TV.");
+          }
           if (user_id === role) {
             nextOwn = tv.phone_player ? tv : {};
             continue;
@@ -350,7 +357,7 @@ export function createDemoHass(){
           for (const phone of used) sharedPhones.delete(phone);
           update();
         }
-        return structuredClone({accounts: selectable, access, tv_assignments: tvAssignments, own_player: ownPlayer, phones, shared_phones: [...sharedPhones]});
+        return structuredClone({accounts: selectable, access, tv_assignments: tvAssignments, own_player: ownPlayer, phones, volume_phones: volumePhones, shared_phones: [...sharedPhones]});
       }
       if(message.type==="akurr/data"){
         if (message.kind === "tv_playback_status") {

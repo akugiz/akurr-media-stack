@@ -2910,6 +2910,54 @@ test("admins save Seerr, library and Playback permissions separately from card s
   stop();
 });
 
+test("Phone skips and silent volume controls belong to the correct account and paired TV", async () => {
+  const hass = createDemoHass();
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig({jellyfin_device_id: "demo-tv", jellyfin_resume_profile: "c".repeat(32), webos_tv_entity: "media_player.demo_tv"});
+  editor.hass = hass;
+  await editor._load();
+  const choose = (householdTv, value) => editor._change({target: {dataset: {householdTv}, value}});
+  const markup = () => editor._renderPermissions();
+  choose("member", "admin");
+  assert.doesNotMatch(markup(), /data-household-tv="(phone_buttons|volume_phone)"/);
+  choose("phone_player", "details");
+  assert.match(markup(), /value="skip" selected>−10 s \/ \+10 s/);
+  assert.match(markup(), /silent Vol − \/ Vol \+ notification/);
+  assert.match(markup(), /Erin Phone/);
+  assert.doesNotMatch(markup(), /Alex Phone/);
+  choose("volume_phone", "mobile_app_alex_phone");
+  assert.equal(editor._permissions.ownDraft.volume_phone, undefined);
+  choose("volume_phone", "mobile_app_erin_phone");
+  choose("phone_buttons", "episodes");
+  await editor._loadPermissions(true);
+  await editor._loadPermissions();
+  choose("member", "admin");
+  assert.match(markup(), /value="episodes" selected>Previous \/ next episode/);
+  assert.match(markup(), /value="mobile_app_erin_phone" selected>Erin Phone/);
+  choose("tv_entity", "");
+  assert.doesNotMatch(markup(), /data-household-tv="volume_phone"/);
+  assert.equal(editor._permissions.ownDraft.volume_phone, undefined);
+  choose("phone_player", "");
+  assert.equal(editor._permissions.ownDraft.phone_buttons, undefined);
+  await editor._loadPermissions(true);
+  assert.deepEqual(editor._permissions.ownPlayer, {});
+  editor._change({target: {dataset: {accessService: "jellyfin"}, value: "viewer", checked: true}});
+  choose("jellyfin_profile", "c".repeat(32));
+  choose("device_id", "bedroom");
+  choose("tv_entity", "media_player.demo_tv");
+  choose("phone_player", "controls");
+  choose("volume_phone", "mobile_app_guest_phone");
+  choose("phone_buttons", "episodes");
+  await editor._loadPermissions(true);
+  assert.equal(editor._permissions.tvs.viewer.volume_phone, "mobile_app_guest_phone");
+  assert.equal(editor._permissions.tvs.viewer.notify_phone, undefined);
+  choose("jellyfin_profile", "d".repeat(32));
+  await editor._loadPermissions(true);
+  assert.equal(editor._permissions.tvs.viewer.volume_phone, undefined);
+  assert.equal(editor._permissions.tvs.viewer.phone_buttons, undefined);
+  assert.doesNotMatch(JSON.stringify(editor._config), /volume_phone|phone_buttons|mobile_app_/);
+});
+
 test("Android players use the admin card defaults and keep member controls separate from alerts", async () => {
   const hass = createDemoHass();
   const editor = AkurrCard.getConfigElement();
@@ -3295,7 +3343,9 @@ test("permission controls fit phones and desktops with long account names", asyn
       host.style.width = width + "px";
       const inputs = [...root.querySelectorAll("input")];
       const selects = [...root.querySelectorAll("select[data-household-tv]")];
-      return selects.length === 8 && selects.every(el => el.offsetHeight >= 44) &&
+      return selects.length === 10 && selects.every(el => el.offsetHeight >= 44) &&
+        root.querySelector('[data-household-tv="volume_phone"]').value === "" &&
+        root.querySelector('[data-household-tv="phone_buttons"]').value === "skip" &&
         root.querySelector('[data-household-tv="notify_phone"]').value === "mobile_app_shared_tablet" &&
         root.querySelector('[data-household-tv="notify_for"]').value === "both" &&
         root.querySelector('[data-household-tv="phone_player"]').value === "details" &&

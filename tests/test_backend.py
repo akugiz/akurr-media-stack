@@ -1162,6 +1162,7 @@ def load_framework_isolated_modules():
     core = ModuleType("homeassistant.core")
     core.callback = lambda function: function
     sys.modules[core.__name__] = core
+    sys.modules["homeassistant.util"] = SimpleNamespace(slugify=lambda name: name.lower().replace(" ", "_"))
     class ConfigFlow:
         def __init_subclass__(cls, **kwargs):
             pass
@@ -1201,6 +1202,9 @@ def load_framework_isolated_modules():
 
         async def async_added_to_hass(self):
             self.coordinator.listeners.append(self._handle_coordinator_update)
+
+        async def async_will_remove_from_hass(self):
+            self.coordinator.listeners.remove(self._handle_coordinator_update)
 
         def _handle_coordinator_update(self):
             pass
@@ -1530,9 +1534,11 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         )
         self.hass = SimpleNamespace(
             data={"akurr": {"home": self.coordinator, "other": SimpleNamespace(entry=SimpleNamespace(data={}))}},
-            services=SimpleNamespace(async_services=lambda: {"notify": {"mobile_app_alex": {}, "send_message": {}}}),
+            services=SimpleNamespace(async_services=lambda: {"notify": {"mobile_app_alex": {}, "send_message": {}}},
+                                     has_service=lambda domain, name: name == "mobile_app_alex"),
             auth=SimpleNamespace(async_get_users=AsyncMock(return_value=users)),
             config_entries=SimpleNamespace(
+                async_entries=lambda domain: [],
                 async_update_entry=Mock(side_effect=lambda entry, **kw: vars(entry).update(kw)),
                 async_reload=AsyncMock(),
             ),
@@ -1575,6 +1581,38 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         await self.command(tv_changes=[admin])
         self.assertEqual(self.errors[-1][1], "unauthorized")
         self.assertFalse(self.entry.data["admin_players"])
+
+    async def test_volume_buttons_require_the_matching_android_owner_paired_tv_and_enabled_player(self):
+        registration = SimpleNamespace(data={"os_name": "Android", "device_name": "Alex", "user_id": "family"},
+                                       disabled_by=None)
+        registrations = [registration]
+        self.hass.config_entries.async_entries = lambda domain: registrations
+        member = {"user_id": "family", "jellyfin_profile": "a" * 32, "device_id": "guest",
+                  "phone_player": "controls", "tv_entity": "media_player.tv", "volume_phone": "mobile_app_alex",
+                  "phone_buttons": "episodes"}
+        await self.command()
+        self.assertEqual(self.results[-1]["volume_phones"], {"mobile_app_alex": "family"})
+        for update in ({**member, "user_id": "admin"}, {**member, "phone_buttons": "invalid"},
+                       {**member, "volume_phone": "send_message"}, {**member, "tv_entity": ""},
+                       {k: v for k, v in member.items() if k != "phone_player"}):
+            await self.command(tv_changes=[update])
+        self.assertEqual(len(self.errors), 5)
+        self.hass.config_entries.async_update_entry.assert_not_called()
+        await self.command(tv_changes=[member])
+        self.assertEqual(self.results[-1]["tv_assignments"]["family"]["volume_phone"], "mobile_app_alex")
+        self.assertNotIn("notify_phone", self.entry.data["tv_assignments"]["family"])
+        self.assertNotIn("mobile_app_alex", json.dumps(COMMANDS.snapshot(self.coordinator, self.viewer)))
+        for os_name, disabled in (("iOS", None), ("Android", "user")):
+            registration.data["os_name"], registration.disabled_by = os_name, disabled
+            await self.command()
+            self.assertFalse(self.results[-1]["volume_phones"])
+        registration.data["os_name"], registration.disabled_by = "Android", None
+        registrations.append(SimpleNamespace(data={**registration.data, "user_id": "admin"}, disabled_by=None))
+        await self.command()
+        self.assertFalse(self.results[-1]["volume_phones"])
+        registrations.pop(0)
+        await self.command(tv_changes=[{**member, "user_id": "admin"}])
+        self.assertEqual(self.results[-1]["own_player"]["volume_phone"], "mobile_app_alex")
 
     async def test_personal_phone_is_admin_only_and_moved_out_of_shared_alerts_until_explicitly_added(self):
         self.entry.options = {"notify_phones": ["mobile_app_alex", "mobile_app_household"], "notify_movies": True}
@@ -2101,7 +2139,7 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         await self.command()
         self.assertEqual(self.results[0], {
             "accounts": [{"id": "viewer", "name": "Viewer"}, {"id": "family", "name": "Family"}],
-            "phones": ["mobile_app_alex"], "shared_phones": [], "own_player": {},
+            "phones": ["mobile_app_alex"], "volume_phones": {}, "shared_phones": [], "own_player": {},
             "access": {"seerr": ["family"], "jellyfin": ["family"], "jellystat": []},
         })
         self.hass.config_entries.async_update_entry.assert_not_called()
@@ -2281,7 +2319,7 @@ class PhonePlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(primary._attr_volume_level, 0.3)
         self.assertTrue(primary._attr_supported_features & 2)
         self.assertEqual((guest._attr_state, guest._attr_media_title), ("paused", "TV playback"))
-        self.assertIsNone(guest._attr_media_artist)
+        self.assertEqual(guest._attr_media_artist, "Jellyfin")
         self.assertFalse(guest._attr_supported_features & 2)
         self.assertEqual(await guest.async_get_media_image(), (None, None))
         self.client.poster.assert_not_awaited()
@@ -2289,9 +2327,181 @@ class PhonePlayerTests(unittest.IsolatedAsyncioTestCase):
         self.client.poster.assert_awaited_once_with("c" * 32)
         self.other["phone_player"] = "details"
         await self.sync(self.hass, self.entry)
-        self.assertEqual((guest._attr_media_title, guest._attr_media_artist), ("Guest Show", "S01E02 · Sample"))
+        self.assertEqual((guest._attr_media_title, guest._attr_media_artist), ("Guest Show", "Jellyfin · S01E02 · Sample"))
         self.assertEqual(await guest.async_get_media_image(), (b"picture", "image/jpeg"))
         self.assertEqual(self.client.poster.await_args.args, ("e" * 32,))
+
+    async def test_android_artist_follows_the_play_method_and_hides_private_episode_names(self):
+        self.movie["PlayState"]["PlayMethod"] = "DirectPlay"
+        self.episode["PlayState"]["PlayMethod"] = "DirectStream"
+        await self.setup_players()
+        player, guest = self.players["owner"], self.players["member"]
+        self.assertEqual(player._attr_media_artist, "Direct Play")
+        self.assertEqual(guest._attr_media_artist, "Direct Stream")
+        self.assertEqual(guest._attr_media_title, "TV playback")
+        self.movie["TranscodingInfo"] = {"IsAudioDirect": False, "IsVideoDirect": True}
+        self.other["phone_player"] = "details"
+        await self.sync(self.hass, self.entry)
+        self.assertEqual(player._attr_media_artist, "Transcoding")
+        self.assertEqual(guest._attr_media_artist, "Direct Stream · S01E02 · Sample")
+        self.sessions.clear()
+        await player.coordinator.async_refresh()
+        self.assertIsNone(player._attr_media_artist)
+        self.assertIsNone(guest._attr_media_artist)
+
+    async def test_phone_buttons_seek_ten_seconds_from_live_position_and_clamp_at_both_ends(self):
+        await self.setup_players()
+        player, guest = self.players["owner"], self.players["member"]
+        self.assertEqual(player._attr_supported_features & 48, 48)
+        self.assertEqual(guest._attr_supported_features & 48, 0)
+        for action, start, end in [(player.async_media_next_track, 42, 52), (player.async_media_previous_track, 39, 29),
+                                   (player.async_media_next_track, 119, 120), (player.async_media_previous_track, 3, 0)]:
+            self.movie["PlayState"]["PositionTicks"] = start * 10_000_000
+            await action()
+            self.client.playstate.assert_awaited_with("session", "Seek", seek_ticks=end * 10_000_000)
+        self.movie["PlayState"]["CanSeek"] = False
+        with self.assertRaises(self.platform.HomeAssistantError):
+            await player.async_media_next_track()
+        await player.coordinator.async_refresh()
+        self.assertEqual(player._attr_supported_features & 48, 0)
+        with self.assertRaises(self.platform.HomeAssistantError):
+            await guest.async_media_previous_track()
+        self.assertEqual(self.client.playstate.await_count, 4)
+
+    async def test_episode_buttons_can_seek_or_navigate_without_changing_the_movie_shortcut(self):
+        self.episode["PlayState"]["CanSeek"] = True
+        self.client.adjacent_episodes = AsyncMock(return_value={"next": {"id": "1" * 32}, "previous": {"id": "2" * 32}})
+        self.client.play = AsyncMock()
+        await self.setup_players()
+        guest = self.players["member"]
+        await guest.async_media_next_track()
+        self.client.playstate.assert_awaited_with("guest-session", "Seek", seek_ticks=600_000_000)
+        self.client.adjacent_episodes.assert_not_awaited()
+        self.other["phone_buttons"] = self.link["phone_buttons"] = "episodes"
+        # A change in the assignment invalidates a command until the session refreshes.
+        with self.assertRaises(self.platform.HomeAssistantError):
+            await guest.async_media_next_track()
+        await self.sync(self.hass, self.entry)
+        await guest.async_media_previous_track()
+        self.client.play.assert_awaited_with("guest-session", "2" * 32)
+        await guest.async_media_next_track()
+        self.client.play.assert_awaited_with("guest-session", "1" * 32)
+        await self.players["owner"].async_media_next_track()
+        self.client.playstate.assert_awaited_with("session", "Seek", seek_ticks=400_000_000)
+
+    async def test_side_buttons_use_volume_steps_or_the_live_slider_when_no_step_exists(self):
+        await self.setup_players()
+        player = self.players["owner"]
+        call = self.hass.services.async_call
+        await player.async_volume_down()
+        call.assert_awaited_with("media_player", "volume_down", {"entity_id": "media_player.tv"},
+                                 context=player._context, blocking=True)
+        self.tv.attributes.update(supported_features=4, volume_level=0.46)
+        await player.coordinator.async_refresh()
+        self.assertTrue(player._attr_supported_features & 1024)
+        await player.async_volume_up()
+        call.assert_awaited_with("media_player", "volume_set", {"entity_id": "media_player.tv", "volume_level": 0.47},
+                                 context=player._context, blocking=True)
+        self.tv.attributes["volume_level"] = 0.005
+        await player.async_volume_down()
+        self.assertEqual(call.await_args.args[2]["volume_level"], 0)
+        self.tv.attributes["volume_level"] = None
+        with self.assertRaises(self.platform.HomeAssistantError):
+            await player.async_volume_up()
+        self.tv.state = "off"
+        with self.assertRaises(self.platform.HomeAssistantError):
+            await player.async_volume_up()
+        self.assertEqual(call.await_count, 3)
+
+    async def setup_volume_notification(self):
+        self.link["volume_phone"] = "mobile_app_lounge"
+        self.registration = SimpleNamespace(data={"device_name": "Lounge", "user_id": "owner", "os_name": "Android"},
+                                            disabled_by=None)
+        self.hass.config_entries = SimpleNamespace(async_entries=lambda domain: [self.registration])
+        self.hass.services.has_service = lambda domain, service: domain == "notify" and service == "mobile_app_lounge"
+        self.unsubscribe = Mock()
+        self.hass.bus = SimpleNamespace(async_listen=Mock(return_value=self.unsubscribe))
+        self.tasks = []
+
+        def create(coro):
+            self.tasks.append(asyncio.create_task(coro))
+            return self.tasks[-1]
+
+        self.hass.async_create_task = create
+        await self.setup_players()
+        await asyncio.gather(*self.tasks)
+        self.event_handler = self.hass.bus.async_listen.call_args.args[1]
+        self.notice_calls = self.hass.services.async_call
+        self.assertEqual(self.hass.bus.async_listen.call_args.args[0], "mobile_app_notification_action")
+        return self.players["owner"]
+
+    async def test_quiet_volume_actions_ignore_wrong_account_and_repeats_and_clear_on_stop(self):
+        player = await self.setup_volume_notification()
+        self.notice_calls.assert_awaited_once()
+        domain, service, notice = self.notice_calls.await_args.args
+        self.assertEqual((domain, service), ("notify", "mobile_app_lounge"))
+        data = notice["data"]
+        self.assertEqual((data["channel"], data["importance"]), ("Akurr TV volume", "low"))
+        self.assertEqual([a["title"] for a in data["actions"]], ["Vol −", "Vol +"])
+        for personal in ("Movie", "owner", "a" * 32, "c" * 32, "test-key", "media_player.tv"):
+            self.assertNotIn(personal, json.dumps(notice))
+        for ticks in [500_000_000, 700_000_000]:
+            self.movie["PlayState"].update(PositionTicks=ticks, IsPaused=True)
+            await player.coordinator.async_refresh()
+        self.assertEqual(len(self.tasks), 1)
+        event = SimpleNamespace(data={"action": data["actions"][1]["action"]}, context=SimpleNamespace(user_id="member"))
+        await self.event_handler(event)
+        self.notice_calls.assert_awaited_once()
+        player._context = None
+        event.context.user_id = "owner"
+        await self.event_handler(event)
+        self.assertEqual(self.notice_calls.await_count, 3)
+        step = self.notice_calls.await_args_list[1]
+        self.assertEqual(step.args, ("media_player", "volume_up", {"entity_id": "media_player.tv"}))
+        self.assertIs(step.kwargs["context"], event.context)
+        new_data = self.notice_calls.await_args.args[2]["data"]
+        self.assertEqual(data["tag"], new_data["tag"])
+        self.assertNotEqual(data["actions"], new_data["actions"])
+        await self.event_handler(event)
+        self.assertEqual(self.notice_calls.await_count, 3)
+        self.sessions.clear()
+        await player.coordinator.async_refresh()
+        await asyncio.gather(*self.tasks)
+        self.unsubscribe.assert_called_once()
+        cleared = self.notice_calls.await_args.args[2]
+        self.assertEqual((cleared["message"], cleared["data"]["tag"]), ("clear_notification", data["tag"]))
+        event.data["action"] = new_data["actions"][0]["action"]
+        await self.event_handler(event)
+        self.assertEqual(self.notice_calls.await_count, 4)
+
+    async def test_old_volume_buttons_fail_on_title_change_wrong_profile_or_unload(self):
+        player = await self.setup_volume_notification()
+        def button():
+            action = self.notice_calls.await_args.args[2]["data"]["actions"][0]["action"]
+            return SimpleNamespace(data={"action": action}, context=SimpleNamespace(user_id="owner"))
+        old = button()
+        self.movie["NowPlayingItem"]["Id"] = "f" * 32
+        await player.coordinator.async_refresh()
+        await asyncio.gather(*self.tasks)
+        await self.event_handler(old)
+        current = button()
+        self.movie["UserId"] = "b" * 32
+        await self.event_handler(current)
+        self.assertEqual(self.notice_calls.await_count, 2)
+        await player.async_will_remove_from_hass()
+        self.assertEqual(self.notice_calls.await_args.args[2]["message"], "clear_notification")
+        self.unsubscribe.assert_called_once()
+        self.assertTrue(all(call.args[0] == "notify" for call in self.notice_calls.await_args_list))
+
+    async def test_reassigning_a_phone_revokes_volume_actions_and_does_not_notify_the_new_owner(self):
+        player = await self.setup_volume_notification()
+        key = self.notice_calls.await_args.args[2]["data"]["actions"][0]["action"]
+        self.registration.data["user_id"] = "member"
+        await self.event_handler(SimpleNamespace(data={"action": key}, context=SimpleNamespace(user_id="owner")))
+        await player.coordinator.async_refresh()
+        await asyncio.gather(*self.tasks)
+        self.unsubscribe.assert_called_once()
+        self.notice_calls.assert_awaited_once()
 
     async def test_pause_resume_stop_seek_and_volume_only_reach_the_assigned_session(self):
         await self.setup_players()
