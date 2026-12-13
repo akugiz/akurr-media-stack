@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.58
+    - url: /akurr/akurr-card.js?v=0.1.59
       type: module
 ```
 
@@ -75,7 +75,19 @@ The Prowlarr indexer ID is the number immediately before `/api` in its copied To
 
 For an existing reverse proxy, include its service path, for example `https://example.test/radarr`. The supplied URL must reach the service directly rather than redirecting to another URL or an interactive sign-in page.
 
-Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval, connections and request permissions. A blank optional secret field keeps the existing value. Deselect a service to remove its connection. Multiple Akurr entries are supported; select one in the card editor.
+Use **Akurr → ⋮ → Reconfigure** to edit the name, refresh interval and connections. A blank optional secret field keeps the existing value. Deselect a service to remove its connection. If you have multiple Akurr connections, choose one under **Edit card → General**.
+
+## Permissions
+
+Sign in as a Home Assistant administrator and open **Edit card → Permissions**. Select the Home Assistant users for each connected service, then press **Save permissions**. To revoke access, uncheck the user and save again. An empty group gives access only to administrators.
+
+| Permission | What selected users can do |
+|---|---|
+| Seerr requests | Request movies and TV seasons, including from Torrent.ai, and see the shared Seerr request history. |
+| Jellyfin library | Browse movies, series and episodes. |
+| Playback | See live streams and viewing history from Jellystat. |
+
+Akurr keeps the users selected in earlier versions. **Save permissions** updates the selected connection immediately, including other cards using it. Cancelling the dashboard editor afterwards leaves those permissions in place. Use **Tab visibility** to show or hide tabs on just one card.
 
 ## Jellyfin library and Play on TV
 
@@ -92,7 +104,7 @@ Open a Jellyfin series for its cast, creators, available ratings, and episode ru
 
 Under **Edit card → Jellyfin → Library categories**, customize the shortcuts above the library. You can add, rename, reorder, and remove shortcuts. Each shortcut can filter by library, genre, or both. These settings are saved with that card.
 
-Administrators can browse the library by default. Choose **Allowed library viewers** under Jellyfin's Akurr setup to share library access with other Home Assistant accounts. The **Tab visibility** setting controls whether the tab appears on an individual card. Play on TV requires administrator access and a Jellyfin app that supports remote playback. Open the TV app manually when automatic app launch is disabled.
+Administrators can browse the library by default. Choose **Edit card → Permissions → Jellyfin library** to share library access with other Home Assistant accounts. The **Tab visibility** setting controls whether the tab appears on an individual card. Play on TV requires administrator access and a Jellyfin app that supports remote playback. Open the TV app manually when automatic app launch is disabled.
 
 In **Edit card → Jellyfin → Continue Watching**, choose the Jellyfin profile you use on the TV. Home Assistant administrators can see its in-progress movies and episodes on **Overview** and **Jellyfin**. Open a title and select **Resume on TV** to start from its saved position. A series can also show **Play next episode** for the selected profile.
 
@@ -196,13 +208,13 @@ Use **Previous** and **Next** to browse the grid. In **Edit card → Seerr → E
 
 Use the **X** in a search field to clear the search or filter. Clearing Discover also clears the search in the top bar and returns to browsing.
 
-To add **Playback**, open **Akurr → Reconfigure** and select **Jellystat (Playback)**. Use the Jellystat base URL reachable by Home Assistant and a key from Jellystat's settings. Home Assistant administrators can see Playback by default. Choose other **Allowed playback viewers** on the Jellystat setup step, then use **Tab visibility** to customize individual cards.
+To add **Playback**, open **Akurr → Reconfigure** and select **Jellystat (Playback)**. Use the Jellystat base URL reachable by Home Assistant and a key from Jellystat's settings. Home Assistant administrators can see Playback by default. Choose other viewers under **Edit card → Permissions → Playback**.
 
 **Now playing** shows which video and audio tracks are direct or transcoding. When Jellyfin provides the details, Akurr shows the source and output formats, bitrate, processing speed in frames per second, and transcode reasons. A paused stream shows the last reported speed. Cover art is loaded from Jellystat for current sessions and recent plays.
 
-Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **Selected users**, or **Hidden** for each tab. Use the account checkboxes to choose individual Home Assistant users. The rules apply to this card's tabs, shortcuts and Overview panels. Akurr's integration settings control who can request or manage downloads.
+Under **Edit card → Tab visibility**, choose **Everyone**, **Admins only**, **Selected users**, or **Hidden** for each tab. Use the account checkboxes to choose individual Home Assistant users. The rules apply to this card's tabs, shortcuts and Overview panels. Making a tab visible does not grant permission to use restricted actions.
 
-Only Home Assistant administrators can pause, resume or delete torrents, grab releases, edit movie and series settings, delete Radarr files and force a refresh of all services. Administrators and the selected **Allowed requesters** can send requests and view the history visible to the shared Seerr account configured in Akurr. Other signed-in Home Assistant users can browse titles.
+Only Home Assistant administrators can pause, resume or delete torrents, grab releases, edit movie and series settings, delete Radarr files and force a refresh of all services. Signed-in Home Assistant users can browse titles in Discover. Grant request access under **Edit card → Permissions → Seerr requests**.
 
 **Downloads** and **Downloading now** show movie and series covers when a torrent hash matches a Radarr or Sonarr queue entry or recent history record. Akurr checks up to 100 history records on the first read and keeps matches while the torrent stays listed. Unmatched torrents and unavailable images show a placeholder. No extra API key is needed.
 

@@ -157,6 +157,8 @@ export function createDemoHass(){
     {id: "viewer", name: "Viewer", is_admin: false, is_active: true},
   ];
   const subscribers=new Set();
+  const access = {seerr: ["requester"], jellyfin: [], jellystat: []};
+  const hasAccess = service => role === "admin" || access[service].includes(role);
   const series = structuredClone(shows);
   const requestedSeasons = new Map([[`${series[2].id}:false`, new Set([1])]]);
   const requests = [
@@ -231,11 +233,9 @@ export function createDemoHass(){
     state.services.qbittorrent.data.counts=counts;
     state.services.radarr.data.downloaded_movie_ids = libraries.radarr.filter(movie => movie.has_file).map(movie => movie.tmdb_id);
     const services = {...state.services};
-    if (role !== "admin") {
-      delete services.jellystat;
-      delete services.jellyfin;
-    }
-    return structuredClone({...state,services,permissions:{manage:role==="admin",request:role!=="viewer"}});
+    if (!hasAccess("jellystat")) delete services.jellystat;
+    if (!hasAccess("jellyfin")) delete services.jellyfin;
+    return structuredClone({...state,services,permissions:{manage:role==="admin",request:hasAccess("seerr")}});
   };
   let tvPlayback = null;
   let tvUpdated = 0;
@@ -278,6 +278,17 @@ export function createDemoHass(){
       await new Promise(resolve=>setTimeout(resolve,130));
       if(message.type==="akurr/entries")return [{entry_id:"akurr-demo",title:"Akurr",services:Object.keys(state.services)}];
       if(message.type==="config/auth/list" && role==="admin")return structuredClone(accounts);
+      if (message.type === "akurr/permissions") {
+        if (role !== "admin" || message.entry_id !== "akurr-demo") throw new Error("Administrator access required.");
+        const selectable = accounts.filter(user => user.is_active && !user.is_admin);
+        for (const {service, user_id, allowed} of message.changes || []) {
+          if (!Object.hasOwn(access, service) || !selectable.some(user => user.id === user_id)) throw new Error("Choose an active user.");
+          access[service] = access[service].filter(id => id !== user_id);
+          if (allowed) access[service].push(user_id);
+        }
+        if (message.changes) update();
+        return structuredClone({accounts: selectable, access});
+      }
       if(message.type==="akurr/data"){
         if (message.kind === "tv_playback_status") {
           if (role !== "admin") throw new Error("TV playback controls are available to administrators.");
@@ -294,7 +305,9 @@ export function createDemoHass(){
           return structuredClone(tvNeighbors());
         }
         if (message.kind.startsWith("jellyfin_") || message.kind === "tv_player_options") {
-          if (role !== "admin") throw new Error("The Jellyfin library is available to allowed viewers.");
+          if (!hasAccess("jellyfin") || (role !== "admin" && ["tv_player_options", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode"].includes(message.kind))) {
+            throw new Error("You do not have permission for this action.");
+          }
           if (message.kind === "tv_player_options") return {players: [{id: "demo-tv", name: "Living room TV"}], tvs: []};
           if (message.kind === "jellyfin_options") return {
             libraries: message.media_type === "tv" ? [demoJellyfinTvLibrary] : demoJellyfinLibraries,
@@ -330,7 +343,7 @@ export function createDemoHass(){
           return {[tv ? "shows" : "movies"]: rows.slice(offset, offset + page_size), total: rows.length, offset, page_size};
         }
         if (message.kind === "playback_sessions") {
-          if (role !== "admin") throw new Error("Playback is available to allowed viewers.");
+          if (!hasAccess("jellystat")) throw new Error("Playback is available to allowed viewers.");
           const elapsed = Math.floor((Date.now() - now) / 1000);
           return state.services.jellystat.data.sessions.map(row => ({...row, position: Math.min(row.duration, row.position + elapsed)}));
         }
@@ -377,7 +390,7 @@ export function createDemoHass(){
           (message.media_type === "movie" ? movies : series).slice(0, message.explore_limit),
         );
         if (message.kind === "seerr_requests") {
-          if (role === "viewer") throw new Error("You do not have permission for this action.");
+          if (!hasAccess("seerr")) throw new Error("You do not have permission for this action.");
           if (!state.services.seerr.connected) throw new Error("Cannot reach Seerr.");
           const status = {pending: 1, approved: 2, failed: 4, completed: 5}[message.request_status];
           const rows = requests.filter(r => (!message.media_type || r.media_type === message.media_type) &&
@@ -389,6 +402,7 @@ export function createDemoHass(){
             results: structuredClone(rows.slice((page - 1) * 10, page * 10))};
         }
         if(message.kind === "request_options") {
+          if (!hasAccess("seerr")) throw new Error("You do not have permission for this action.");
           const tv = message.media_type === "tv";
           const submitted = requestedSeasons.get(`${message.media_id}:${Boolean(message.is_4k)}`);
           const available = !message.is_4k && series.some(row => row.id === message.media_id && row.media_status === 5);
@@ -487,7 +501,7 @@ export function createDemoHass(){
         }
       }
       if(message.type==="akurr/action"){
-        if(role!=="admin"&&!(message.action==="request"&&role==="requester"))throw new Error("You do not have permission for this action.");
+        if(role!=="admin"&&!(message.action==="request"&&hasAccess("seerr")))throw new Error("You do not have permission for this action.");
         if (message.action === "play_on_tv") {
           const item = message.media_type === "tv"
             ? episodeList.find(episode => episode.id === message.jellyfin_item)

@@ -1,12 +1,17 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.58";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.58";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.58";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.58";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.58";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.59";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.59";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.59";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.59";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.59";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
+const ACCESS_GROUPS = [
+  ["seerr", "Seerr requests", "Request movies and TV seasons and see the shared request history."],
+  ["jellyfin", "Jellyfin library", "Browse movies, TV shows and episodes in Jellyfin."],
+  ["jellystat", "Playback", "See live streams and viewing history in Jellystat."],
+];
 
 const EDITOR_CSS = `
   :host {
@@ -116,6 +121,20 @@ const EDITOR_CSS = `
   }
   .tv-refresh:disabled, .category-controls button:disabled { opacity: .6; cursor: default; }
   .category-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  .permissions { overflow-wrap: anywhere; }
+  .permissions legend { font-weight: 650; }
+  .permissions .toggle { min-height: 44px; margin: 0; cursor: pointer; }
+  .permissions .toggle + .toggle { border-top: 1px solid var(--divider-color, #555); }
+  .permissions input { width: 17px; height: 17px; flex-shrink: 0; }
+  .permissions .visibility-users { padding: 3px 9px; }
+  .permissions button { min-height: 44px; }
+  .permissions [data-permissions="save"]:enabled {
+    background: var(--primary-color, #1565c0);
+    color: var(--text-primary-color, #fff);
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .permissions [role="alert"] { color: var(--error-color, #d33); }
   .category-row { border-bottom: 1px solid var(--divider-color, #555); padding-bottom: 4px; }
   .palette-list { padding: 6px 0; }
   .palette-row {
@@ -206,6 +225,8 @@ class AkurrEditor extends HTMLElement {
       if (reset) this._setPaletteColor(reset.dataset.resetColor, "");
       if (event.target.closest("[data-reset-colors]")) this._resetPalette();
       if (event.target.closest("[data-tv-refresh]")) this._loadTvPlayers();
+      const permissions = event.target.closest("[data-permissions]");
+      if (permissions && !permissions.disabled) this._loadPermissions(permissions.dataset.permissions === "save");
       const button = event.target.closest("[data-category-action]");
       if (button && !button.disabled) {
         this._editCategories(button.dataset.categoryAction, Number(button.dataset.categoryIndex), button.dataset.categoryConfig);
@@ -224,13 +245,15 @@ class AkurrEditor extends HTMLElement {
     this._render();
     if (previousEntry !== this._config.entry_id || !this._choicesEntry) this._loadChoices();
     if (previousEntry !== this._config.entry_id) {
+      this._loadPermissions();
       this._loadTvPlayers();
       this._loadManagerOptions();
     }
   }
 
   set hass(value) {
-    const changed = this._hass?.connection !== value.connection;
+    const changed = this._hass?.connection !== value.connection ||
+      this._hass?.user?.id !== value.user?.id || this._hass?.user?.is_admin !== value.user?.is_admin;
     this._hass = value;
     if (changed) this._load();
   }
@@ -241,6 +264,7 @@ class AkurrEditor extends HTMLElement {
     ++this._tvRead;
     ++this._managerOptionsRead;
     this._managerOptions = null;
+    this._permissions = null;
     this._entries = null;
     this._choicesEntry = null;
     this._choices = null;
@@ -259,12 +283,71 @@ class AkurrEditor extends HTMLElement {
       ? users.value.filter(user => user.is_active && !user.system_generated)
         .map(user => ({id: user.id, label: user.name || user.username || user.id}))
         .sort((a, b) => a.label.localeCompare(b.label)) : [];
-    await Promise.all([this._loadChoices(), this._loadTvPlayers(), this._loadManagerOptions()]);
+    await Promise.all([this._loadPermissions(), this._loadChoices(), this._loadTvPlayers(), this._loadManagerOptions()]);
   }
 
   _selectedEntry() {
     const entryId = this._config?.entry_id || (this._entries?.length === 1 ? this._entries[0].entry_id : null);
     return this._entries?.find(item => item.entry_id === entryId);
+  }
+
+  async _loadPermissions(save = false) {
+    const entry = this._selectedEntry();
+    if (!this._hass?.user?.is_admin || !ACCESS_GROUPS.some(([service]) => entry?.services?.includes(service))) {
+      this._permissions = null;
+      return;
+    }
+    const state = save ? this._permissions : {entryId: entry.entry_id, changes: new Map()};
+    if (state?.entryId !== entry.entry_id || state.busy || (save && !state.changes.size)) return;
+    this._permissions = state;
+    Object.assign(state, {busy: true, saved: false, error: null});
+    this._render();
+    try {
+      const result = await this._hass.callWS({
+        type: "akurr/permissions", entry_id: state.entryId,
+        ...(save ? {changes: [...state.changes.values()]} : {}),
+      });
+      if (this._permissions !== state) return;
+      state.accounts = result.accounts.slice().sort((a, b) => a.name.localeCompare(b.name));
+      state.access = result.access;
+      state.changes.clear();
+      state.saved = save;
+    } catch (error) {
+      state.error = error.message || (save ? "Could not save permissions." : "Could not load permissions.");
+    } finally {
+      state.busy = false;
+      if (this._permissions === state) this._render();
+    }
+  }
+
+  _renderPermissions() {
+    const state = this._permissions;
+    const entry = this._selectedEntry();
+    if (!this._hass?.user?.is_admin || !state || state.entryId !== entry?.entry_id) return "";
+    const {accounts, access, busy, changes, error, saved} = state;
+    const groups = accounts?.length ? ACCESS_GROUPS.map(([service, title, description]) => {
+      if (!access[service]) return "";
+      const rows = accounts.map(({id, name}) => {
+        const checked = changes.get(`${service}/${id}`)?.allowed ?? access[service].includes(id);
+        return `<label class="toggle"><input type="checkbox" data-access-service="${service}" value="${esc(id)}"
+          ${checked ? "checked" : ""} ${busy ? "disabled" : ""}>${esc(name)}</label>`;
+      }).join("");
+      return `<fieldset><legend>${title}</legend><p>${description}</p>
+        <div class="visibility-users" role="group" aria-label="${title}">${rows}</div></fieldset>`;
+    }).join("") : "";
+    const status = busy ? (accounts ? "Saving permissions…" : "Loading permissions…") :
+      saved ? "Permissions saved." : accounts?.length === 0 ? "No other active Home Assistant users." :
+      changes.size ? "Unsaved changes. Save permissions to apply them immediately." : "";
+    return this._renderSection("permissions", "Permissions", "users", `<div class="permissions">
+      <p>Changes apply to every card using <b>${esc(entry.title)}</b>. Home Assistant admins always have access.
+        Leave a group unchecked for admins only.</p>
+      ${groups}
+      ${error ? `<p role="alert">${esc(error)}</p>` : `<p role="status">${status}</p>`}
+      <div class="category-controls">
+        <button type="button" data-permissions="save" ${busy || !changes.size ? "disabled" : ""}>Save permissions</button>
+        <button type="button" data-permissions="reload" ${busy ? "disabled" : ""}>${changes.size ? "Discard and reload" : "Reload"}</button>
+      </div>
+    </div>`);
   }
 
   async _loadChoices() {
@@ -558,15 +641,32 @@ class AkurrEditor extends HTMLElement {
         <label class="field">Akurr connection<select data-key="entry_id"><option value="">Automatic (when one connection exists)</option>${connections}</select></label>
         <label class="field">Starting page<select data-key="default_page">${pages}</select></label>`)}
       ${this._renderSection("appearance", "Appearance", "spark", this._renderAppearance(displayOptions))}
+      ${this._renderPermissions()}
       ${this._renderSection("seerr", "Seerr", "search", this._renderSeerrSettings())}
       ${jellyfin}
       ${this._renderManagerCategories()}
       ${this._renderSection("tab-visibility", "Tab visibility", "queue", this._renderTabVisibility())}
-      <p>Service addresses, keys and requester permissions are edited under <b>Settings → Devices &amp; services → Akurr → Reconfigure</b>.</p>`;
+      <p>Tab visibility controls what this card shows. Manage service addresses and keys under <b>Settings → Devices &amp; services → Akurr → Reconfigure</b>.</p>`;
   }
 
   _change(event) {
     const el = event.target;
+    const service = el.dataset.accessService;
+    if (service) {
+      const state = this._permissions;
+      if (!this._hass?.user?.is_admin || !state?.access?.[service] || state.busy ||
+          state.entryId !== this._selectedEntry()?.entry_id || !state.accounts.some(user => user.id === el.value)) return;
+      const id = `${service}/${el.value}`;
+      if (state.access[service].includes(el.value) === el.checked) state.changes.delete(id);
+      else state.changes.set(id, {service, user_id: el.value, allowed: el.checked});
+      state.saved = false;
+      state.error = null;
+      this._render();
+      const input = [...this.shadowRoot.querySelectorAll("[data-access-service]")]
+        .find(item => item.dataset.accessService === service && item.value === el.value);
+      input?.focus();
+      return;
+    }
     const {key, visibilityTab: tab, categoryField, categoryIndex, categoryConfig = "jellyfin_categories", paletteColor} = el.dataset;
     if (paletteColor) return this._setPaletteColor(paletteColor, el.value);
     if (categoryField) {
@@ -607,6 +707,7 @@ class AkurrEditor extends HTMLElement {
       }
       if (key === "webos_tv_entity") delete this._config.webos_app_source;
       if (key === "entry_id") {
+        this._loadPermissions();
         this._loadChoices();
         this._loadTvPlayers();
         this._loadManagerOptions();

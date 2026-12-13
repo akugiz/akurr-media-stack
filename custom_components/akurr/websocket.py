@@ -15,7 +15,7 @@ from homeassistant.core import callback
 
 from . import feed, jellyfin_library, manager, tv_playback
 from .api import MediaError
-from .const import DOMAIN, JELLYFIN_POSTER_URL, MAX_SEERR_EXPLORE_TITLES, TORRENT_HASH_PATTERN
+from .const import DOMAIN, JELLYFIN_POSTER_URL, MAX_SEERR_EXPLORE_TITLES, TORRENT_HASH_PATTERN, VIEWER_FIELDS
 from .models import media_result
 
 
@@ -68,6 +68,80 @@ def _library_poster(hass, connection, coordinator, item):
 def ws_entries(hass, connection, msg):
     connection.send_result(msg["id"], [{"entry_id": c.entry.entry_id, "title": c.entry.title, "services": list(c.clients)}
                                       for c in hass.data.get(DOMAIN, {}).values()])
+
+
+def _update_permissions(data, accounts, changes):
+    """Apply only the checkboxes changed by this editor to the latest entry."""
+    connections = dict(data["connections"])
+    updated = {**data, "connections": connections}
+    seen = set()
+    for change in changes:
+        service, uid, allowed = change["service"], change["user_id"], change["allowed"]
+        if (service not in connections or service not in ("seerr", *VIEWER_FIELDS)
+                or uid not in accounts or type(allowed) is not bool or (service, uid) in seen):
+            raise MediaError("The accounts or services changed. Reload permissions and try again.")
+        seen.add((service, uid))
+        if service == "seerr":
+            target, key = updated, "allowed_requesters"
+        else:
+            target = connections[service] = dict(connections[service])
+            key = VIEWER_FIELDS[service]
+        members = set(target.get(key, []))
+        if allowed:
+            members.add(uid)
+        else:
+            members.discard(uid)
+        target[key] = sorted(members)
+    return updated
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "akurr/permissions",
+    vol.Required("entry_id"): vol.All(str, vol.Length(min=1)),
+    vol.Optional("changes"): [{
+        vol.Required("service"): vol.In(("seerr", *VIEWER_FIELDS)),
+        vol.Required("user_id"): str,
+        vol.Required("allowed"): bool,
+    }],
+})
+@websocket_api.async_response
+async def ws_permissions(hass, connection, msg):
+    """Read or edit the connection's access lists, never the card configuration."""
+    admin = connection.user
+    if not (admin and admin.is_active and admin.is_admin):
+        connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can manage permissions.")
+        return
+    try:
+        accounts = {
+            user.id: user for user in await hass.auth.async_get_users()
+            if user.is_active and not user.system_generated and not user.is_admin
+        }
+        # Resolve the current entry after the asynchronous read. No await
+        # between reading the latest permissions and committing all changes.
+        if not msg.get("entry_id") or not (admin.is_active and admin.is_admin):
+            raise MediaError("Select an Akurr connection as an administrator.")
+        coordinator = hub(hass, msg)
+        entry = coordinator.entry
+        if changes := msg.get("changes"):
+            data = _update_permissions(entry.data, accounts, changes)
+            if data != entry.data:
+                hass.config_entries.async_update_entry(entry, data=data)
+                coordinator.async_update_listeners()
+
+        checks = {
+            "seerr": lambda c, u: permissions(c, u)["request"],
+            "jellyfin": jellyfin_library.can_view_library,
+            "jellystat": can_view_playback,
+        }
+        connection.send_result(msg["id"], {
+            "accounts": [{"id": u.id, "name": u.name or u.id} for u in accounts.values()],
+            "access": {
+                service: [u.id for u in accounts.values() if check(coordinator, u)]
+                for service, check in checks.items() if service in entry.data["connections"]
+            },
+        })
+    except MediaError as err:
+        connection.send_error(msg["id"], "media_error", str(err))
 
 
 @websocket_api.websocket_command({vol.Required("type"): "akurr/subscribe", vol.Optional("entry_id"): str})
@@ -256,7 +330,7 @@ async def ws_data(hass, connection, msg):
             )
         elif kind == "request_options":
             if not permissions(coordinator, connection.user)["request"]:
-                raise MediaError("Ask an administrator to add you to Akurr's allowed requesters.")
+                raise MediaError("Ask a Home Assistant admin to enable Seerr requests under Edit card → Permissions.")
             result = await coordinator.client("seerr").request_options(msg["media_type"], msg.get("media_id"), msg["is_4k"])
         else:
             result = await coordinator.client("seerr").title_ratings(msg["media_type"], msg["media_id"])
@@ -389,5 +463,5 @@ async def ws_action(hass, connection, msg):
 
 
 def register_commands(hass):
-    for command in (ws_entries, ws_subscribe, ws_data, ws_action):
+    for command in (ws_entries, ws_permissions, ws_subscribe, ws_data, ws_action):
         websocket_api.async_register_command(hass, command)

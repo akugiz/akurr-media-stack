@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.59
+
+- Manage Seerr requests, Jellyfin library access and Playback viewers under **Edit card → Permissions**. Home Assistant administrators can save changes across all cards using that Akurr connection. Existing selections carry over.
+- Update open cards when access changes, including the request form on an open movie or series.
+
 ## 0.1.58
 
 - Hide empty, retired and inaccessible folders from Radarr and Sonarr tabs. Keep all movies and shows in the library when folders change.

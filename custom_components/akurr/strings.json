@@ -3,12 +3,11 @@
     "step": {
       "user": {
         "title": "Your media server, together",
-        "description": "Choose your services. Each connection is tested in the next steps. Add or remove services later using Reconfigure. Allowed requesters can send Seerr requests; only Home Assistant administrators can control torrents and grab releases.",
+        "description": "Choose your services. Each connection is tested in the next steps. Add or remove services later using Reconfigure. Manage access in the Akurr dashboard under Edit card → Permissions.",
         "data": {
           "name": "Name",
           "services": "Services",
-          "poll_interval": "Download refresh interval (seconds)",
-          "allowed_requesters": "Allowed requesters"
+          "poll_interval": "Download refresh interval (seconds)"
         }
       },
       "qbittorrent": {
@@ -75,22 +74,20 @@
       },
       "jellystat": {
         "title": "Connect Jellystat",
-        "description": "Enter the base URL for Jellystat 1.x and an API key from Jellystat settings. Home Assistant administrators can see playback by default. Select any other accounts you want to share it with.",
+        "description": "Enter the base URL for Jellystat 1.x and an API key from Jellystat settings. Select viewers in Edit card → Permissions → Playback.",
         "data": {
           "url": "Jellystat URL",
           "verify_ssl": "Verify SSL certificate",
-          "api_key": "Jellystat API key (leave blank to keep saved key)",
-          "allowed_viewers": "Allowed playback viewers"
+          "api_key": "Jellystat API key (leave blank to keep saved key)"
         }
       },
       "jellyfin": {
         "title": "Connect Jellyfin",
-        "description": "Use your Jellyfin server URL and a key from the Jellyfin Dashboard under API Keys. Choose any additional Home Assistant accounts that can browse this server's movie and TV library.",
+        "description": "Use your Jellyfin server URL and a key from the Jellyfin Dashboard under API Keys. Select viewers in Edit card → Permissions → Jellyfin library.",
         "data": {
           "url": "Jellyfin server URL",
           "verify_ssl": "Verify SSL certificate",
-          "api_key": "Jellyfin API key (leave blank to keep saved key)",
-          "allowed_library_viewers": "Allowed library viewers"
+          "api_key": "Jellyfin API key (leave blank to keep saved key)"
         }
       }
     },

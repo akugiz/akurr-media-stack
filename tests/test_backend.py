@@ -13,7 +13,7 @@ from http.cookies import SimpleCookie
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "custom_components" / "akurr"
@@ -1161,6 +1161,12 @@ def load_framework_isolated_modules():
     core = ModuleType("homeassistant.core")
     core.callback = lambda function: function
     sys.modules[core.__name__] = core
+    class ConfigFlow:
+        def __init_subclass__(cls, **kwargs):
+            pass
+
+    sys.modules["homeassistant.config_entries"] = SimpleNamespace(ConfigFlow=ConfigFlow, OptionsFlow=object)
+    sys.modules["homeassistant.helpers.selector"] = ModuleType("selector")
     exceptions = ModuleType("homeassistant.exceptions")
     exceptions.HomeAssistantError = type("HomeAssistantError", (Exception,), {})
     sys.modules[exceptions.__name__] = exceptions
@@ -1192,6 +1198,7 @@ def load_framework_isolated_modules():
 
 
 COMMANDS, COORDINATOR = load_framework_isolated_modules()
+from akurr_test.config_flow import AkurrConfigFlow
 
 
 class NotificationTests(unittest.IsolatedAsyncioTestCase):
@@ -1325,6 +1332,114 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(other["poster"])
         self.assertNotIn("image", _phone_notice("radarr", {1: other}, phones, now))
         self.assertNotIn("image", _phone_notice("sonarr", {1: first, 2: other}, phones, now))
+
+
+class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = NoNetworkLoop
+
+    def setUp(self):
+        def account(uid, admin=False, active=True, system=False):
+            return SimpleNamespace(id=uid, name=uid.title(), is_admin=admin, is_active=active, system_generated=system)
+
+        self.admin, self.viewer = account("admin", admin=True), account("viewer")
+        users = [self.admin, self.viewer, account("family"), account("inactive", active=False), account("system", system=True)]
+        self.entry = SimpleNamespace(entry_id="home", data={
+            "allowed_requesters": ["family"], "poll_interval": 15,
+            "connections": {
+                "seerr": {"api_key": "private", "user_id": 7},
+                "jellyfin": {"allowed_library_viewers": ["family"], "api_key": "private"},
+                "jellystat": {"allowed_viewers": []}, "radarr": {"api_key": "private"},
+            },
+        })
+        self.coordinator = SimpleNamespace(
+            entry=self.entry, async_update_listeners=Mock(),
+            data={"services": {"jellyfin": {}, "jellystat": {}, "seerr": {}}},
+        )
+        self.hass = SimpleNamespace(
+            data={"akurr": {"home": self.coordinator, "other": SimpleNamespace(entry=SimpleNamespace(data={}))}},
+            auth=SimpleNamespace(async_get_users=AsyncMock(return_value=users)),
+            config_entries=SimpleNamespace(
+                async_update_entry=Mock(side_effect=lambda entry, data, **kw: setattr(entry, "data", data)),
+                async_reload=AsyncMock(),
+            ),
+        )
+        self.results, self.errors = [], []
+        self.conn = SimpleNamespace(user=self.admin, send_result=lambda _, value: self.results.append(value),
+                                    send_error=lambda *args: self.errors.append(args))
+
+    async def command(self, **fields):
+        await COMMANDS.ws_permissions(self.hass, self.conn, {"id": 1, "entry_id": "home", **fields})
+
+    async def test_admin_edits_existing_grants_and_updates_subscribers_without_exposing_secrets(self):
+        await self.command()
+        self.assertEqual(self.results[0], {
+            "accounts": [{"id": "viewer", "name": "Viewer"}, {"id": "family", "name": "Family"}],
+            "access": {"seerr": ["family"], "jellyfin": ["family"], "jellystat": []},
+        })
+        self.hass.config_entries.async_update_entry.assert_not_called()
+        before = self.entry.data
+        await self.command(changes=[
+            {"service": "seerr", "user_id": "viewer", "allowed": True},
+            {"service": "jellyfin", "user_id": "family", "allowed": False},
+            {"service": "jellystat", "user_id": "viewer", "allowed": True},
+        ])
+        self.assertFalse(self.errors)
+        self.assertEqual(self.entry.data["allowed_requesters"], ["family", "viewer"])
+        self.assertEqual(before["connections"]["jellyfin"]["allowed_library_viewers"], ["family"])
+        self.assertEqual(self.entry.data["connections"]["jellyfin"], {"allowed_library_viewers": [], "api_key": "private"})
+        self.assertEqual(self.entry.data["connections"]["seerr"], before["connections"]["seerr"])
+        self.assertEqual(self.entry.data["poll_interval"], 15)
+        self.assertEqual(self.hass.data["akurr"]["other"].entry.data, {})
+        self.coordinator.async_update_listeners.assert_called_once_with()
+        state = COMMANDS.snapshot(self.coordinator, self.viewer)
+        self.assertEqual(state["permissions"], {"request": True, "manage": False})
+        self.assertEqual(set(state["services"]), {"jellystat", "seerr"})
+        self.assertNotIn("private", json.dumps(self.results))
+        await self.command(changes=[{"service": "seerr", "user_id": "viewer", "allowed": False}])
+        self.assertFalse(COMMANDS.permissions(self.coordinator, self.viewer)["request"])
+        self.conn.user = self.viewer
+        await COMMANDS.ws_action(self.hass, self.conn, {"id": 2, "entry_id": "home", "action": "request"})
+        self.assertEqual(self.errors[-1][1], "unauthorized")
+
+    async def test_requesters_viewers_and_inactive_admins_cannot_read_or_edit_permissions(self):
+        for user in [self.viewer, SimpleNamespace(id="family", is_active=True, is_admin=False),
+                     SimpleNamespace(id="disabled", is_active=False, is_admin=True)]:
+            self.conn.user = user
+            await self.command()
+            await self.command(changes=[{"service": "seerr", "user_id": "viewer", "allowed": True}])
+        self.assertFalse(self.results)
+        self.assertEqual([err[1] for err in self.errors], ["unauthorized"] * 6)
+        self.hass.auth.async_get_users.assert_not_awaited()
+        self.hass.config_entries.async_update_entry.assert_not_called()
+
+    async def test_invalid_or_disconnected_targets_reject_the_whole_batch(self):
+        valid = {"service": "seerr", "user_id": "viewer", "allowed": True}
+        del self.entry.data["connections"]["jellystat"]
+        for fields in ({"user_id": "admin"}, {"user_id": "inactive"}, {"user_id": "system"}, {"user_id": "gone"},
+                       {"service": "radarr"}, {"service": "jellystat"}, {"allowed": False}, {"allowed": "yes"}):
+            await self.command(changes=[valid, {**valid, **fields}])
+        await self.command(entry_id="unknown", changes=[valid])
+        self.assertFalse(self.results)
+        self.assertEqual(len(self.errors), 9)
+        self.assertEqual(self.entry.data["allowed_requesters"], ["family"])
+        self.hass.config_entries.async_update_entry.assert_not_called()
+        self.coordinator.async_update_listeners.assert_not_called()
+
+    async def test_reconfigure_keeps_latest_permissions_even_if_card_changes_mid_flow(self):
+        flow = AkurrConfigFlow()
+        flow.hass = self.hass
+        flow._reconfigure_entry = self.entry
+        flow._connections = dict(self.entry.data["connections"])
+        flow.async_abort = Mock()
+        await self.command(changes=[
+            {"service": service, "user_id": "viewer", "allowed": True}
+            for service in ("seerr", "jellyfin", "jellystat")
+        ])
+        await flow._next()
+        self.assertTrue(COMMANDS.permissions(self.coordinator, self.viewer)["request"])
+        self.assertTrue(COMMANDS.can_view_playback(self.coordinator, self.viewer))
+        self.assertTrue(COMMANDS.jellyfin_library.can_view_library(self.coordinator, self.viewer))
+        self.hass.config_entries.async_reload.assert_awaited_once_with("home")
 
 
 class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):

@@ -2570,6 +2570,171 @@ test("settings sections stay open or closed when the editor redraws", async () =
   assert.deepEqual(openSections(), ["jellyfin", "library-categories"]);
 });
 
+test("admins save Seerr, library and Playback permissions separately from card settings", async () => {
+  const editor = AkurrCard.getConfigElement();
+  const hass = createDemoHass();
+  const send = hass.callWS;
+  const writes = [];
+  let fail = true;
+  hass.callWS = async msg => {
+    if (msg.type === "akurr/permissions" && msg.changes) {
+      writes.push(msg);
+      if (fail) throw new Error("Save failed <retry>");
+    }
+    return send(msg);
+  };
+  editor.setConfig({title: "Home"});
+  editor.hass = hass;
+  await editor._load();
+  const change = (service, value, checked) => editor._change({target: {dataset: {accessService: service}, value, checked}});
+  const markup = () => editor.shadowRoot.innerHTML;
+  const original = structuredClone(editor._config);
+  assert.match(markup(), /data-settings-section="permissions"[\s\S]*Seerr requests[\s\S]*Jellyfin library[\s\S]*Playback/);
+  assert.match(markup(), /data-access-service="seerr" value="requester"\s+checked/);
+  assert.doesNotMatch(markup(), /data-access-service="\w+" value="admin"/);
+  assert.match(markup(), /data-permissions="save" disabled/);
+  change("seerr", "requester", false);
+  change("seerr", "viewer", true);
+  change("jellyfin", "viewer", true);
+  change("jellystat", "requester", true);
+  change("jellystat", "requester", false);
+  assert.equal(writes.length, 0);
+  assert.match(markup(), /Unsaved changes/);
+  await editor._loadPermissions(true);
+  assert.match(markup(), /Save failed &lt;retry&gt;/);
+  assert.match(markup(), /data-access-service="seerr" value="viewer"\s+checked/);
+  fail = false;
+  await Promise.all([editor._loadPermissions(true), editor._loadPermissions(true)]);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes.at(-1), {type: "akurr/permissions", entry_id: "akurr-demo", changes: [
+    {service: "seerr", user_id: "requester", allowed: false},
+    {service: "seerr", user_id: "viewer", allowed: true},
+    {service: "jellyfin", user_id: "viewer", allowed: true},
+  ]});
+  assert.deepEqual(editor._config, original);
+  assert.match(markup(), /Permissions saved/);
+  await editor._loadPermissions();
+  assert.deepEqual(editor._permissions.access, {seerr: ["viewer"], jellyfin: ["viewer"], jellystat: []});
+  let snapshot;
+  const stop = await hass.connection.subscribeMessage(state => { snapshot = state; });
+  hass.setRole("viewer");
+  assert.equal(snapshot.permissions.request, true);
+  assert.equal(snapshot.permissions.manage, false);
+  assert.ok(snapshot.services.jellyfin);
+  assert.equal(snapshot.services.jellystat, undefined);
+  hass.setRole("requester");
+  assert.equal(snapshot.permissions.request, false);
+  stop();
+});
+
+test("a viewer cannot grant access through card YAML, visibility or the editor", async () => {
+  const hass = createDemoHass();
+  hass.setRole("viewer");
+  const send = hass.callWS, messages = [];
+  hass.callWS = msg => { messages.push(msg); return send(msg); };
+  const config = {allowed_requesters: ["viewer"], permissions: {request: true}, tab_visibility: {seerr: {mode: "everyone"}}};
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig(config);
+  editor.hass = hass;
+  await editor._load();
+  assert.doesNotMatch(editor.shadowRoot.innerHTML, /data-settings-section="permissions"|data-access-service/);
+  assert.ok(!messages.some(m => m.type === "akurr/permissions" || m.type === "config/auth/list"));
+  const card = new AkurrCard();
+  card.setConfig(config);
+  card.hass = hass;
+  await card._connect();
+  try {
+    await card._openMedia({id: 42, title: "Test", media_type: "movie"});
+    assert.match(card.shadowRoot.innerHTML, /Edit card → Permissions → Seerr requests/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="send-request"/);
+    assert.equal(card._canRequest(), false);
+    await assert.rejects(send({type: "akurr/permissions", entry_id: "akurr-demo"}), /Administrator/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("a permission change updates an open Seerr dialog and revocation cancels stale choices", async () => {
+  const card = await connectedCard();
+  const send = card._hass.callWS;
+  const sent = [], late = Promise.withResolvers();
+  card._hass.callWS = message => {
+    if (message.kind === "request_options") return message.is_4k ? late.promise : {profiles: [], seasons: [2]};
+    if (message.action === "request") sent.push(message);
+    return send(message);
+  };
+  try {
+    card._hass.setRole("viewer");
+    await card._openMedia({id: 42, title: "Test", media_type: "tv"});
+    card._hass.setRole("requester");
+    await Promise.resolve();
+    assert.match(card.shadowRoot.innerHTML, /data-action="send-request"/);
+    assert.deepEqual([...card._dialog.seasons], [2]);
+    const loading = card._loadOptions4k(true);
+    card._hass.setRole("viewer");
+    late.resolve({seasons: [3]});
+    await loading;
+    assert.equal(card._dialog.options, null);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="send-request"/);
+    await card._sendRequest();
+    assert.deepEqual(sent, []);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("permissions follow the selected Akurr connection and ignore stale replies", async () => {
+  const editor = AkurrCard.getConfigElement();
+  const hass = createDemoHass();
+  const slow = Promise.withResolvers();
+  const send = hass.callWS;
+  hass.callWS = msg => {
+    if (msg.type === "akurr/entries") return ["first", "second"].map(entry_id => ({entry_id, title: entry_id, services: ["seerr"]}));
+    if (msg.type === "akurr/permissions") return msg.entry_id === "first" ? slow.promise :
+      {access: {seerr: []}, accounts: [{id: "other", name: "Other <home>"}]};
+    return send(msg);
+  };
+  editor.setConfig({});
+  editor.hass = hass;
+  await editor._load();
+  assert.doesNotMatch(editor.shadowRoot.innerHTML, /data-access-service/);
+  editor.setConfig({entry_id: "first"});
+  editor.setConfig({entry_id: "second"});
+  slow.resolve({access: {seerr: ["old"]}, accounts: [{id: "old", name: "Previous house"}]});
+  await Promise.resolve();
+  assert.equal(editor._permissions.entryId, "second");
+  assert.match(editor.shadowRoot.innerHTML, /Other &lt;home&gt;/);
+  assert.doesNotMatch(editor.shadowRoot.innerHTML, /Previous house|data-access-service="jellyfin"/);
+});
+
+test("permission controls fit phones and desktops with long account names", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const editor = AkurrCard.getConfigElement();
+  editor.setConfig({});
+  editor.hass = createDemoHass();
+  await editor._load();
+  editor._entries[0].title = "Home".repeat(22);
+  editor._permissions.accounts[0].name = "Account".repeat(15);
+  editor._openSections.add("permissions");
+  editor._change({target: {dataset: {accessService: "seerr"}, value: "viewer", checked: true}});
+  const markup = editor.shadowRoot.innerHTML.match(/<style>[\s\S]*?<\/style>/)[0] + editor._renderPermissions();
+  const page = `<!doctype html><meta charset="utf-8"><div id="host"></div><script>
+    const host = document.getElementById("host"), root = host.attachShadow({mode: "open"});
+    root.innerHTML = ${JSON.stringify(markup)};
+    const results = [280, 320, 390, 600, 800].map(width => {
+      host.style.width = width + "px";
+      const inputs = [...root.querySelectorAll("input")];
+      return inputs.length === 6 && inputs.every(el => el.closest("label").offsetHeight >= 44) &&
+        !root.querySelector('[data-permissions="save"]').disabled &&
+        [...root.querySelectorAll("details,fieldset,.visibility-users,.category-controls,label")].every(el =>
+          el.offsetWidth > 0 && el.scrollWidth <= el.clientWidth + 1);
+    });
+    document.body.textContent = JSON.stringify(results);
+  </script>`;
+  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  assert.match(output, /<body>\[true,true,true,true,true\]<\/body>/);
+});
+
 test("the editor lists Home Assistant accounts and saves per-tab visibility choices", async () => {
   const editor = AkurrCard.getConfigElement();
   editor.setConfig({title: "Akurr"});
