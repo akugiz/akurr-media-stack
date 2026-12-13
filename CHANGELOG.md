@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.61
+
+- Link Home Assistant users to Jellyfin profiles under **Permissions → Household TVs & profiles**. The profile ID, individual library categories and Continue Watching work with **No TV access**.
+- Keep the profile when changing or removing a TV. Use Jellyfin’s own per-user libraries for movie and series browsing.
+- With Jellyfin connected, restrict the Playback tab to a linked member’s streams, history and posters. Administrators keep the household view. Existing non-admin Playback viewers need a linked profile to see the tab.
+
 ## 0.1.60
 
 - Assign a Jellyfin device and profile per Home Assistant account under **Edit card → Permissions → Household TVs**. Use one dashboard with individual playback, watch progress and TV remotes.

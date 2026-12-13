@@ -407,13 +407,18 @@ class JellystatClient(JsonClient):
         data = await self.request("GET", "proxy/getSessions")
         if not isinstance(data, list):
             raise MediaError("Jellystat returned invalid playback sessions.")
-        return [item for row in data if (item := session_row(row))]
+        return [{**item, "_profile_id": jellyfin_library.item_id(row.get("UserId"))}
+                for row in data if (item := session_row(row))]
 
-    async def history(self, limit=HISTORY_LIMIT):
-        data = await self.request("GET", "api/getHistory", params={"page": 1, "size": limit})
+    async def history(self, limit=HISTORY_LIMIT, *, profile_id=None):
+        params = {"page": 1, "size": limit}
+        if profile_id:
+            data = await self.request("POST", "api/getUserHistory", params=params, payload={"userid": profile_id})
+        else:
+            data = await self.request("GET", "api/getHistory", params=params)
         if not isinstance(data, dict) or not isinstance(data.get("results"), list):
             raise MediaError("Jellystat returned an invalid playback history.")
-        return history_rows(data["results"], limit)
+        return history_rows(data["results"], limit, profile_id=profile_id)
 
     async def poster(self, item_id):
         image_type, body = await self.request(

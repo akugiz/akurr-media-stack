@@ -2645,6 +2645,12 @@ test("Household TVs keeps per-person settings outside YAML and supports Samsung 
   assert.match(markup(), /Enable Jellyfin library above/);
   assert.doesNotMatch(markup(), /data-household-tv="device_id"/);
   grant("viewer", true);
+  assert.match(markup(), /Jellyfin profile<select data-household-tv="jellyfin_profile"[\s\S]*Erin[\s\S]*No TV access/);
+  choose("jellyfin_profile", "c".repeat(32));
+  assert.match(markup(), /Profile ID <code>c{32}<\/code>/);
+  await editor._loadPermissions(true);
+  assert.deepEqual(editor._permissions.tvs.viewer, {jellyfin_profile: "c".repeat(32)});
+  choose("jellyfin_profile", "");
   choose("device_id", "demo-tv");
   assert.match(markup(), /Choose a Jellyfin profile for Viewer/);
   assert.match(markup(), /data-permissions="save" disabled/);
@@ -2666,9 +2672,66 @@ test("Household TVs keeps per-person settings outside YAML and supports Samsung 
   assert.equal(editor._permissions.tvs.viewer.app_source, undefined);
   choose("device_id", "");
   await editor._loadPermissions(true);
+  assert.deepEqual(editor._permissions.tvs.viewer, {jellyfin_profile: "c".repeat(32)});
+  assert.match(markup(), /Viewer · Profile linked/);
+  choose("jellyfin_profile", "");
+  await editor._loadPermissions(true);
   assert.deepEqual(editor._permissions.tvs, {});
   assert.deepEqual(editor._permissions.access.jellyfin, ["viewer"]);
   assert.deepEqual(editor._config, original);
+});
+
+test("a profile without a TV uses only its own movie and TV categories, progress and Playback", async () => {
+  const card = await connectedCard();
+  const hass = card._hass;
+  const send = hass.callWS;
+  const allowed = "d".repeat(32);
+  const profile = "c".repeat(32);
+  const seen = [];
+  card.setConfig({jellyfin_device_id: "admin-tv", jellyfin_resume_profile: "a".repeat(32),
+    jellyfin_categories: [{name: "Movies English", library_id: "a".repeat(32)}]});
+  const grant = {type: "akurr/permissions", entry_id: "akurr-demo",
+    changes: ["jellyfin", "jellystat"].map(service => ({service, user_id: "viewer", allowed: true}))};
+  await send({...grant, tv_changes: [{user_id: "viewer", jellyfin_profile: profile}]});
+  hass.callWS = async msg => {
+    seen.push(msg);
+    if (msg.kind === "jellyfin_options") return {genres: [], libraries: [
+      {id: allowed, name: msg.media_type === "tv" ? "Serialai Lietuviskai" : "Filmai Lietuviski"},
+    ]};
+    if (msg.kind === "playback_history") return [{title: "Personal film", user: "Erin"}];
+    return send(msg);
+  };
+  try {
+    hass.setRole("viewer");
+    card._nav("jellyfin");
+    await card._loadJellyfinPage();
+    assert.equal(card._canPlayOnTv(), false);
+    assert.equal(card._canContinueWatching(), true);
+    assert.match(card.shadowRoot.innerHTML, /Continue Watching/);
+    assert.match(card.shadowRoot.innerHTML, /Filmai Lietuviski/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Movies English/);
+    assert.equal(seen.find(msg => msg.kind === "jellyfin_resume").jellyfin_profile, profile);
+    await card._selectJellyfinCategory(0);
+    assert.equal(seen.filter(msg => msg.kind === "jellyfin_movies").at(-1).library_id, allowed);
+    card._click({target: {closest: () => ({dataset: {action: "jellyfin-view", mediaType: "tv"}})}});
+    await card._loadJellyfinPage();
+    assert.match(card.shadowRoot.innerHTML, /Serialai Lietuviskai/);
+    await card._openJellyfinResume(card._jellyfinResume.items.find(row => row.media_type === "tv"));
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="play-on-tv"/);
+    card._closeDialog();
+    card.isConnected = true;
+    card._nav("jellystat");
+    await Promise.resolve();
+    assert.match(card.shadowRoot.innerHTML, /Personal film/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Bedroom TV|Breaking Bad/);
+    assert.ok(seen.some(msg => msg.kind === "playback_history" && !msg.jellyfin_profile));
+    hass.setRole("admin");
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Personal film/);
+    assert.match(card.shadowRoot.innerHTML, /Bedroom TV/);
+    await send({...grant, tv_changes: [{user_id: "viewer"}]});
+    hass.setRole("viewer");
+    assert.equal(card._service("jellystat"), undefined);
+  } finally { card.disconnectedCallback(); }
 });
 
 test("the shared card plays and resumes on the assigned TV without inheriting the admin TV or history", async () => {

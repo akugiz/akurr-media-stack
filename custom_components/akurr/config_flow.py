@@ -69,9 +69,18 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 connections[service] = {**connections[service], field: viewers}
         data = {"connections": connections, "poll_interval": self._poll,
                 "allowed_requesters": current.get("allowed_requesters", [])}
-        if ("jellyfin" in connections and current.get("tv_assignments")
-                and connections["jellyfin"].get("url") == current["connections"].get("jellyfin", {}).get("url")):
-            data["tv_assignments"] = current["tv_assignments"]
+        previous = current.get("connections", {})
+        linked = current.get("tv_assignments", {})
+        if "jellyfin" in connections and linked:
+            if connections["jellyfin"].get("url") == previous.get("jellyfin", {}).get("url"):
+                data["tv_assignments"] = linked
+            else:
+                # Never turn a personal library into unrestricted browsing on a new server.
+                field = VIEWER_FIELDS["jellyfin"]
+                connections["jellyfin"][field] = [uid for uid in connections["jellyfin"][field] if uid not in linked]
+        if "jellyfin" in previous and "jellyfin" not in connections and "jellystat" in connections:
+            # Standalone Jellystat has no Jellyfin profile to restrict the history to.
+            connections["jellystat"][VIEWER_FIELDS["jellystat"]] = []
         if self._reconfigure_entry:
             self.hass.config_entries.async_update_entry(self._reconfigure_entry, data=data, title=self._name)
             await self.hass.config_entries.async_reload(self._reconfigure_entry.entry_id)

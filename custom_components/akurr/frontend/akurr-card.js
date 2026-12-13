@@ -1,15 +1,15 @@
-import {styles} from "./styles.js?v=0.1.60";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.60";
-import {PAGES,esc,bytes,age,mediaStatus,percent,isLithuanian,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.60";
-import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.60";
-import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.60";
-import {updateLiveView} from "./live-view.js?v=0.1.60";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.60";
-import {canSaveTitle, groupEpisodeFiles, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.60";
-import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.60";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.60";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.60";
-import "./editor.js?v=0.1.60";
+import {styles} from "./styles.js?v=0.1.61";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.61";
+import {PAGES,esc,bytes,age,mediaStatus,percent,isLithuanian,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.61";
+import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.61";
+import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.61";
+import {updateLiveView} from "./live-view.js?v=0.1.61";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.61";
+import {canSaveTitle, groupEpisodeFiles, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.61";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.61";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.61";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.61";
+import "./editor.js?v=0.1.61";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
@@ -130,6 +130,9 @@ export class AkurrCard extends HTMLElement {
   getGridOptions(){return {columns:"full",rows:"auto",min_columns:6,min_rows:6};}
   _resetJellyfin() {
     this._stopTvPlaybackRefresh();
+    this._stopPlaybackRefresh();
+    this._playbackPosters = new Map();
+    this._loadingPlaybackPosters = new Set();
     for (const state of Object.values(this._jellyfinLibraries)) clearTimeout(state.searchTimer);
     this._jellyfinLibraries = {movie: newJellyfinLibrary(), tv: newJellyfinLibrary("tv")};
     this._jellyfinResume = {};
@@ -143,8 +146,6 @@ export class AkurrCard extends HTMLElement {
     const generation=++this._generation;
     this._unsubscribe?.();this._unsubscribe=null;this._connecting=true;this._error=null;this._data=null;
     this._resetJellyfin();
-    this._playbackPosters = new Map();
-    this._loadingPlaybackPosters = new Set();
     this._explore = null;
     this._requests = null;
     this._libraries = {};
@@ -252,7 +253,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.60</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.61</span></div></div>
       </aside><main class="main" data-page-view="${esc(page.id)}">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head">
@@ -293,7 +294,7 @@ export class AkurrCard extends HTMLElement {
     this._loadJellyfinResume();
   }
   _playbackData() {
-    return {...this._serviceData("jellystat"), ...this._livePlayback};
+    return {...this._serviceData("jellystat"), ...this._livePlayback, ...this._playbackRefresh?.personal};
   }
   _tvLaunch(dialog) {
     const launch = dialog?.tvLaunch;
@@ -567,6 +568,8 @@ export class AkurrCard extends HTMLElement {
     this._refreshPlayback(refresh);
   }
   async _refreshPlayback(refresh) {
+    if (this._data?.assigned_tv?.jellyfin_resume_profile && !refresh.loadingHistory &&
+        Date.now() >= (refresh.nextHistory || 0)) this._refreshProfileHistory(refresh);
     let update, delay = PLAYBACK_REFRESH_MS;
     try {
       const sessions = await this._ws("data", {kind: "playback_sessions"});
@@ -582,6 +585,19 @@ export class AkurrCard extends HTMLElement {
     if (panel) updateLiveView(panel, renderNowPlaying(this._playbackData(), this._service("jellystat").connected, this._playbackPosters));
     this._loadPlaybackPosters();
   }
+  async _refreshProfileHistory(refresh) {
+    refresh.loadingHistory = true;
+    try {
+      const history = await this._ws("data", {kind: "playback_history"});
+      refresh.personal = {history, history_error: null};
+    } catch {
+      refresh.personal = {...refresh.personal, history_error: "Could not refresh your Jellystat history."};
+    } finally {
+      refresh.loadingHistory = false;
+      refresh.nextHistory = Date.now() + 120000;
+    }
+    if (this._playbackRefresh === refresh) this._render({live: true});
+  }
   async _loadPlaybackPosters() {
     const ids = new Set(playbackPosterIds(this._playbackData()));
     const posters = this._playbackPosters;
@@ -595,7 +611,7 @@ export class AkurrCard extends HTMLElement {
     try { response = await this._ws("data", {kind: "playback_posters", poster_ids: missing}); }
     catch { response = {}; }
     for (const id of missing) loading.delete(id);
-    if (generation !== this._generation || !this._service("jellystat")) return;
+    if (generation !== this._generation || posters !== this._playbackPosters || !this._service("jellystat")) return;
     const current = new Set(playbackPosterIds(this._playbackData()));
     for (const id of missing) if (current.has(id)) posters.set(id, response?.[id] || null);
     if (this._page === "jellystat") this._render({live: true});
@@ -614,7 +630,7 @@ export class AkurrCard extends HTMLElement {
     else if(this._page==="qbittorrent")html+=this._downloads(managers);
     else if(["radarr","sonarr"].includes(this._page))html+=this._manager(this._page);
     else if(this._page==="seerr")html+=this._discover();
-    else if(this._page==="jellyfin")html+=renderJellyfinLibrary(this._jellyfinLibrary, this._config.jellyfin_categories, clearInputButton(), {
+    else if(this._page==="jellyfin")html+=renderJellyfinLibrary(this._jellyfinLibrary, this._jellyfinCategories(), clearInputButton(), {
       nowPlaying: this._tvPlaybackMarkup(null), continueWatching: this._continueWatching(),
     });
     else if(this._page==="jellystat")html+=renderPlayback(this._playbackData(),this._service("jellystat").connected,this._playbackPosters);
@@ -887,6 +903,12 @@ export class AkurrCard extends HTMLElement {
   get _jellyfinLibrary() {
     return this._jellyfinLibraries[this._jellyfinView];
   }
+  _jellyfinCategories() {
+    // Linked accounts use the server's own per-profile libraries, including
+    // when an admin has saved shortcuts pointing to other folders on this card.
+    if (this._data?.assigned_tv?.jellyfin_resume_profile || this._jellyfinView === "tv") return undefined;
+    return this._config.jellyfin_categories;
+  }
   _ensureJellyfinLibrary() {
     if (this._page !== "jellyfin" || !this._service("jellyfin")) return;
     const state = this._jellyfinLibrary;
@@ -941,8 +963,7 @@ export class AkurrCard extends HTMLElement {
     if (index === "all") {
       Object.assign(state, {query: "", libraryId: "", genreId: ""});
     } else {
-      const saved = state.mediaType === "movie" ? this._config.jellyfin_categories : undefined;
-      const category = jellyfinShortcuts(saved, state.options?.libraries)[Number(index)];
+      const category = jellyfinShortcuts(this._jellyfinCategories(), state.options?.libraries)[Number(index)];
       if (!category) return;
       state.libraryId = category.library_id || "";
       state.genreId = category.genre_id || "";

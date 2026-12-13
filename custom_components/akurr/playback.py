@@ -37,6 +37,12 @@ def _poster_id(value):
     return None
 
 
+def visible_rows(rows, profile_id):
+    """Keep unverified activity out of personal views and strip the internal owner ID."""
+    return [{key: value for key, value in row.items() if key != "_profile_id"}
+            for row in rows if isinstance(row, dict) and (not profile_id or row.get("_profile_id") == profile_id)]
+
+
 def _track_mode(direct, method):
     if direct is False:
         return "transcoding"
@@ -141,7 +147,7 @@ def _utc_date(value):
         return None
 
 
-def history_rows(groups, limit=HISTORY_LIMIT):
+def history_rows(groups, limit=HISTORY_LIMIT, *, profile_id=None):
     rows = []
     for group in groups:
         if not isinstance(group, dict):
@@ -151,11 +157,15 @@ def history_rows(groups, limit=HISTORY_LIMIT):
         for event in events[:limit] if isinstance(events, list) and events else [group]:
             if not isinstance(event, dict):
                 continue
+            owner = _poster_id(event.get("UserId", group.get("UserId")))
+            if profile_id and owner != profile_id:
+                continue
             title, episode = _title_and_episode(event.get("NowPlayingItemName") or group.get("NowPlayingItemName"),
                                                 event.get("SeriesName") or group.get("SeriesName"),
                                                 event.get("SeasonNumber", group.get("SeasonNumber")),
                                                 event.get("EpisodeNumber", group.get("EpisodeNumber")))
             rows.append({
+                "_profile_id": owner,
                 "title": title, "episode": episode, "user": _text(event.get("UserName")),
                 "poster_id": _poster_id(event.get("NowPlayingItemId")) or _poster_id(group.get("NowPlayingItemId")),
                 "device": _text(event.get("DeviceName")), "client": _text(event.get("Client")),

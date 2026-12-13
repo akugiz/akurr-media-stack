@@ -1,15 +1,15 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.60";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.60";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.60";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.60";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.60";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.61";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.61";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.61";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.61";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.61";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
 const ACCESS_GROUPS = [
   ["seerr", "Seerr requests", "Request movies and TV seasons and see the shared request history."],
-  ["jellyfin", "Jellyfin library", "Browse movies, TV shows and episodes in Jellyfin."],
+  ["jellyfin", "Jellyfin library", "Browse movies and TV shows. Link a profile below to use that person’s Jellyfin library permissions."],
   ["jellystat", "Playback", "See live streams and viewing history in Jellystat."],
 ];
 
@@ -337,7 +337,9 @@ class AkurrEditor extends HTMLElement {
         return `<label class="toggle"><input type="checkbox" data-access-service="${service}" value="${esc(id)}"
           ${checked ? "checked" : ""} ${busy ? "disabled" : ""}>${esc(name)}</label>`;
       }).join("");
-      return `<fieldset><legend>${title}</legend><p>${description}</p>
+      const hint = service === "jellystat" && access.jellyfin ?
+        "Show only the person’s own streams and watch history. Link their Jellyfin profile below to enable this tab." : description;
+      return `<fieldset><legend>${title}</legend><p>${hint}</p>
         <div class="visibility-users" role="group" aria-label="${title}">${rows}</div></fieldset>`;
     }).join("") : "";
     const dirty = changes.size || state.tvChanges.size;
@@ -369,9 +371,11 @@ class AkurrEditor extends HTMLElement {
   _renderHouseholdTvs(state) {
     const {member, accounts, tvChanges} = state;
     const assigned = id => tvChanges.get(id) || state.tvs[id] || {};
-    const members = accounts.map(({id, name}) => ({
-      id, name: this._libraryAllowed(state, id) && assigned(id).device_id ? `${name} · TV assigned` : name,
-    }));
+    const members = accounts.map(({id, name}) => {
+      const settings = assigned(id);
+      if (!this._libraryAllowed(state, id) || !settings.jellyfin_profile) return {id, name};
+      return {id, name: `${name} · ${settings.device_id ? "TV assigned" : "Profile linked"}`};
+    });
     const enabled = member && this._libraryAllowed(state, member);
     const tv = assigned(member);
     const {players = [], tvs = []} = this._tvOptions || {};
@@ -389,21 +393,25 @@ class AkurrEditor extends HTMLElement {
     ];
     const active = players.find(p => p.id === tv.device_id)?.profile_id;
     const mismatch = active && tv.jellyfin_profile && active !== tv.jellyfin_profile;
-    return `<fieldset ${state.busy ? "disabled" : ""}><legend>Household TVs</legend>
-      <p>Give each person their own Play on TV, remote and Continue Watching. Playback history access is separate.</p>
+    return `<fieldset ${state.busy ? "disabled" : ""}><legend>Household TVs &amp; profiles</legend>
+      <p>Link a Home Assistant user to their Jellyfin libraries and Continue Watching. A TV is optional.</p>
       ${tvSelect(state, "member", "Home Assistant user", "Choose a person", members, true)}
-      ${member && !enabled ? "<p>Enable Jellyfin library above for this person first. Removing library access also removes their TV.</p>" : ""}
-      ${enabled ? `<p>Open Jellyfin on their TV, sign in with their account and refresh devices.</p>
-        <button type="button" class="tv-refresh" data-tv-refresh ${this._tvLoading ? "disabled" : ""}>${this._tvLoading ? "Finding devices…" : "Refresh devices"}</button>
-        ${this._tvError || this._jellyfinProfilesError ? `<p role="alert">${esc(this._tvError || this._jellyfinProfilesError)}</p>` : ""}
-        ${tvSelect(tv, "device_id", "Jellyfin device", "No TV access", devices, true)}
-        ${tv.device_id ? `${tvSelect(tv, "jellyfin_profile", "Jellyfin profile", "Choose their profile", profiles, true)}
+      ${member && !enabled ? "<p>Enable Jellyfin library above for this person first. Removing library access also removes their profile and TV.</p>" : ""}
+      ${enabled ? `${tvSelect(tv, "jellyfin_profile", "Jellyfin profile", "Shared library · all titles", profiles, true)}
+        ${this._jellyfinProfilesError ? `<p role="alert">${esc(this._jellyfinProfilesError)}</p>` : ""}
+        ${tv.jellyfin_profile ? `<p>Profile ID <code>${esc(tv.jellyfin_profile)}</code></p>` :
+          '<p>Without a linked profile, this person can browse the entire shared Jellyfin library.</p>'}
+        <button type="button" class="tv-refresh" data-tv-refresh ${this._tvLoading ? "disabled" : ""}>${this._tvLoading ? "Refreshing…" : "Refresh profiles and devices"}</button>
+        ${tvSelect(tv, "device_id", "Jellyfin device (optional)", "No TV access", devices, true)}
+        ${this._tvError ? `<p role="alert">${esc(this._tvError)}</p>` : ""}
+        ${tv.device_id ? `
           ${mismatch ? '<p role="alert">This TV is signed in to a different profile. Switch profiles on the TV before playing.</p>' : ""}
           ${tvSelect(tv, "tv_entity", "TV in Home Assistant (optional)", "No paired TV", tvs, true)}
           ${tvSelect({launch}, "launch", "Open Jellyfin", tv.tv_entity ? "Wake TV and open the app manually" : "Open the app manually", launches, true)}
           <p>${tv.wake_automation ? "Choose an automation that turns on this TV and opens Jellyfin. It runs when the app is disconnected." :
             "Pair a Samsung or LG TV for power and volume. If Jellyfin is missing from the sources, use a launch automation or open the app manually."}</p>
-          <p>Choose <b>No TV access</b> to remove this assignment.</p>` : ""}` : ""}
+          <p>Choose <b>No TV access</b> to keep the profile and remove TV controls.</p>` :
+          "<p>To add a TV later, open Jellyfin on it and refresh devices.</p>"}` : ""}
     </fieldset>`;
   }
 
@@ -419,8 +427,12 @@ class AkurrEditor extends HTMLElement {
       const saved = state.tvs[id] || {};
       let tv = {...(state.tvChanges.get(id) || saved)};
       if (field === "device_id") {
-        if (value !== tv.device_id) tv = value ? {device_id: value} : {};
+        if (value !== tv.device_id) {
+          tv = tv.jellyfin_profile ? {jellyfin_profile: tv.jellyfin_profile} : {};
+          if (value) tv.device_id = value;
+        }
       } else if (field === "jellyfin_profile" || field === "tv_entity") {
+        if (field === "jellyfin_profile" && !value) tv = {};
         if (value) tv[field] = value;
         else delete tv[field];
         if (field === "tv_entity") {

@@ -11,7 +11,7 @@ from time import monotonic
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from . import feed, manager
+from . import feed, manager, playback
 from .api import MediaError, make_client
 from .const import DOMAIN
 from .models import torrent_group
@@ -114,6 +114,13 @@ class AkurrCoordinator(DataUpdateCoordinator):
     async def playback_sessions(self):
         return await self.cached("jellystat/sessions", 1, self.client("jellystat").sessions)
 
+    async def profile_history(self, profile_id):
+        # Fetch the member's own latest plays, even if the last 15 shared plays
+        # all belong to someone else. Only load this when Playback is open.
+        return await self.cached(
+            f"jellystat/history/{profile_id}", 120, lambda: self.client("jellystat").history(profile_id=profile_id),
+        )
+
     async def _read_playback(self, client):
         previous = (self.data or {}).get("services", {}).get("jellystat", {}).get("data") or {}
         sessions, history = await asyncio.gather(
@@ -132,10 +139,14 @@ class AkurrCoordinator(DataUpdateCoordinator):
                 data[key] = result
         return data
 
-    async def playback_posters(self, poster_ids):
+    async def playback_posters(self, poster_ids, profile_id=None):
         data = (self.data or {}).get("services", {}).get("jellystat", {}).get("data") or {}
         _, sessions = self._cache.get("jellystat/sessions", (0, data.get("sessions", [])))
-        available = {row.get("poster_id") for row in (*sessions, *data.get("history", []))}
+        rows = [*sessions, *data.get("history", [])]
+        if profile_id:
+            _, history = self._cache.get(f"jellystat/history/{profile_id}", (0, []))
+            rows.extend(history)
+        available = {row.get("poster_id") for row in playback.visible_rows(rows, profile_id)}
         requested = [poster_id for poster_id in dict.fromkeys(poster_ids) if poster_id in available]
         if not requested:
             return {}

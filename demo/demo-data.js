@@ -161,7 +161,10 @@ export function createDemoHass(){
   const hasAccess = service => role === "admin" || access[service].includes(role);
   const tvAssignments = {};
   const assignedTv = () => hasAccess("jellyfin") && tvAssignments[role];
-  const canPlay = msg => role === "admin" || (assignedTv() && msg.device_id === assignedTv().device_id &&
+  const canViewPlayback = () => hasAccess("jellystat") && (role === "admin" || Boolean(assignedTv()));
+  const playbackRows = key => state.services.jellystat.data[key].filter(row =>
+    role === "admin" || (assignedTv()?.jellyfin_profile === demoJellyfinProfile.id && row.user === demoJellyfinProfile.name));
+  const canPlay = msg => role === "admin" || (assignedTv()?.device_id && msg.device_id === assignedTv().device_id &&
     (!msg.jellyfin_profile || msg.jellyfin_profile === assignedTv().jellyfin_profile));
   const series = structuredClone(shows);
   const requestedSeasons = new Map([[`${series[2].id}:false`, new Set([1])]]);
@@ -237,7 +240,8 @@ export function createDemoHass(){
     state.services.qbittorrent.data.counts=counts;
     state.services.radarr.data.downloaded_movie_ids = libraries.radarr.filter(movie => movie.has_file).map(movie => movie.tmdb_id);
     const services = {...state.services};
-    if (!hasAccess("jellystat")) delete services.jellystat;
+    if (!canViewPlayback()) delete services.jellystat;
+    else services.jellystat = {...services.jellystat, data: {sessions: playbackRows("sessions"), history: playbackRows("history")}};
     if (!hasAccess("jellyfin")) delete services.jellyfin;
     const tv = assignedTv();
     return structuredClone({...state,services,permissions:{manage:role==="admin",request:hasAccess("seerr")},
@@ -295,7 +299,7 @@ export function createDemoHass(){
           else if (service === "jellyfin") delete tvAssignments[user_id];
         }
         for (const {user_id, ...tv} of message.tv_changes || []) {
-          if (tv.device_id && access.jellyfin.includes(user_id)) tvAssignments[user_id] = tv;
+          if (tv.jellyfin_profile && access.jellyfin.includes(user_id)) tvAssignments[user_id] = tv;
           else delete tvAssignments[user_id];
         }
         if (message.changes || message.tv_changes) update();
@@ -359,10 +363,11 @@ export function createDemoHass(){
           const offset = message.offset || 0, page_size = 48;
           return {[tv ? "shows" : "movies"]: rows.slice(offset, offset + page_size), total: rows.length, offset, page_size};
         }
-        if (message.kind === "playback_sessions") {
-          if (!hasAccess("jellystat")) throw new Error("Playback is available to allowed viewers.");
+        if (message.kind === "playback_sessions" || message.kind === "playback_history") {
+          if (!canViewPlayback()) throw new Error("Playback is available to allowed viewers.");
+          if (message.kind === "playback_history") return structuredClone(playbackRows("history"));
           const elapsed = Math.floor((Date.now() - now) / 1000);
-          return state.services.jellystat.data.sessions.map(row => ({...row, position: Math.min(row.duration, row.position + elapsed)}));
+          return playbackRows("sessions").map(row => ({...row, position: Math.min(row.duration, row.position + elapsed)}));
         }
         if(message.kind==="library")return structuredClone(libraries[message.service]);
         if (message.kind === "edit_options") {

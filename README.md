@@ -36,7 +36,7 @@ The integration registers the JavaScript resource automatically in Lovelace stor
 ```yaml
 lovelace:
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.60
+    - url: /akurr/akurr-card.js?v=0.1.61
       type: module
 ```
 
@@ -85,8 +85,8 @@ Sign in as a Home Assistant administrator and open **Edit card → Permissions**
 |---|---|
 | Seerr requests | Request movies and TV seasons, including from Torrent.ai, and see the shared Seerr request history. |
 | Jellyfin library | Browse movies, series and episodes. |
-| Household TVs | Play on the assigned TV, use its remote and see the assigned Jellyfin profile's Continue Watching list. Requires Jellyfin library access. |
-| Playback | See live streams and viewing history from Jellystat. |
+| Household TVs & profiles | Browse the linked profile’s libraries and Continue Watching. Optionally pair a TV for playback and remote controls. |
+| Playback | See personal live streams and history in Jellystat. With Jellyfin connected, each non-admin needs a linked profile. |
 
 Akurr keeps the users selected in earlier versions. **Save permissions** updates the selected connection immediately, including other cards using it. Cancelling the dashboard editor afterwards leaves those permissions in place. Use **Tab visibility** to show or hide tabs on just one card.
 
@@ -107,17 +107,24 @@ Under **Edit card → Jellyfin → Library categories**, customize the shortcuts
 
 Administrators can browse the library by default. Choose **Edit card → Permissions → Jellyfin library** to share library access with other Home Assistant accounts. The **Tab visibility** setting controls whether the tab appears on an individual card. Play on TV requires a Jellyfin app that supports remote playback.
 
-### One card for multiple TVs
+### One card for multiple Jellyfin profiles
 
-Each person signs into Home Assistant with their own account. Administrators keep the card's existing TV and Continue Watching settings. To add a household member, sign in as an administrator.
+Each person signs into Home Assistant with their own account. Administrators keep the card’s existing TV and Continue Watching settings.
 
-1. Open Jellyfin on the member's TV and sign in to their Jellyfin profile. Keep the app open during setup.
-2. In **Edit card → Permissions**, check their name under **Jellyfin library**. Leave **Playback** unchecked if they should only see their own viewing activity in Akurr.
-3. Under **Household TVs**, select their Home Assistant user. Press **Refresh devices** and select their **Jellyfin device** and **Jellyfin profile**. These control where playback goes and whose progress is shown.
-4. Optionally select their **TV in Home Assistant** for power and volume. Under **Open Jellyfin**, select the Jellyfin source if available. If the TV lacks an app source, choose an enabled automation that wakes that TV and opens Jellyfin, or open the app manually. An automation runs when the Jellyfin device is disconnected.
-5. Press **Save permissions**. Test **Play on TV** as that person. To remove an assignment, select **No TV access** and save. Removing library access also clears the assignment.
+1. As an administrator, open **Edit card → Permissions** and check the member under **Jellyfin library**.
+2. Under **Household TVs & profiles**, select their **Home Assistant user**, then their **Jellyfin profile**. Akurr shows the profile ID and saves it for that Home Assistant account across cards on the same connection. No password or TV connection is needed.
+3. Leave **Jellyfin device** on **No TV access** to keep browsing and Continue Watching without a remote. If the member also wants personal streams and viewing history, check **Playback**.
+4. Press **Save permissions**. Check **Movies** and **TV shows** from the member’s account.
 
-Akurr uses the saved assignment across cards on the same connection. It checks the TV session's Jellyfin profile before sending playback commands. If a different profile is active, switch profiles on the TV and try again. Akurr does not store household Jellyfin passwords or switch the signed-in TV user. Changing the Jellyfin server address clears TV assignments.
+For example, if the Jellyfin user can access only **Filmai Lietuviski** and **Serialai Lietuviskai**, those are the libraries Akurr should show. **All movies** and **All TV shows** use that user's permissions too. Linked profiles use categories from Jellyfin in place of shared shortcuts. This controls the Jellyfin tab and progress. Other services such as Seerr have separate permissions.
+
+**Shared library · all titles** gives access to the full shared catalogue and clears the profile and TV link. Uncheck **Jellyfin library** to remove access entirely. Changing the server address removes linked members’ library access until you link them again.
+
+### Optional TV setup
+
+Open Jellyfin on the member's TV, sign into their profile and leave the app open. In **Household TVs & profiles**, select the member, press **Refresh profiles and devices**, then choose the **Jellyfin device**. Select **TV in Home Assistant** for power and volume. Under **Open Jellyfin**, select an available Jellyfin source, an automation that wakes the TV and launches Jellyfin, or manual startup. Save permissions.
+
+Akurr checks the TV session's Jellyfin profile before sending playback commands. If a different profile is active, switch profiles on the TV and try again. Choosing **No TV access** removes the remote and keeps the linked profile.
 
 **Samsung Tizen** — Enable network wake on the TV and test power in the [Samsung Smart TV integration](https://www.home-assistant.io/integrations/samsungtv/). Some TVs only expose TV and HDMI inputs. If Jellyfin is missing from **Jellyfin device** even when it is open, confirm the app is connected to this server and supports remote playback.
 
@@ -226,6 +233,8 @@ Use **Previous** and **Next** to browse the grid. In **Edit card → Seerr → E
 Use the **X** in a search field to clear the search or filter. Clearing Discover also clears the search in the top bar and returns to browsing.
 
 To add **Playback**, open **Akurr → Reconfigure** and select **Jellystat (Playback)**. Use the Jellystat base URL reachable by Home Assistant and a key from Jellystat's settings. Home Assistant administrators can see Playback by default. Choose other viewers under **Edit card → Permissions → Playback**.
+
+With Jellyfin connected, administrators see the household view. Other viewers see only streams and watch history matching their linked Jellyfin user ID. Without a linked profile, the tab stays hidden for that viewer. Continue Watching is independent of this checkbox. Jellystat-only installations share household activity with selected viewers. If you remove Jellyfin, reselect any viewers who should have that shared access.
 
 **Now playing** shows which video and audio tracks are direct or transcoding. When Jellyfin provides the details, Akurr shows the source and output formats, bitrate, processing speed in frames per second, and transcode reasons. A paused stream shows the last reported speed. Cover art is loaded from Jellystat for current sessions and recent plays.
 

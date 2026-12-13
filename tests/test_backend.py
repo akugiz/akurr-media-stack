@@ -1409,15 +1409,119 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(COMMANDS.jellyfin_library.can_view_library(self.coordinator, family))
         self.assertFalse(self.entry.data["tv_assignments"])
 
+    async def test_profile_only_link_applies_to_movies_tv_and_continue_watching_without_tv_access(self):
+        profile = "a" * 32
+        await self.command(changes=[{"service": "jellyfin", "user_id": "viewer", "allowed": True}],
+                           tv_changes=[{"user_id": "viewer", "jellyfin_profile": profile}])
+        self.assertFalse(self.errors)
+        self.assertEqual(self.results[-1]["tv_assignments"]["viewer"], {"jellyfin_profile": profile})
+        self.conn.user = self.viewer
+        state = COMMANDS.snapshot(self.coordinator, self.viewer)
+        self.assertIsNone(state["assigned_tv"]["jellyfin_device_id"])
+        self.assertEqual(state["assigned_tv"]["jellyfin_resume_profile"], profile)
+        movies, shows, blocked = "b" * 32, "c" * 32, "d" * 32
+        libraries = {"Items": [
+            {"Id": movies, "CollectionType": "movies", "Name": "Filmai Lietuviski"},
+            {"Id": shows, "CollectionType": "tvshows", "Name": "Serialai Lietuviskai"},
+        ]}
+        titles = {"Items": [], "TotalRecordCount": 0}
+        session = Session(Response(libraries), Response({"Items": []}), Response(titles),
+                          Response(libraries), Response({"Items": []}), Response(titles), Response({"Items": []}))
+        client = JellyfinClient(session, {"url": "https://media.test", "api_key": "test-key"})
+        self.coordinator.client = lambda name: client
+        cache = {}
+
+        async def cached(key, ttl, function):
+            if key not in cache:
+                cache[key] = await function()
+            return cache[key]
+
+        self.coordinator.cached = cached
+        msg = {"id": 1, "entry_id": "home", "offset": 0, "movie_query": "", "movie_sort": "title"}
+        for kind, media, library in (("jellyfin_movies", "movie", movies), ("jellyfin_shows", "tv", shows)):
+            await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": "jellyfin_options", "media_type": media})
+            self.assertEqual([row["id"] for row in self.results[-1]["libraries"]], [library])
+            await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": kind, "library_id": library, "jellyfin_profile": blocked})
+            self.assertEqual(session.calls[-1][2]["params"]["parentId"], library)
+            calls = len(session.calls)
+            await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": kind, "library_id": blocked})
+            self.assertIn("unavailable", self.errors[-1][2])
+            self.assertEqual(len(session.calls), calls)
+        await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": "jellyfin_resume", "jellyfin_profile": profile})
+        self.assertEqual([call[2]["params"]["userId"] for call in session.calls], [profile] * 7)
+        self.assertTrue(session.calls[-1][1].endswith("/UserItems/Resume"))
+        await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": "jellyfin_resume", "jellyfin_profile": blocked})
+        for action in ("play_on_tv", "tv_playback_control"):
+            await COMMANDS.ws_action(self.hass, self.conn, {**msg, "action": action, "device_id": "admin-tv"})
+        await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": "tv_playback_status"})
+        self.assertEqual([err[1] for err in self.errors[-4:]], ["unauthorized"] * 4)
+        self.assertFalse(session.responses)
+
+    async def test_profile_playback_filters_live_streams_history_and_posters_by_id_and_fails_closed(self):
+        profile, other = "a" * 32, "b" * 32
+        mine, theirs, old = "c" * 32, "d" * 32, "e" * 32
+        await self.command(changes=[{"service": service, "user_id": "viewer", "allowed": True}
+                                    for service in ("jellystat", "jellyfin")],
+                           tv_changes=[{"user_id": "viewer", "jellyfin_profile": profile}])
+        self.assertFalse(self.errors)
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = self.entry
+        coordinator._locks, coordinator._cache = {}, {}
+        self.hass.data["akurr"]["home"] = coordinator
+        self.conn.user = self.viewer
+        my_movie = {"UserId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "UserName": "Same name",
+                    "NowPlayingItem": {"Id": mine, "Name": "Personal film"}}
+        other_movie = {"UserId": other, "UserName": "Same name", "NowPlayingItem": {"Id": theirs, "Name": "Private film"}}
+        mystery = {"UserName": "Same name", "NowPlayingItem": {"Id": theirs, "Name": "Unverified"}}
+        shared = {"results": [
+            {"UserId": other, "NowPlayingItemName": "Private history", "NowPlayingItemId": theirs},
+            {"UserId": profile, "NowPlayingItemName": "My history", "NowPlayingItemId": mine},
+        ]}
+        personal = {"results": [
+            {"UserId": profile, "NowPlayingItemName": "Older film", "NowPlayingItemId": old},
+            {"UserId": other, "NowPlayingItemName": "Private history", "NowPlayingItemId": theirs},
+            {"NowPlayingItemName": "Unverified"},
+        ]}
+        session = Session(Response([my_movie, other_movie, mystery]), Response(shared), Response(personal))
+        client = JellystatClient(session, {"url": "https://stats.test", "api_key": "test"})
+        client.poster = AsyncMock(return_value="poster")
+        coordinator.clients = {"jellystat": client}
+        data = {"sessions": await coordinator.playback_sessions(), "history": await client.history()}
+        coordinator.data = {"services": {"jellystat": {"data": data}, "jellyfin": {}}}
+        admin = COMMANDS.snapshot(coordinator, self.admin)["services"]["jellystat"]["data"]
+        self.assertEqual(len(admin["sessions"]), 3)
+        self.assertEqual(len(admin["history"]), 2)
+        self.assertNotIn("_profile_id", json.dumps(admin))
+        first = COMMANDS.snapshot(coordinator, self.viewer)["services"]["jellystat"]["data"]
+        self.assertEqual([row["title"] for row in first["sessions"]], ["Personal film"])
+        self.assertEqual([row["title"] for row in first["history"]], ["My history"])
+        self.assertNotIn("_profile_id", json.dumps(first))
+        self.assertNotIn(theirs, json.dumps(first))
+        msg = {"id": 1, "entry_id": "home", "jellyfin_profile": other, "poster_ids": [mine, theirs, old]}
+        await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": "playback_sessions"})
+        self.assertEqual(self.results[-1], first["sessions"])
+        await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": "playback_history"})
+        self.assertEqual([row["title"] for row in self.results[-1]], ["Older film"])
+        self.assertEqual(session.calls[-1][:2], ("POST", "https://stats.test/api/getUserHistory"))
+        self.assertEqual(session.calls[-1][2]["json"], {"userid": profile})
+        await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": "playback_posters"})
+        self.assertEqual(self.results[-1], {mine: "poster", old: "poster"})
+        self.assertFalse(self.errors)
+        self.entry.data["tv_assignments"] = {}
+        self.assertNotIn("jellystat", COMMANDS.snapshot(coordinator, self.viewer)["services"])
+        for kind in ("playback_sessions", "playback_history", "playback_posters"):
+            await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": kind})
+            self.assertEqual(self.errors[-1][1], "unauthorized")
+
     async def test_tv_assignments_require_an_active_viewer_and_both_ids(self):
         target = {"user_id": "family", "device_id": "bedroom", "jellyfin_profile": "a" * 32}
         for invalid in [{"user_id": "inactive"}, {"user_id": "admin"}, {"user_id": "viewer"},
-                        {"device_id": ""}, {"jellyfin_profile": ""}, {"app_source": "Jellyfin"},
+                        {"device_id": ""}, {"jellyfin_profile": ""}, {"jellyfin_profile": "0" * 32}, {"app_source": "Jellyfin"},
                         {"tv_entity": "media_player.bedroom", "app_source": "Jellyfin", "wake_automation": "automation.tv"}]:
             await self.command(changes=[{"service": "seerr", "user_id": "viewer", "allowed": True}],
                                tv_changes=[{**target, **invalid}])
         await self.command(tv_changes=[target, target])
-        self.assertEqual(len(self.errors), 8)
+        self.assertEqual(len(self.errors), 9)
         self.hass.config_entries.async_update_entry.assert_not_called()
 
     async def test_assigned_tv_rejects_other_devices_profiles_and_override_fields_before_contacting_jellyfin(self):
@@ -1566,7 +1670,8 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.async_update_listeners.assert_called_once_with()
         state = COMMANDS.snapshot(self.coordinator, self.viewer)
         self.assertEqual(state["permissions"], {"request": True, "manage": False})
-        self.assertEqual(set(state["services"]), {"jellystat", "seerr"})
+        self.assertEqual(self.results[-1]["access"]["jellystat"], ["viewer"])
+        self.assertEqual(set(state["services"]), {"seerr"})  # No Jellyfin profile linked yet.
         self.assertNotIn("private", json.dumps(self.results))
         await self.command(changes=[{"service": "seerr", "user_id": "viewer", "allowed": False}])
         self.assertFalse(COMMANDS.permissions(self.coordinator, self.viewer)["request"])
@@ -1617,6 +1722,11 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         flow._connections["jellyfin"] = {"url": "https://different.test"}
         await flow._next()
         self.assertNotIn("tv_assignments", self.entry.data)
+        self.assertFalse(COMMANDS.jellyfin_library.can_view_library(self.coordinator, self.viewer))
+        self.assertFalse(COMMANDS.can_view_playback(self.coordinator, self.viewer))
+        del flow._connections["jellyfin"]
+        await flow._next()
+        self.assertFalse(COMMANDS.can_view_playback(self.coordinator, self.viewer))
 
 
 class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
