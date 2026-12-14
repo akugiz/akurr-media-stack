@@ -129,6 +129,7 @@ def seerr_request_title(item, kind):
         "title": _detail_text(item.get("title")) or _detail_text(item.get("name")),
         "year": date[:4] if date[:4].isdigit() else "",
         "poster": artwork("posterPath", "w342"), "backdrop": artwork("backdropPath", "w780"),
+        "youtube_trailer_id": _seerr_trailer_id(item.get("relatedVideos")),
     }
 
 

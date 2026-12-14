@@ -319,6 +319,36 @@ test("Jellyfin category filters open movie details and play the library item", a
   }
 });
 
+test("Jellyfin offers a title search when Seerr fails or the TV show has no TMDB ID", async () => {
+  const card = await connectedCard();
+  const movie = {id: "a".repeat(32), title: 'The 12 Dates & "More"', year: 2026};
+  const show = {id: "b".repeat(32), title: "Test show", year: 2018, seasons: []};
+  const callWS = card._hass.callWS, requests = [];
+  card._hass.callWS = async message => {
+    if (message.kind === "jellyfin_movie") return {...movie, tmdb_id: 123};
+    if (message.kind === "jellyfin_show") return show;
+    if (message.kind === "seerr_details") {
+      requests.push(message.media_id);
+      throw new Error("Offline");
+    }
+    return callWS(message);
+  };
+  const query = () => {
+    const html = card.shadowRoot.innerHTML;
+    assert.doesNotMatch(html, /Watch trailer|<iframe/);
+    assert.match(html, /Find trailer/);
+    return new URL(html.match(/class="button discover-trailer" href="([^"]+)"/)[1]).searchParams.get("search_query");
+  };
+  try {
+    card._nav("jellyfin");
+    await card._openJellyfinMovie(movie);
+    assert.equal(query(), 'The 12 Dates & "More" 2026 movie official trailer');
+    await card._openJellyfinShow(show);
+    assert.equal(query(), "Test show 2018 TV series official trailer");
+    assert.deepEqual(requests, [123]);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Jellyfin shows local movie versions before loading the Seerr title credits and ratings", async () => {
   const card = await connectedCard();
   const url = "https://image.tmdb.org/t/p/w185/test-actor.jpg";
@@ -347,7 +377,9 @@ test("Jellyfin shows local movie versions before loading the Seerr title credits
     assert.match(html, /Denis Villeneuve/);
     assert.match(html, /Paul Atreides/);
     assert.match(html, /data-action="play-on-tv"/);
+    assert.doesNotMatch(html, /Find trailer|Watch trailer/);
     credits.resolve({
+      youtube_trailer_id: "Way9Dexny3w",
       directors: ["Denis Villeneuve"], tmdb_score: 8.1, imdb_id: "tt15239678",
       cast: [{name: "Actor & Actor", character: "Role <one>", portrait: url}],
     });
@@ -357,6 +389,9 @@ test("Jellyfin shows local movie versions before loading the Seerr title credits
       ["seerr_details", 693134], ["ratings", 693134], ["radarr_ratings", 693134],
     ]);
     assert.match(html, /Actor &amp; Actor[\s\S]*Role &lt;one&gt;/);
+    assert.match(html, /href="https:\/\/www\.youtube\.com\/watch\?v=Way9Dexny3w" target="_blank" rel="noopener noreferrer"/);
+    assert.match(html, /Watch trailer for Dune: Part Two on YouTube/);
+    assert.doesNotMatch(html, /Find trailer/);
     assert.ok(html.includes(`src="${url}"`));
     assert.match(html, /aria-label="TMDB 8\.1\/10, opens in a new tab"/);
     assert.match(html, /aria-label="Rotten Tomatoes critics 91%, opens in a new tab"/);
@@ -1098,8 +1133,11 @@ test("Jellyfin browses TV seasons, plays the next episode and resumes the chosen
     const dialog = card._dialog;
     assert.equal(dialog.showPanel, "episodes");
     assert.match(card.shadowRoot.innerHTML, /jellyfin-series-detail" data-panel="episodes"/);
+    assert.match(card.shadowRoot.innerHTML, /Watch trailer for Breaking Bad on YouTube/);
+    assert.match(card.shadowRoot.innerHTML, /watch[?]v=XZ8daibM3AE/);
     click({action: "jellyfin-show-panel", panel: "info"});
     assert.match(card.shadowRoot.innerHTML, /jellyfin-series-detail" data-panel="info"/);
+    assert.equal(card.shadowRoot.innerHTML.match(/Watch trailer for Breaking Bad/g)?.length, 1);
     assert.match(card.shadowRoot.innerHTML, /45–50 min per episode/);
     assert.match(card.shadowRoot.innerHTML, /Vince Gilligan/);
     assert.match(card.shadowRoot.innerHTML, /Bryan Cranston/);
@@ -1124,6 +1162,7 @@ test("Jellyfin browses TV seasons, plays the next episode and resumes the chosen
     const resume = card._jellyfinResume.items.find(item => item.media_type === "tv");
     click({action: "jellyfin-resume", itemId: resume.id});
     assert.match(card.shadowRoot.innerHTML, /Resume on TV/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Watch trailer|Find trailer/);
     await card._playOnTv();
     assert.equal(playback[2].jellyfin_item, resume.id);
     assert.equal(playback[2].jellyfin_profile, profile);
@@ -2209,6 +2248,31 @@ test("Seerr Requests keeps pending versions separate, filters the entire list an
   } finally { card.disconnectedCallback(); }
 });
 
+test("Seerr Requests and the season picker use the cached trailer without a request or title lookup", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const html = () => card.shadowRoot.innerHTML;
+  const calls = [];
+  const show = {request_id: 1, media_type: "tv", id: 1396, title: "Breaking Bad", youtube_trailer_id: "XZ8daibM3AE"};
+  card._hass.callWS = async message => {
+    calls.push(message.kind || message.action);
+    if (message.kind === "request_options") return {seasons: [2]};
+    return {results: [show, {id: 42, request_id: 2, media_type: "movie", title: "New Film", year: 2026,
+      youtube_trailer_id: "Way9Dexny3w&token=private"}, {id: 8, request_id: 3, media_type: "movie", title: "Movie #8"}]};
+  };
+  try {
+    card._nav("seerr");
+    await click("seerr-requests");
+    assert.match(html(), /watch[?]v=XZ8daibM3AE/);
+    assert.match(html(), /Find trailer for New Film on YouTube/);
+    assert.doesNotMatch(html(), /trailer for Movie #8|token=private/);
+    await click("request-more", {index: 0});
+    assert.match(html(), /Watch trailer for Breaking Bad on YouTube/);
+    assert.match(html(), /Season 2 selected/);
+    assert.deepEqual(calls, ["seerr_requests", "request_options"]);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Seerr Requests layout keeps filters and season actions accessible at phone and desktop widths", async t => {
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
@@ -2229,8 +2293,9 @@ test("Seerr Requests layout keeps filters and season actions accessible at phone
       host.style.width = width + "px";
       const card = root.querySelector(".request-card");
       const action = card.querySelector(".request-more");
-      const controls = [...root.querySelectorAll("button,select")];
-      return controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
+      const controls = [...root.querySelectorAll("button,select,a.discover-trailer")];
+      return root.querySelectorAll("a.discover-trailer").length === 2 &&
+        controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
         [...root.querySelectorAll("main,.request-card,.request-info,.request-history")].every(el => el.scrollWidth <= el.clientWidth + 1) &&
         root.querySelectorAll(".request-more").length === 1 &&
         (width > 400 || action.offsetWidth >= card.clientWidth - 26);

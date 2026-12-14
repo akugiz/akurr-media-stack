@@ -1,6 +1,6 @@
-import {bytes, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.68";
-import {renderTitleCast, renderTitleFacts, renderTitleRatings} from "./discover-view.js?v=0.1.68";
-import {playbackBitrate} from "./playback-view.js?v=0.1.68";
+import {bytes, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.69";
+import {renderTitleCast, renderTitleFacts, renderTitleRatings, renderTitleTrailer} from "./discover-view.js?v=0.1.69";
+import {playbackBitrate} from "./playback-view.js?v=0.1.69";
 
 const JELLYFIN_SORT_OPTIONS = [
   ["title", "Title A–Z"], ["year", "Newest release"], ["rating", "Highest rated"],
@@ -142,6 +142,11 @@ function renderJellyfinTitle(item, facts, overview, extra = "") {
   </div></div>`;
 }
 
+function renderJellyfinTrailer(item, dialog, mediaType) {
+  if (dialog.loading || dialog.creditsLoading) return "";
+  return renderTitleTrailer({title: item.title, year: item.year, media_type: mediaType}, dialog.credits?.youtube_trailer_id);
+}
+
 function renderJellyfinRatings(item, dialog, mediaType) {
   const credits = dialog.credits || {};
   return renderTitleRatings({
@@ -167,7 +172,8 @@ export function renderJellyfinMovie(dialog, playback) {
   const info = [["Genres", genres], ["Directed by", directors]];
   if (dialog.details && files.length < 2) info.push(["File size", jellyfinFileSize(file)], ...jellyfinFileFacts(file));
 
-  const extra = isMovie ? "" : renderTitleFacts([["Genres", genres], ...jellyfinFileFacts(movie)], "");
+  const extra = isMovie ? renderJellyfinTrailer(movie, dialog, "movie")
+    : renderTitleFacts([["Genres", genres], ...jellyfinFileFacts(movie)], "");
   return `${renderJellyfinTitle(movie, facts, overview, extra)}
   ${dialog.loading ? `<p class="discover-label" role="status">Loading movie details…</p>` : ""}
   ${dialog.detailsError ? `<div class="inline-error" role="alert">${esc(dialog.detailsError)}</div><button class="button" data-action="jellyfin-movie-retry">Reload details</button>` : ""}
@@ -217,7 +223,7 @@ export function renderJellyfinShow(dialog, canPlay, pending) {
     type="button" data-action="jellyfin-play-episode" data-item-id="${esc(episode.id)}" ${pending ? "disabled" : ""}>
     ${icon("play")} ${dialog.startingEpisode === episode.id ? "Starting…" : label}</button>` : "";
   return `<div class="jellyfin-series-detail" data-panel="${panel}">
-    ${renderJellyfinTitle(show, titleFacts)}
+    ${renderJellyfinTitle(show, titleFacts, null, renderJellyfinTrailer(show, dialog, "tv"))}
     <div class="tabs jellyfin-series-tabs" role="group" aria-label="Series view">
       ${[["info", "Info"], ["episodes", "Episodes"]].map(([key, name]) =>
         `<button type="button" class="tab ${panel === key ? "active" : ""}" data-action="jellyfin-show-panel"

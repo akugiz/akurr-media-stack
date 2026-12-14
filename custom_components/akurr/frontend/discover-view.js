@@ -1,5 +1,5 @@
-import {age, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.68";
-import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.68";
+import {age, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.69";
+import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.69";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {
@@ -64,6 +64,7 @@ function requestCard(row, index) {
   const backdrop = safeUrl(row.backdrop);
   const available = (row.is_4k ? row.media_status_4k : row.media_status) === 5;
   const action = available || [3, 4].includes(row.request_status) ? "Select seasons" : "Request more";
+  const trailer = renderTitleTrailer(row);
   const requested = age(row.requested_at);
   const updated = age(row.updated_at);
   return `<article class="request-card" data-live-key="seerr-request-${esc(row.request_id)}">
@@ -75,8 +76,11 @@ function requestCard(row, index) {
       ${updated && updated !== requested ? `<span>Updated <time datetime="${esc(row.updated_at)}">${esc(updated)}</time></span>` : ""}
       ${row.profile ? `<span>Profile <b>${esc(row.profile)}</b></span>` : ""}
     </div>
-    ${tv ? `<button type="button" class="button request-more" data-action="request-more" data-index="${index}"
-      aria-label="${action} for ${esc(row.title)}">${action} ${icon("arrow")}</button>` : ""}
+    ${tv || trailer ? `<div class="request-actions">
+      ${tv ? `<button type="button" class="button request-more" data-action="request-more" data-index="${index}"
+        aria-label="${action} for ${esc(row.title)}">${action} ${icon("arrow")}</button>` : ""}
+      ${trailer}
+    </div>` : ""}
   </article>`;
 }
 
@@ -223,12 +227,10 @@ export function renderTitleCast(cast = []) {
     }).join("")}</ul></section>`;
 }
 
-function renderDiscoverTrailer({row, details, detailsLoading}) {
-  if (detailsLoading) return "";
-  const key = details?.youtube_trailer_id;
+export function renderTitleTrailer(row, key = row.youtube_trailer_id) {
   const direct = typeof key === "string" && /^[A-Za-z0-9_-]{11}$/.test(key);
   const title = typeof row.title === "string" ? row.title.trim() : "";
-  if (!direct && (!title || title === "Unknown title")) return "";
+  if (!direct && (!title || title === "Unknown title" || /^(Movie|TV series) #\d+$/.test(title))) return "";
   const label = direct ? "Watch trailer" : "Find trailer";
   const query = [title, row.year, row.media_type === "tv" ? "TV series" : "movie", "official trailer"].filter(Boolean).join(" ");
   const url = direct ? `https://www.youtube.com/watch?v=${key}`
@@ -283,7 +285,7 @@ export function renderSeerrRequest(dialog, status) {
       ${(options.folders || []).map(f => `<option value="${esc(f)}" ${dialog.folder === f ? "selected" : ""}>${esc(f)}</option>`).join("")}
     </select></label>
   </div>`;
-  return `${dialog.seasonPicker ? `<div class="request-summary">${requestSummary(dialog.row)}</div>` : ""}
+  return `${dialog.seasonPicker ? `<div class="request-summary">${requestSummary(dialog.row)}</div>${renderTitleTrailer(dialog.row)}` : ""}
   <div class="request-form seerr-request">
     <label class="toggle"><input type="checkbox" data-change="request-4k" ${dialog.is4k ? "checked" : ""} ${lock}>Request 4K version</label>
     ${dialog.loading ? empty("Loading request options…", "", "refresh") : !dialog.options ?
@@ -322,7 +324,7 @@ export function renderDiscoverDetails(dialog, {label, tone}) {
       <h3>${esc(row.title)}</h3>
       <div class="detail-meta">${facts.map(value => `<span>${esc(value)}</span>`).join("")}<span class="tag ${tone}">${esc(label)}</span></div>
       <p>${esc(details.overview || row.overview || "No overview available.")}</p>
-      ${renderDiscoverTrailer(dialog)}
+      ${dialog.detailsLoading ? "" : renderTitleTrailer(row, details.youtube_trailer_id)}
     </div></div>
     ${dialog.detailsLoading ? '<p class="discover-label" role="status">Loading title details…</p>' :
       dialog.detailsError ? '<p class="discover-label" role="status">Extra title details are unavailable.</p>' : ""}

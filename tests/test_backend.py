@@ -311,7 +311,9 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             Response({"pageInfo": {"pages": 7}, "results": [request, {**request, "id": 90, "is4k": True},
                       None, {"id": 29, "type": "tv", "media": {"id": 42}}]}),
             Response({"name": "American Housewife", "firstAirDate": "2016-10-11", "posterPath": "/poster.jpg",
-                      "backdropPath": "/wide.jpg", "mediaInfo": {"status": 5, "secret": "private"}}),
+                      "backdropPath": "/wide.jpg", "mediaInfo": {"status": 5, "secret": "private"},
+                      "relatedVideos": [{"site": "YouTube", "type": "Trailer", "key": "Aa-bB_Cc123",
+                                         "url": "https://private.test/?token=private"}]}),
             Response({"pageInfo": {"pages": 1}, "results": [{**request, "status": 5}]}),
         )
         client = SeerrClient(session, {"url": "http://seerr.test", "api_key": "secret", "user_id": 8})
@@ -325,6 +327,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(second["is_4k"])
         self.assertEqual(first["poster"], "https://image.tmdb.org/t/p/w342/poster.jpg")
         self.assertEqual(first["backdrop"], "https://image.tmdb.org/t/p/w780/wide.jpg")
+        self.assertEqual(first["youtube_trailer_id"], "Aa-bB_Cc123")
+        self.assertEqual(second["youtube_trailer_id"], first["youtube_trailer_id"])
         self.assertNotIn("private", json.dumps(page))
         self.assertNotIn("modifiedBy", first)
         self.assertEqual(session.calls[0][2]["params"], {
@@ -344,7 +348,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                                   {"id": 2, "type": "movie", "media": {"tmdbId": 42}}]}),
             Response(status=404),
             Response({"title": "The Matrix", "releaseDate": "1999-03-31", "posterPath": "//private",
-                      "backdropPath": "/image.jpg?api_key=private"}),
+                      "backdropPath": "/image.jpg?api_key=private",
+                      "relatedVideos": [{"site": "YouTube", "type": "Trailer", "key": "Aa-bB_Cc123&token=private"}]}),
             Response({"results": [], "pageInfo": {"pages": 0}}), Response({"results": None}), Response(status=403),
         )
         client = SeerrClient(session, {"url": "http://seerr.test"})
@@ -354,6 +359,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(show["title"], "TV series #42")
         self.assertEqual((movie["title"], movie["year"]), ("The Matrix", "1999"))
         self.assertIsNone(movie["backdrop"])
+        self.assertIsNone(movie["youtube_trailer_id"])
+        self.assertNotIn("private", json.dumps(page))
         self.assertIsNone(movie["poster"])
         self.assertEqual(await client.request_history(1), {"results": [], "page": 1, "total_pages": 1})
         with self.assertRaisesRegex(MediaError, "invalid request list"):

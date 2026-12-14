@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.69
+
+- 🎬 Tap **Watch trailer** in **Seerr → Requests** or when choosing seasons. You can also watch trailers from movie and series details in **Jellyfin**.
+- If Seerr has no direct link, tap **Find trailer** to search YouTube. Your TV keeps playing.
+
 ## 0.1.68
 
 - ⚠️ See why Sonarr or Radarr flagged a movie, season pack or episode. Tap **Download** and then **Download anyway** to send the chosen release to the manager, even for **Unknown Series** or **Unknown Movie**.

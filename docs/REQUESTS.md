@@ -30,7 +30,7 @@ Seerr tracks standard and 4K seasons separately. Changing the 4K box can change 
 
 - **Explore** opens a grid from either popular list. Choose **All**, **Movies** or **TV shows**. Filter by status or year, change the order, then use **Previous** and **Next**. **Back to Discover** returns to the popular lists.
 - Tap a title to see the story, age rating, length, genres, cast and creators when available. Tap a rating to open the provider's page or search. Scores come from available sources such as TMDB, IMDb and Rotten Tomatoes. Radarr can add movie ratings from Metacritic and Trakt.
-- **Watch trailer** opens YouTube in another tab. **Find trailer** searches YouTube when a direct trailer is missing.
+- 🎬 Tap **Watch trailer** on a title, in **Seerr → Requests** or when choosing seasons. It opens YouTube on your device. If a link is missing, **Find trailer** searches for the title and year. Neither button sends a request.
 - Tap **×** in the search box to clear the search.
 
 ## Let someone request titles

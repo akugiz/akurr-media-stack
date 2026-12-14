@@ -4,6 +4,8 @@
 
 You can use one dashboard for the whole house. A person can browse their own library and see where they stopped watching even if their TV is off.
 
+🎬 **Watch a trailer** — Open a movie or TV show and tap **Watch trailer**. Akurr uses the trailer from Seerr. If there is no link, **Find trailer** searches YouTube for the title and year. This opens on your phone or computer and leaves your TV alone.
+
 ## Three things to choose
 
 | Setting | What it means | Example |

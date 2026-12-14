@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.68";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.69";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -145,6 +145,8 @@ button.request-summary:hover strong{color:var(--om-highlight)}
 .request-meta{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px}
 .request-numbers{font-size:12px;font-weight:600;color:var(--om-highlight)}
 .request-info b,.request-info time{font-weight:500;color:var(--om-text)}
+.request-actions{display:grid;gap:8px;min-width:0}
+.request-actions .discover-trailer{margin-top:0}
 .button.request-more{background:var(--om-selected);border-color:var(--om-selected-border);color:var(--om-selected-text)}
 .button.request-more:hover{border-color:var(--om-accent)}
 .request-history .pagination{margin-top:4px;gap:8px;flex-wrap:wrap}

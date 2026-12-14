@@ -475,7 +475,9 @@ export function createDemoHass(){
           if (message.request_sort === "modified") rows.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
           const page = message.page || 1;
           return {page, total_pages: Math.max(1, Math.ceil(rows.length / 10)),
-            results: structuredClone(rows.slice((page - 1) * 10, page * 10))};
+            results: structuredClone(rows.slice((page - 1) * 10, page * 10).map(row => ({
+              ...row, youtube_trailer_id: demoDiscoverDetails.get(row.id)?.youtube_trailer_id,
+            })))};
         }
         if(message.kind === "request_options") {
           if (!hasAccess("seerr")) throw new Error("You do not have permission for this action.");
