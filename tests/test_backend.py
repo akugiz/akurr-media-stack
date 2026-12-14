@@ -31,6 +31,7 @@ from akurr_test.feed import grab as feed_grab, parse_feed, release_key
 from akurr_test.manager import ReleaseSelections, activity, delete_movie_file, edit_options, episode_files, library, movie_files, update_title
 from akurr_test.models import activity_row, media_result, public_url, seerr_details, torrent_group
 from akurr_test.playback import session_row
+from akurr_test.request_progress import RequestTracker, stage_for
 
 
 class Response:
@@ -1841,6 +1842,155 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([err[1] for err in self.errors[-4:]], ["unauthorized"] * 4)
         self.assertFalse(session.responses)
 
+    def test_request_progress_uses_matching_download_and_requested_seasons_only(self):
+        row = {"request_status": 2, "media_type": "tv", "seasons": [2], "id": 42, "is_4k": False}
+        pack = {"downloadId": "A" * 40, "episode": {"seasonNumber": 2},
+                "size": 200, "sizeLeft": 100, "timeLeft": "00:02:24"}
+        media = {"status": 4, "downloadStatus": [pack, pack, {**pack, "downloadId": "other",
+                  "episode": {"seasonNumber": 1}, "status": "failed"}]}
+        torrent = {"hash": "a" * 40, "size": 100, "progress": .78, "eta": 65, "name": "Private"}
+        services = {"qbittorrent": {"connected": True, "data": {"torrents": [torrent]}}}
+        self.assertEqual(stage_for(row, media, services),
+                         {"stage": "downloading", "percent": 78, "size": 100, "downloaded": 78, "eta": 65})
+        self.assertEqual(stage_for(row, media, {})["eta"], 144)
+        self.assertEqual(stage_for({**row, "is_4k": True}, media, services), {"stage": "approved"})
+        for status, stage in [(1, "pending"), (3, "declined"), (4, "failed")]:
+            self.assertEqual(stage_for({**row, "request_status": status}, media, services), {"stage": stage})
+        pack["sizeLeft"] = 0
+        self.assertEqual(stage_for(row, media, {}), {"stage": "importing"})
+        movie = {**row, "media_type": "movie"}
+        services["radarr"] = {"connected": True, "data": {"queue": {"movie_progress": {"42": 63}}}}
+        self.assertEqual(stage_for(movie, {}, services), {"stage": "downloading", "percent": 63})
+        self.assertEqual(stage_for(movie, {"status4k": 3}, services), {"stage": "approved"})
+        services["radarr"]["data"] = {"downloaded_movie_ids": [42]}
+        self.assertEqual(stage_for(movie, {}, services), {"stage": "waiting"})
+
+    def personal_tracker(self, seerr, jellyfin):
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = self.entry
+        coordinator._locks, coordinator._cache = {}, {}
+        coordinator.data = {"services": {}}
+        self.hass.data["akurr"]["home"] = coordinator
+        self.hass.async_create_task = Mock()
+        coordinator.async_request_refresh = Mock(return_value=None)
+        client = SeerrClient(seerr, {"url": "https://seerr.test", "api_key": "test-key"})
+        coordinator.clients = {"seerr": client, "jellyfin": JellyfinClient(
+            jellyfin, {"url": "https://jellyfin.test", "api_key": "test-key"})}
+        store = SimpleNamespace(async_load=AsyncMock(return_value=None), async_save=AsyncMock())
+        coordinator.request_tracker = RequestTracker(store, client)
+        return coordinator, store
+
+    async def test_personal_request_links_after_post_and_persists_without_leaking_other_profiles(self):
+        await self.command(
+            changes=[{"service": service, "user_id": "viewer", "allowed": True} for service in ("seerr", "jellyfin")],
+            tv_changes=[{"user_id": "viewer", "jellyfin_profile": "a" * 32}],
+        )
+        self.assertFalse(self.errors)
+        self.results.clear()
+        record = {"id": 91, "type": "movie", "createdAt": "2026-03-01T04:02:01.000Z",
+                  "requestedBy": {"id": 7, "email": "secret"}, "status": 2, "rootFolder": "/secret/Movies",
+                  "media": {"status": 5, "tmdbId": 42, "jellyfinMediaId": "c" * 32}}
+        seerr = Session(Response(record), Response(record), Response({"title": "Sample film"}), Response(record),
+                        Response({**record, "requestedBy": {"id": 8}}), Response({**record, "createdAt": "later"}))
+        jellyfin = Session(Response({"Items": []}), Response({"Items": [
+            {"Id": "c" * 32, "Type": "Movie", "ProviderIds": {"Tmdb": "42"}, "Path": "secret"}]}))
+        coordinator, store = self.personal_tracker(seerr, jellyfin)
+        self.conn.user = self.viewer
+        await COMMANDS.ws_action(self.hass, self.conn, {"id": 2, "entry_id": "home", "action": "request",
+                                 "media_type": "movie", "media_id": 42, "is_4k": False, "seasons": "all"})
+        self.assertFalse(self.errors)
+        self.assertEqual(self.results.pop(), {"id": 91, "status": 2, "tracked": True})
+        archived = store.async_save.await_args.args[0]
+        self.assertNotIn("secret", json.dumps(archived))
+        self.assertNotIn("test-key", json.dumps(archived))
+        store.async_load.return_value = archived
+        coordinator.request_tracker = RequestTracker(store, coordinator.clients["seerr"])
+        msg = {"id": 3, "entry_id": "home", "kind": "seerr_requests", "personal": True, "jellyfin_profile": "b" * 32}
+        self.conn.user = self.admin
+        await COMMANDS.ws_data(self.hass, self.conn, msg)
+        self.assertEqual(self.results.pop()["results"], [])
+        self.assertEqual(len(seerr.calls), 1)
+        self.conn.user = self.viewer
+        for expected in ({"stage": "waiting"}, {"stage": "ready", "item_id": "c" * 32}):
+            await COMMANDS.ws_data(self.hass, self.conn, msg)
+            self.assertFalse(self.errors)
+            result = self.results.pop()["results"][0]
+            self.assertEqual(result["title"], "Sample film")
+            self.assertEqual(result["progress"], {**expected, "folder": "Movies"})
+            self.assertNotIn("secret", json.dumps(result))
+            self.assertEqual(jellyfin.calls[-1][2]["params"]["userId"], "a" * 32)
+        for _ in range(2):
+            await COMMANDS.ws_data(self.hass, self.conn, msg)
+            self.assertEqual(self.results.pop()["results"], [])
+        self.assertEqual(len(jellyfin.calls), 2)
+        self.assertTrue(all(call[1].endswith(("/request/91", "/movie/42")) for call in seerr.calls[1:]))
+
+    async def test_personal_tv_requires_a_real_episode_from_requested_season(self):
+        request = {"id": 5, "type": "tv", "seasons": [{"seasonNumber": 2}], "status": 2,
+                   "media": {"status": 4, "tmdbId": 77, "jellyfinMediaId": "c" * 32}}
+        series = {"Items": [{"Type": "Series", "Id": "c" * 32, "ProviderIds": {"Tmdb": "77"}}]}
+        episode = {"Type": "Episode", "Id": "e" * 32, "ParentIndexNumber": 2}
+        seerr = Session(Response(request), Response({"name": "Series"}), Response(request))
+        jellyfin = Session(Response(series), Response({"Items": [
+            {**episode, "ParentIndexNumber": 1}, {**episode, "IsMissing": True}]}),
+            Response(series), Response({"Items": [episode]}))
+        coordinator, store = self.personal_tracker(seerr, jellyfin)
+        tracker = coordinator.request_tracker
+        await tracker.remember("member", {"media_id": 77, "media_type": "tv"}, {"id": 5})
+        for result in ({"stage": "approved"}, {"stage": "ready", "item_id": "c" * 32, "season": 2, "partial": True}):
+            page = await tracker.page(coordinator, "member", 1, "tv", "newest", can_check=True, profile="b" * 32)
+            self.assertEqual(page["results"][0]["progress"], result)
+        self.assertTrue(all(c[2]["params"]["userId"] == "b" * 32 for c in jellyfin.calls))
+
+    async def test_personal_requests_drop_a_reply_after_access_is_revoked(self):
+        await self.command(changes=[{"service": "seerr", "user_id": "viewer", "allowed": True}])
+        self.assertFalse(self.errors)
+        self.results.clear()
+        coordinator, _ = self.personal_tracker(Session(), Session())
+        self.conn.user = self.viewer
+
+        async def change_access(*args, **kwargs):
+            self.entry.data["allowed_requesters"] = []
+            return {"results": [{"title": "Private"}]}
+
+        coordinator.request_tracker.page = change_access
+        await COMMANDS.ws_data(self.hass, self.conn, {"id": 4, "entry_id": "home", "kind": "seerr_requests"})
+        self.assertFalse(self.results)
+        self.assertIn("access changed", self.errors[-1][-1])
+
+    async def test_personal_history_limits_pagination_and_server_changes(self):
+        coordinator, store = self.personal_tracker(Session(), Session())
+        tracker = coordinator.request_tracker
+        for request_id in range(1, 103):
+            await tracker.remember("member", {"media_id": request_id, "media_type": "movie"}, {"id": request_id})
+        await tracker.remember("other", {"media_id": 102, "media_type": "movie"}, {"id": 102})
+        tracker._row = AsyncMock(side_effect=lambda record, *args: {"id": record["request"]})
+        for page, order, expected in [(1, "newest", [101, 100, 99, 98, 97]), (20, "oldest", [98, 99, 100, 101])]:
+            result = await tracker.page(coordinator, "member", page, "movie", order, can_check=False, profile=None)
+            self.assertEqual(result["total_pages"], 20)
+            self.assertEqual([item["id"] for item in result["results"]], expected)
+        store.async_load.return_value = store.async_save.await_args.args[0]
+        client = SeerrClient(Session(), {"url": "https://different.test", "api_key": "test-key"})
+        result = await RequestTracker(store, client).page(coordinator, "member", 1, "all", "newest", can_check=False, profile=None)
+        self.assertEqual(result["results"], [])
+
+    async def test_tracking_failure_does_not_repeat_a_confirmed_request(self):
+        session = Session(Response({"id": 88, "status": 1}), Response({"status": 1}))
+        coordinator, store = self.personal_tracker(session, Session())
+        store.async_save.side_effect = OSError("disk full")
+        msg = {"id": 2, "entry_id": "home", "action": "request", "media_type": "movie",
+               "media_id": 42, "is_4k": False, "seasons": "all"}
+        with self.assertLogs("akurr_test.request_progress", level="WARNING"):
+            await COMMANDS.ws_action(self.hass, self.conn, msg)
+        self.assertEqual(self.results.pop(), {"id": 88, "status": 1, "tracked": False})
+        self.assertEqual(len(session.calls), 1)
+        await COMMANDS.ws_action(self.hass, self.conn, {**msg, "media_id": 43})
+        self.assertFalse(self.results.pop()["tracked"])
+        store.async_save.assert_awaited_once()
+        self.assertEqual(len(session.calls), 2)
+        page = await coordinator.request_tracker.page(coordinator, "admin", 1, "all", "newest", can_check=True, profile=None)
+        self.assertFalse(page["results"])
+
     async def test_playback_stats_separate_profiles_repeats_and_cache_without_private_fields(self):
         profile, other = "a" * 32, "b" * 32
         await self.command(changes=[{"service": service, "user_id": "viewer", "allowed": True}
@@ -3467,9 +3617,16 @@ class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(errors[0][1], "unauthorized")
         read.assert_not_awaited()
         connection.user.id = "requester"
+        personal = AsyncMock(return_value={"page": 3, "total_pages": 3, "results": []})
+        coordinator.request_tracker = SimpleNamespace(page=personal)
+        await COMMANDS.ws_data(hass, connection, {**msg, "personal": False, "jellyfin_profile": "a" * 32})
+        read.assert_not_awaited()
+        personal.assert_awaited_once_with(coordinator, "requester", 3, "tv", "modified", can_check=False, profile=None)
+        self.assertEqual(results, [(1, personal.return_value)])
+        connection.user.is_admin = True
         await COMMANDS.ws_data(hass, connection, msg)
         read.assert_awaited_once_with(3, "tv", "pending", "modified")
-        self.assertEqual(results, [(1, read.return_value)])
+        self.assertEqual(results[-1], (1, read.return_value))
 
     async def test_seerr_explore_reuses_cached_pages_and_reads_past_the_shelf(self):
         def film(media_id):

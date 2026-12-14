@@ -1,14 +1,14 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.70";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.70";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.70";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.70";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.70";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.71";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.71";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.71";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.71";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.71";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
 const TAB_MODES = [["everyone", "Everyone"], ["admins", "Admins only"], ["users", "Selected users"], ["hidden", "Hidden"]];
 const ACCESS_GROUPS = [
-  ["seerr", "Seerr requests", "Request movies and TV seasons and see the shared request history."],
+  ["seerr", "Seerr requests", "Request movies and seasons. Members can track their own new requests. Only admins see all requests."],
   ["jellyfin", "Jellyfin library", "Browse movies and TV shows. Link a profile below to use that person’s Jellyfin library permissions."],
   ["jellystat", "Playback", "See live streams and history. Members need a linked Jellyfin profile for personal statistics."],
 ];

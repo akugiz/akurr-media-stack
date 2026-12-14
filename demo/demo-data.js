@@ -207,11 +207,39 @@ export function createDemoHass(){
     (!msg.jellyfin_profile || msg.jellyfin_profile === assignedTv().jellyfin_profile));
   const series = structuredClone(shows);
   const requestedSeasons = new Map([[`${series[2].id}:false`, new Set([1])]]);
+  const holidayFilm = {id: 9714, title: "Home Alone 3", year: "1997", media_type: "movie", media_status: 3,
+    poster: image("9FKQ7sHImdWSjaBne8Rn1O8jASq.jpg"), overview: "Alex sets out to protect his neighbourhood from a gang of thieves."};
+  const holidayItem = {...demoJellyfinMovies[1], ...holidayFilm, id: "9".repeat(32), tmdb_id: holidayFilm.id,
+    minutes: 102, rating: null, genre_ids: [],
+    genres: ["Family", "Comedy"], files: [{...demoJellyfinMovies[1].files[0], size: 3 * GiB}]};
+  const requestOwners = new Map([[4, "admin"], [3, "requester"], [2, "requester"], [1, "requester"]]);
+  const steps = new Map([[4, 1]]);
+  const sampleMovies = () => steps.get(4) >= 5 ? [...demoJellyfinMovies, holidayItem] : demoJellyfinMovies;
   const requests = [
+    {...holidayFilm, request_id: 4, request_status: 2, is_4k: false, seasons: [], profile: "HD-1080p", requested_at: ago(20), updated_at: ago(2)},
     {...series[2], request_id: 3, request_status: 2, is_4k: false, seasons: [1], profile: "HD-1080p", requested_at: ago(45), updated_at: ago(20)},
     {...movies[1], request_id: 2, request_status: 2, is_4k: false, seasons: [], profile: "Any", requested_at: ago(60), updated_at: ago(15)},
     {...movies[3], request_id: 1, request_status: 5, is_4k: false, seasons: [], profile: "HD-1080p", requested_at: ago(1450), updated_at: ago(1300)},
   ];
+  function personalProgress(row) {
+    let index = row.request_status === 5 ? 5 : 1;
+    if (steps.has(row.request_id)) {
+      index = Math.min(steps.get(row.request_id) + 1, 5);
+      steps.set(row.request_id, index);
+      row.request_status = index === 5 ? 5 : index === 0 ? 1 : 2;
+      if (index === 5) row[row.is_4k ? "media_status_4k" : "media_status"] = 5;
+    }
+    const item = row.id === holidayFilm.id ? holidayItem : row.media_type === "tv" ?
+      demoJellyfinShows.find(item => item.tmdb_id === row.id) : demoJellyfinMovies.find(item => item.tmdb_id === row.id);
+    const canCheck = hasAccess("jellyfin") && (role === "admin" || assignedTv()?.jellyfin_profile);
+    const stages = [{stage:"pending"}, {stage:"approved"},
+      {stage:"downloading", percent:78, size:3 * GiB, downloaded:Math.floor(2.34 * GiB), eta:240},
+      {stage:"importing", folder:row.media_type === "tv" ? "TV shows" : "Movies"}, {stage:"waiting"}];
+    if (index < 5) return stages[index];
+    if (!canCheck) return {stage:"reported"};
+    if (!item || row.is_4k || (row.media_type === "tv" && !item.seasons.some(s => s.number === row.seasons[0]))) return {stage:"waiting"};
+    return {stage:"ready", item_id:item.id, season:row.seasons[0]};
+  }
   let torrents = structuredClone(demoTorrents);
   const libraries = structuredClone(demoLibraries);
   const demoTitleProfiles = new Map();
@@ -405,7 +433,7 @@ export function createDemoHass(){
             libraries: message.media_type === "tv" ? [demoJellyfinTvLibrary] : demoJellyfinLibraries,
             genres: demoJellyfinGenres,
           };
-          if (message.kind === "jellyfin_movie") return demoJellyfinMovies.find(movie => movie.id === message.jellyfin_item);
+          if (message.kind === "jellyfin_movie") return sampleMovies().find(movie => movie.id === message.jellyfin_item);
           if (message.kind === "jellyfin_resume_users") return [demoJellyfinProfile];
           if (message.kind === "jellyfin_resume") {
             if (message.jellyfin_profile !== demoJellyfinProfile.id) return [];
@@ -425,7 +453,7 @@ export function createDemoHass(){
           }
           const tv = message.kind === "jellyfin_shows";
           const query = message.movie_query.trim().toLowerCase();
-          const rows = (tv ? demoJellyfinShows : demoJellyfinMovies).filter(movie => movie.title.toLowerCase().includes(query) &&
+          const rows = (tv ? demoJellyfinShows : sampleMovies()).filter(movie => movie.title.toLowerCase().includes(query) &&
             (!message.library_id || movie.library_id === message.library_id) &&
             (!message.genre_id || movie.genre_ids.includes(message.genre_id)));
           if (message.movie_sort === "rating") rows.sort((a, b) => b.rating - a.rating);
@@ -496,14 +524,17 @@ export function createDemoHass(){
           if (!hasAccess("seerr")) throw new Error("You do not have permission for this action.");
           if (!state.services.seerr.connected) throw new Error("Cannot reach Seerr.");
           const status = {pending: 1, approved: 2, failed: 4, completed: 5}[message.request_status];
-          const rows = requests.filter(r => (!message.media_type || r.media_type === message.media_type) &&
+          const personal = message.personal || role !== "admin";
+          const rows = requests.filter(r => (!personal || requestOwners.get(r.request_id) === role) &&
+            (!message.media_type || r.media_type === message.media_type) &&
             (!status || r.request_status === status));
           if (message.request_sort === "oldest") rows.reverse();
           if (message.request_sort === "modified") rows.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
           const page = message.page || 1;
-          return {page, total_pages: Math.max(1, Math.ceil(rows.length / 10)),
-            results: structuredClone(rows.slice((page - 1) * 10, page * 10).map(row => ({
-              ...row, youtube_trailer_id: demoDiscoverDetails.get(row.id)?.youtube_trailer_id,
+          const size = personal ? 5 : 10;
+          return {page, total_pages: Math.max(1, Math.ceil(rows.length / size)),
+            results: structuredClone(rows.slice((page - 1) * size, page * size).map(row => ({
+              ...(personal ? {progress: personalProgress(row)} : {}), ...row, youtube_trailer_id: demoDiscoverDetails.get(row.id)?.youtube_trailer_id,
             })))};
         }
         if(message.kind === "request_options") {
@@ -615,7 +646,7 @@ export function createDemoHass(){
         if (message.action === "play_on_tv") {
           const item = message.media_type === "tv"
             ? episodeList.find(episode => episode.id === message.jellyfin_item)
-            : demoJellyfinMovies.find((movie, index) => movie.id === message.jellyfin_item || movies[index].id === message.tmdb_id);
+            : sampleMovies().find(movie => movie.id === message.jellyfin_item || movie.tmdb_id === message.tmdb_id);
           if (!item) throw new Error("This title is unavailable on the preview TV.");
           setTvPlayback(item, message.jellyfin_profile ? 720 : 0);
           return {device: "Living room TV (preview)", item_id: item.id};
@@ -698,11 +729,14 @@ export function createDemoHass(){
           if (row) {
             row[message.is_4k ? "media_status_4k" : "media_status"] = 2;
             const date = new Date().toISOString();
+            requestOwners.set(requests.length + 1, role);
+            steps.set(requests.length + 1, -1);
             requests.unshift({...row, request_id: requests.length + 1, request_status: 1,
               seasons: message.seasons || [], is_4k: Boolean(message.is_4k), requested_at: date, updated_at: date,
               profile: {1: "HD-1080p", 2: "English + Lithuanian", 3: "TV Lithuanian", 5: "Ultra HD"}[message.profile_id]});
           }
           update();
+          return {id: row && requests[0].request_id, status: 1, tracked: Boolean(row)};
         }
         if (message.action === "update_title") {
           const {service, media_id, root_id, profile_id, move_files} = message;

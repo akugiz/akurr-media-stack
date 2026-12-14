@@ -2257,6 +2257,97 @@ test("media details load choices and send selected seasons through the card API"
   }finally{card.disconnectedCallback();}
 });
 
+test("My requests shows transfer progress and plays only the verified movie on the configured TV", async () => {
+  const card = await connectedCard();
+  card.setConfig({title: "Akurr", jellyfin_device_id: "demo-tv", webos_tv_entity: "media_player.demo_tv",
+    jellyfin_resume_profile: "c".repeat(32)});
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const html = () => card.shadowRoot.innerHTML;
+  const send = card._hass.callWS, calls = [];
+  card._hass.callWS = message => { calls.push(message); return send(message); };
+  try {
+    card._nav("seerr");
+    await click("my-requests");
+    assert.equal(card._requests.personal, true);
+    assert.deepEqual(card._requests.rows.map(row => row.title), ["Home Alone 3"]);
+    assert.equal(calls.find(msg => msg.personal)?.jellyfin_profile, "c".repeat(32));
+    assert.match(html(), /aria-valuenow="78"/);
+    assert.match(html(), /data-request-id="4" disabled/);
+    await click("request-play", {requestId: "4"});
+    assert.equal(calls.some(msg => msg.action === "play_on_tv"), false);
+    for (const stage of ["importing", "waiting", "ready"]) {
+      await click("requests-refresh");
+      assert.equal(card._requests.rows[0].progress.stage, stage);
+    }
+    assert.match(html(), /Ready in Jellyfin/);
+    assert.match(html(), /Play on my TV/);
+    assert.doesNotMatch(html(), /data-request-id="4" disabled/);
+    await click("request-play", {requestId: "4"});
+    const plays = calls.filter(msg => msg.action === "play_on_tv");
+    assert.deepEqual(plays.map(msg => [msg.device_id, msg.jellyfin_item]), [["demo-tv", "9".repeat(32)]]);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("My requests opens the requested season, blocks stale playback and ignores late replies", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const send = card._hass.callWS;
+  const show = {request_id: 2, id: 1396, media_type: "tv", seasons: [2], title: "Breaking Bad", request_status: 2,
+    progress: {stage: "ready", item_id: (100).toString(16).padStart(32, "0"), season: 2, partial: true}};
+  const page = {results: [show], total_pages: 1};
+  let reply = async () => page;
+  card._hass.callWS = message => message.kind === "seerr_requests" ? reply() : send(message);
+  try {
+    card._nav("seerr");
+    await click("my-requests");
+    assert.match(card.shadowRoot.innerHTML, /Episodes ready in Jellyfin/);
+    await click("request-play", {requestId: "2"});
+    assert.equal(card._dialog.seasonId, card._dialog.details.seasons.find(s => s.number === 2).id);
+    card._closeDialog();
+    reply = async () => { throw new Error("Seerr offline"); };
+    await click("requests-refresh");
+    assert.match(card.shadowRoot.innerHTML, /Refresh to check this request/);
+    await click("request-play", {requestId: "2"});
+    assert.equal(card._dialog, null);
+    let resolve;
+    reply = () => new Promise(done => { resolve = done; });
+    const waiting = click("requests-refresh");
+    await click("seerr-discover");
+    resolve(page);
+    await waiting;
+    assert.equal(card._requests, null);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Episodes ready in Jellyfin/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("My requests separates shared history, tracks a new season and clears personal data on role changes", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  const html = () => card.shadowRoot.innerHTML;
+  try {
+    card._nav("seerr");
+    await click("seerr-requests");
+    assert.equal(card._requests.personal, false);
+    assert.match(html(), /Home Alone 3/);
+    card._hass.setRole("requester");
+    assert.equal(card._requests, null);
+    await click("seerr-requests");
+    assert.equal(card._requests.personal, true);
+    assert.doesNotMatch(html(), /Home Alone 3|>All requests</);
+    await click("request-more", {index: 0});
+    await click("send-request");
+    assert.match(html(), /Track in My requests/);
+    await click("track-request");
+    assert.equal(card._dialog, null);
+    assert.deepEqual(card._requests.rows[0].seasons, [2]);
+    assert.match(html(), /Season 2</);
+    assert.doesNotMatch(html(), /Home Alone 3/);
+    card._hass.setRole("admin");
+    await click("my-requests");
+    assert.deepEqual(card._requests.rows.map(row => row.title), ["Home Alone 3"]);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Seerr Requests reopens a show without searching and refreshes after sending only Season 2", async () => {
   const card = await connectedCard();
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});

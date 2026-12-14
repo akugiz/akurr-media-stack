@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.71
+
+- 🍿 Open **Discover → My requests** to follow your new Akurr requests. See approval, download progress, import and Jellyfin availability. The card shows the percentage, size and time left when available.
+- 📺 Tap **Play on my TV** for a ready movie or **Choose episode** for a show. Akurr checks the linked Jellyfin library and uses your assigned TV.
+- 🔒 Members see their own new requests here. Administrators keep the shared Seerr history under **All requests**.
+
 ## 0.1.70
 
 - 📊 Open **Playback → Statistics** for watch time, plays, top titles, devices and playback methods. Choose today, 7 days or 30 days.

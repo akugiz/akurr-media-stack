@@ -314,6 +314,7 @@ def ws_subscribe(hass, connection, msg):
     vol.Optional("query"): vol.All(str, vol.Length(min=2, max=200)),
     vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
     vol.Optional("explore_limit"): vol.All(int, vol.Range(min=1, max=MAX_SEERR_EXPLORE_TITLES)),
+    vol.Optional("personal", default=False): bool,
     vol.Optional("request_status"): vol.In(("all", "pending", "approved", "completed", "failed")),
     vol.Optional("request_sort"): vol.In(("newest", "oldest", "modified")),
     vol.Optional("media_type"): vol.In(("movie", "tv")),
@@ -472,10 +473,29 @@ async def ws_data(hass, connection, msg):
             if not permissions(coordinator, connection.user)["request"]:
                 connection.send_error(msg["id"], "unauthorized", "Only allowed requesters can view Seerr requests.")
                 return
-            result = await coordinator.client("seerr").request_history(
-                msg.get("page", 1), msg.get("media_type", "all"),
-                msg.get("request_status", "all"), msg.get("request_sort", "newest"),
-            )
+            admin, user_id = connection.user.is_admin, connection.user.id
+            if msg.get("personal") or not admin:
+                member = _member_settings(coordinator, connection.user)
+                profile = msg.get("jellyfin_profile") if admin else (member or {}).get("jellyfin_profile")
+                can_check = "jellyfin" in coordinator.clients and bool(admin or member)
+                tracker = getattr(coordinator, "request_tracker", None)
+                if not tracker:
+                    raise MediaError("Connect Seerr in Akurr to track requests.")
+                result = await tracker.page(
+                    coordinator, user_id, msg.get("page", 1), msg.get("media_type", "all"),
+                    msg.get("request_sort", "newest"), can_check=can_check, profile=profile,
+                )
+                if not admin and profile != (_member_settings(coordinator, connection.user) or {}).get("jellyfin_profile"):
+                    raise MediaError("Your Jellyfin access changed. Refresh your requests.")
+            else:
+                result = await coordinator.client("seerr").request_history(
+                    msg.get("page", 1), msg.get("media_type", "all"),
+                    msg.get("request_status", "all"), msg.get("request_sort", "newest"),
+                )
+            if (user_id != connection.user.id or admin != connection.user.is_admin
+                    or not permissions(coordinator, connection.user)["request"]
+                    or hub(hass, msg) is not coordinator):
+                raise MediaError("Your Seerr access changed. Reload the card.")
         elif kind == "seerr_details":
             country = getattr(getattr(hass, "config", None), "country", None)
             result = await coordinator.client("seerr").title_details(msg["media_type"], msg["media_id"], country)
@@ -612,10 +632,14 @@ async def ws_action(hass, connection, msg):
             else:
                 await client.delete_torrents(hashes, delete_files=msg.get("delete_files", False))
         elif action == "request":
-            result = await coordinator.client("seerr").create_request(
+            user_id = connection.user.id
+            confirmed = await coordinator.client("seerr").create_request(
                 msg["media_type"], msg["media_id"], seasons=msg["seasons"], is_4k=msg["is_4k"],
                 server_id=msg.get("server_id"), profile_id=msg.get("profile_id"), root_folder=msg.get("root_folder"),
             )
+            tracker = getattr(coordinator, "request_tracker", None)
+            tracked = bool(tracker) and await tracker.remember(user_id, msg, confirmed)
+            result = {"id": confirmed.get("id"), "status": confirmed.get("status"), "tracked": tracked}
             coordinator.invalidate("seerr")
         elif action == "grab":
             warning = await coordinator.selections.grab(

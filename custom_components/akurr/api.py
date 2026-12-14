@@ -397,7 +397,11 @@ class SeerrClient(JsonClient):
         data = await self.request("POST", "request", payload=payload)
         if not isinstance(data, dict):
             raise MediaError("Seerr did not confirm the request. Check Seerr before retrying.")
-        return {"id": data.get("id"), "status": data.get("status")}
+        owner = data.get("requestedBy")
+        user_id = owner.get("id") if isinstance(owner, dict) else None
+        return {"id": data.get("id"), "status": data.get("status"),
+                "created_at": data.get("createdAt") if isinstance(data.get("createdAt"), str) else None,
+                "seerr_owner": user_id if type(user_id) is int else None}
 
 
 class JellystatClient(JsonClient):

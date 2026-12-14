@@ -150,7 +150,7 @@ Give each person their own Home Assistant login.
 <details>
 <summary>🔐 Who can request movies or see watch history?</summary>
 
-- Under [**Seerr requests**](docs/REQUESTS.md#let-someone-request-titles), tick each person who can send requests. They share the same request list.
+- Under [**Seerr requests**](docs/REQUESTS.md#let-someone-request-titles), tick each person who can send requests. Each person can track their new requests in [**My requests**](docs/REQUESTS.md#my-requests). Admins can also see **All requests**.
 - Under [**Playback**](docs/JELLYFIN.md#see-who-is-watching), choose who can see watch history. With Jellyfin connected, members need a linked profile and see their own activity. With Jellystat alone, selected viewers see everyone's activity.
 - Only admins can manage downloads and files.
 

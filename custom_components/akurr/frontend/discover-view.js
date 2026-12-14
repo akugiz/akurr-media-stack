@@ -1,5 +1,6 @@
-import {age, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.70";
-import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.70";
+import {renderRequestProgress} from "./request-progress.js?v=0.1.71";
+import {age, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.71";
+import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.71";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {
@@ -51,20 +52,31 @@ function requestSummary(row) {
   const numbers = row.seasons || [];
   const seasons = numbers.length ? `${numbers.length === 1 ? "Season" : "Seasons"} ${numbers.join(", ")}` : "";
   const meta = [row.year, tv ? "TV series" : "Movie", row.is_4k && "4K"].filter(Boolean).join(" · ");
-  const tone = row.request_status === 5 ? "good" : [1, 3, 4].includes(row.request_status) ? "warn" : "";
+  const stage = row.progress?.stage;
+  const badge = {ready: "Ready", downloading: "In progress", importing: "Importing", waiting: "Waiting",
+    approved: "Approved", unavailable: "Unavailable", failed: "Failed", offline: "Check Jellyfin",
+    multiple: "Select a copy", reported: "Available"}[stage] || REQUEST_STATUSES[row.request_status] || "Unknown";
+  const tone = stage === "ready" || (!stage && row.request_status === 5) ? "good" :
+    [1, 3, 4].includes(row.request_status) || ["offline", "failed", "unavailable"].includes(stage) ? "warn" : "";
   return `${poster(row)}<span class="request-copy">
-    <span class="request-meta">${esc(meta)} <span class="tag ${tone}">${REQUEST_STATUSES[row.request_status] || "Unknown"}</span></span>
+    <span class="request-meta">${esc(meta)} <span class="tag ${tone}">${esc(badge)}</span></span>
     <strong>${esc(row.title)}</strong>
     ${seasons ? `<span class="request-numbers">${esc(seasons)}</span>` : ""}
   </span>`;
 }
 
-function requestCard(row, index) {
+function requestCard(row, index, personal) {
   const tv = row.media_type === "tv";
   const backdrop = safeUrl(row.backdrop);
   const available = (row.is_4k ? row.media_status_4k : row.media_status) === 5;
   const action = available || [3, 4].includes(row.request_status) ? "Select seasons" : "Request more";
   const trailer = renderTitleTrailer(row);
+  const actions = tv || trailer ? `<div class="request-actions">
+      ${tv ? `<button type="button" class="button request-more" data-action="request-more" data-index="${index}"
+        aria-label="${action} for ${esc(row.title)}">${action} ${icon("arrow")}</button>` : ""}
+      ${trailer}
+    </div>` : "";
+  if (personal) return renderRequestProgress(row, index, personal, requestSummary(row), actions);
   const requested = age(row.requested_at);
   const updated = age(row.updated_at);
   return `<article class="request-card" data-live-key="seerr-request-${esc(row.request_id)}">
@@ -76,36 +88,36 @@ function requestCard(row, index) {
       ${updated && updated !== requested ? `<span>Updated <time datetime="${esc(row.updated_at)}">${esc(updated)}</time></span>` : ""}
       ${row.profile ? `<span>Profile <b>${esc(row.profile)}</b></span>` : ""}
     </div>
-    ${tv || trailer ? `<div class="request-actions">
-      ${tv ? `<button type="button" class="button request-more" data-action="request-more" data-index="${index}"
-        aria-label="${action} for ${esc(row.title)}">${action} ${icon("arrow")}</button>` : ""}
-      ${trailer}
-    </div>` : ""}
+    ${actions}
   </article>`;
 }
 
-export function renderSeerrBrowse(history) {
-  const tabs = `<div class="toolbar seerr-tabs">
+export function renderSeerrBrowse(history, options = {}) {
+  const personal = history?.personal;
+  const tabs = `<div class="toolbar seerr-tabs personal-tabs">
     <div class="tabs" role="group" aria-label="Seerr views">
       <button type="button" class="tab ${history ? "" : "active"}" data-action="seerr-discover" aria-pressed="${!history}">Discover</button>
-      <button type="button" class="tab ${history ? "active" : ""}" data-action="seerr-requests" aria-pressed="${Boolean(history)}">Requests</button>
+      <button type="button" class="tab ${personal ? "active" : ""}" data-action="${options.admin ? "my-requests" : "seerr-requests"}" aria-pressed="${Boolean(personal)}">My requests</button>
+      ${options.admin ? `<button type="button" class="tab ${history && !personal ? "active" : ""}" data-action="seerr-requests" aria-pressed="${Boolean(history && !personal)}">All requests</button>` : ""}
     </div>
-    ${history ? `<button type="button" class="icon-button" data-action="requests-refresh" title="Refresh requests"
-      aria-label="Refresh requests" ${history.loading ? "disabled" : ""}>${icon("refresh", history.loading ? "spin" : "")}</button>` : ""}
   </div>`;
   if (!history) return tabs;
   const {type, status, sort, rows, page, pages, loading, error} = history;
   const filtered = type !== "all" || status !== "all";
   const content = loading && !rows.length ? empty("Loading requests…", "", "refresh") :
-    rows.length ? rows.map(requestCard).join("") : error ? "" :
+    rows.length ? (personal ? `<div class="my-request-list">${rows.map((row, i) =>
+      requestCard(row, i, {...options, stale: Boolean(error), busy: options.busy || loading})).join("")}</div>` :
+      rows.map((row, i) => requestCard(row, i)).join("")) : error || history.unavailable ? "" :
       filtered ? empty("No matching requests", "Try another type or status.", "search") :
-        empty("No requests yet", "Your Seerr requests will appear here.", "tv");
-  return tabs + `<section class="request-history" aria-label="Seerr requests" aria-busy="${loading}" tabindex="-1">
+        empty("No requests yet", personal ? "New requests you send from Akurr appear here. Older shared requests stay with the administrator." :
+        "Your Seerr requests will appear here.", "tv");
+  return tabs + `<section class="request-history${personal ? " my-requests" : ""}" aria-label="${personal ? "My requests" : "Seerr requests"}" aria-busy="${loading}" tabindex="-1">
     <div class="request-filters">
       ${requestSelect("type", "Media type", {...DISCOVER_TYPES, all: "All types"}, type)}
-      ${requestSelect("status", "Request status", {all: "All statuses", pending: "Pending", approved: "Requested", completed: "Completed", failed: "Failed"}, status)}
-      ${requestSelect("sort", "Sort requests", {newest: "Newest", oldest: "Oldest", modified: "Updated"}, sort)}
+      ${personal ? "" : requestSelect("status", "Request status", {all: "All statuses", pending: "Pending", approved: "Requested", completed: "Completed", failed: "Failed"}, status)}
+      ${requestSelect("sort", "Sort requests", {newest: "Newest", oldest: "Oldest", ...(!personal ? {modified: "Updated"} : {})}, sort)}
     </div>
+    ${history.unavailable ? '<div class="journey-note" role="status">Some requests could not be verified in Seerr. They may have been removed.</div>' : ""}
     ${error ? `<div class="inline-error" role="alert">${esc(error)} <button type="button" class="button" data-action="requests-refresh">Retry</button></div>` : ""}
     ${content}
     ${pages > 1 ? `<nav class="pagination" aria-label="Request pages">
@@ -294,6 +306,8 @@ export function renderSeerrRequest(dialog, status) {
       ${controls}
       ${tv ? renderSeasonChoices(dialog, state) : ""}
       ${error}
+      ${dialog.sent && dialog.tracked === false ? '<p class="discover-label" role="status">Seerr accepted your request, but Akurr could not save it to My requests.</p>' : ""}
+      ${dialog.sent && dialog.tracked ? '<button class="button" data-action="track-request">Track in My requests</button>' : ""}
       <div class="form-footer">
         <small aria-live="polite">${tv && seasons.length ? summary : "Sent through your configured Seerr account."}</small>
         <button class="button primary" data-action="send-request" ${disabled ? "disabled" : ""}>${action}</button>

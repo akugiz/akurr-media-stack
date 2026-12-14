@@ -11,15 +11,27 @@ Open **Seerr** on a wide card or **Discover** on a phone. To see movies you can 
 3. For a show, tick the seasons you want. Check **Request 4K version** only if you want 4K and your server supports it.
 4. Leave **Quality profile** and **Root folder** on **Seerr default** if you are unsure.
 5. Check the selection and press **Send request**. Closing the window before sending leaves the request unsent.
-6. Open **Requests** to check progress. You can filter by type and status, change the order or refresh the list.
+6. Tap **Track in My requests** to see how it’s going.
 
 **A request can need approval.** Once approved, Radarr manages movies and Sonarr manages shows. An **In progress** badge can show the movie's download percentage. **Downloaded** can come from Radarr or Seerr. Jellyfin still needs to scan the file before you can play it.
+
+## My requests
+
+Open **Discover → My requests** on your phone or **Seerr → My requests** on a wider screen. Choose movies or TV shows. While this page is open, Akurr checks active requests about every 15 seconds. You can also tap the refresh arrow.
+
+- 🕓 **Waiting for approval** means the request is in Seerr. Once approved, it may take a while to find a release.
+- ⬇️ **Downloading** shows how much has arrived. You’ll see a percentage, file size and time left when the services report them. A season pack counts once.
+- 📂 **Importing** means the download finished. Radarr or Sonarr still has to put the file in the library.
+- 🔎 **Waiting for Jellyfin** means Akurr is waiting to find the movie or a requested episode in your library. If it stays here, ask your admin to check the library scan and your profile’s access.
+- 📺 **Ready in Jellyfin** lets you tap **Play on my TV** with a linked TV. For a show, tap **Choose episode** and pick one from the requested season. Some episodes can be ready before the whole season arrives.
+
+**Why is my list empty?** Akurr remembers the last 100 confirmed requests sent through this connection from your Home Assistant login, starting with version 0.1.71. Each household member needs a separate Home Assistant login for their own list. Administrators can still see older requests and requests made directly in Seerr under **All requests**. That view also lets admins filter by status.
 
 ## Request another season
 
 You can do this while an earlier season is still processing.
 
-1. Go to **Seerr → Requests** and choose **TV shows**.
+1. Go to **Seerr → My requests** and choose **TV shows**.
 2. Find the show and tap **Request more**. For some requests the button says **Select seasons**.
 3. Check **Requestable seasons**. For example, if season 1 is processing and season 2 is next, Akurr can select season 2 for you. Untick anything you do not want.
 4. Check the folder and quality, then press **Request more** inside the window.
@@ -30,14 +42,14 @@ Seerr tracks standard and 4K seasons separately. Changing the 4K box can change 
 
 - **Explore** opens a grid from either popular list. Choose **All**, **Movies** or **TV shows**. Filter by status or year, change the order, then use **Previous** and **Next**. **Back to Discover** returns to the popular lists.
 - Tap a title to see the story, age rating, length, genres, cast and creators when available. Tap a rating to open the provider's page or search. Scores come from available sources such as TMDB, IMDb and Rotten Tomatoes. Radarr can add movie ratings from Metacritic and Trakt.
-- 🎬 Tap **Watch trailer** on a title, in **Seerr → Requests** or when choosing seasons. It opens YouTube on your device. If a link is missing, **Find trailer** searches for the title and year. Neither button sends a request.
+- 🎬 Tap **Watch trailer** on a title, in **Seerr → My requests** or when choosing seasons. It opens YouTube on your device. If a link is missing, **Find trailer** searches for the title and year. Neither button sends a request.
 - Tap **×** in the search box to clear the search.
 
 ## Let someone request titles
 
-An administrator opens **Edit card → Permissions → Seerr requests**, ticks the person's name and presses **Save permissions**. Signed-in users can browse Discover. Only administrators and allowed requesters can send requests or see the shared request list.
+An administrator opens **Edit card → Permissions → Seerr requests**, ticks the person's name and presses **Save permissions**. Signed-in users can browse Discover. Only administrators and allowed requesters can send requests and open **My requests**.
 
-**Who sends the request?** Akurr uses the Seerr account on the connection. In **Akurr → Reconfigure**, the optional **Seerr user ID** is a number. The value `0` uses the API key's default account. Linking someone to a Jellyfin profile does not change this Seerr account. Everyone with request access on the connection can see the request history that account can see.
+**Who sends the request?** Akurr uses the Seerr account on the connection. In **Akurr → Reconfigure**, the optional **Seerr user ID** is a number. The value `0` uses the API key's default account. Linking someone to a Jellyfin profile does not change this Seerr account. Akurr saves the request ID and the Home Assistant user who sent it locally. Only administrators can open the shared **All requests** list. [Link a Jellyfin profile and TV](JELLYFIN.md) to enable playback.
 
 ## Choose quality and folder
 

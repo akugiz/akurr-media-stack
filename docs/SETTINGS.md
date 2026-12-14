@@ -117,6 +117,7 @@ For a manual update, back up your installation and replace that same integration
 | qBittorrent and manager queues | Every 10 seconds by default. Choose 5–300 seconds under **Reconfigure**. |
 | Radarr and Sonarr history | About 30 seconds. Radarr can check sooner for a new download. |
 | Manager libraries, Seerr popular pages and Jellystat history | About 2 minutes. Some pages load only when opened. |
+| Seerr → My requests | About every 15 seconds while this page is visible and a request is in progress. |
 | Torrent.ai | About 15 minutes, up to 50 releases per category. |
 | Jellystat live sessions | About once a second while **Playback → Activity** is visible. |
 | Jellystat statistics | Loaded when you open **Playback → Statistics**. Results can be reused for 2 minutes. |
@@ -158,7 +159,7 @@ tv_root_folder: /data/media/tv
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.70
+    - url: /akurr/akurr-card.js?v=0.1.71
       type: module
 ```
 
