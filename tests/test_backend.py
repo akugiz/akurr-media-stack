@@ -897,6 +897,48 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(call[0] != "DELETE" for call in session.calls))
                 self.assertFalse(session.responses)
 
+    async def test_activity_release_info_for_movies_and_episodes_uses_only_exact_downloads(self):
+        for service, key in [("radarr", "movieId"), ("sonarr", "seriesId")]:
+            with self.subTest(service=service):
+                download_id = "AB" * 20
+                common = {key: 15, "downloadId": download_id, "title": "Same title"}
+                grabbed = {**common, "eventType": "grabbed", "data": {"indexer": "Torrent.ai",
+                           "downloadUrl": "https://private.test/?apikey=secret", "indexerId": "27"},
+                           "languages": [{"id": 13, "name": "Lithuanian"}, {"name": "English"},
+                                         {"name": " lithuanian "}, {"name": "Unknown"}, None]}
+                imported = {**common, "eventType": "downloadFolderImported", "languages": [{"name": "Korean"}]}
+                rows = [{**common, "downloadId": download_id.lower(), "indexer": "Queue source"},
+                        {**common, "language": {"name": "French"}}, {**common, key: 99},
+                        {**common, "downloadId": "different"}, {**common, "downloadId": None}]
+                session = Session(Response({"records": rows}), Response({"records": [imported, grabbed]}))
+                client = JsonClient(session, {"url": "http://manager.test"}, service)
+                data = await activity(client)
+                queue, history = data["queue"]["rows"], data["history"]["rows"]
+                self.assertEqual([(row["indexer"], row["languages"]) for row in queue], [
+                    ("Queue source", ["Lithuanian", "English"]), ("Torrent.ai", ["French"]),
+                    (None, []), (None, []), (None, []),
+                ])
+                self.assertEqual([(row["indexer"], row["languages"]) for row in history], [
+                    ("Torrent.ai", ["Korean"]), ("Torrent.ai", ["Lithuanian", "English"]),
+                ])
+                for value in (download_id, "secret", "downloadUrl", "indexerId"):
+                    self.assertNotIn(value, json.dumps(data))
+                self.assertEqual([url.rsplit("/", 1)[-1] for _, url, _ in session.calls], ["queue", "history"])
+
+    async def test_activity_release_metadata_skips_conflicts_and_private_fields(self):
+        common = {"seriesId": 2, "downloadId": "pack-123", "title": "Series"}
+        history = [{**common, "eventType": 1, "data": {"Indexer": source}, "language": language}
+                   for source, language in [("First", "English"), ("Second", "French")]]
+        unsafe = {**common, "indexer": "https://tracker.test/key", "data": {"indexer": "API key: secret"},
+                  "languages": [123, " ", {"name": "Unknown"}, {"name": "token=secret"}]}
+        client = JsonClient(Session(Response({"records": [unsafe]}), Response({"records": history})),
+                            {"url": "http://sonarr.test"}, "sonarr")
+        data = await activity(client)
+        self.assertIsNone(data["queue"]["rows"][0]["indexer"])
+        self.assertEqual(data["queue"]["rows"][0]["languages"], [])
+        self.assertEqual(data["history"]["rows"][0]["indexer"], "First")
+        self.assertNotIn("secret", json.dumps(data))
+
     async def test_sonarr_queue_matches_current_seeders_and_only_marks_active_known_episodes(self):
         key = "aB" * 20
         queued = {"id": 80, "seriesId": 42, "title": "Show.S01", "downloadId": key,

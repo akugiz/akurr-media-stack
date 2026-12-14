@@ -1,16 +1,16 @@
-import {styles} from "./styles.js?v=0.1.71";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.71";
-import {PAGES,esc,bytes,age,mediaStatus,percent,isLithuanian,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.71";
-import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.71";
-import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.71";
-import {updateLiveView} from "./live-view.js?v=0.1.71";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.71";
-import {canSaveTitle, groupEpisodeFiles, hasReleaseWarning, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.71";
-import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.71";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.71";
-import {PLAYBACK_PERIODS} from "./playback-stats.js?v=0.1.71";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.71";
-import "./editor.js?v=0.1.71";
+import {styles} from "./styles.js?v=0.1.72";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.72";
+import {PAGES,esc,bytes,age,mediaStatus,percent,isLithuanian,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.72";
+import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.72";
+import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.72";
+import {updateLiveView} from "./live-view.js?v=0.1.72";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.72";
+import {canSaveTitle, groupEpisodeFiles, hasReleaseWarning, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.72";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.72";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.72";
+import {PLAYBACK_PERIODS} from "./playback-stats.js?v=0.1.72";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.72";
+import "./editor.js?v=0.1.72";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live streams, watch history and statistics."};
@@ -38,6 +38,21 @@ function canSearchQueue(service, row) {
   if (!Number.isInteger(row?.id) || row.id < 1 || !Number.isInteger(row.media_id) || row.media_id < 1) return false;
   return service === "radarr" || (service === "sonarr" && Number.isInteger(row.episode_id) && row.episode_id > 0 &&
     Number.isInteger(row.season_number) && row.season_number >= 0);
+}
+
+function activityRelease(row, service) {
+  const title = [row.title, row.episode].filter(Boolean).join(" ");
+  const languages = Array.isArray(row.languages) ? row.languages.filter(Boolean).join(", ") : "";
+  const manager = service === "sonarr" ? "Sonarr" : "Radarr";
+  const key = [service, row.id ?? row.media_id, row.episode].join(":");
+  return `<details class="activity-release" data-live-key="release:${esc(key)}" data-preserve-open>
+    <summary aria-label="Release details for ${esc(title)}">Release details ${icon("chevronDown")}</summary>
+    <dl>
+      <div><dt>Indexer</dt><dd>${esc(row.indexer || "Not reported")}</dd></div>
+      <div><dt>Languages</dt><dd>${esc(languages || "Not reported")}</dd></div>
+    </dl>
+    ${languages ? `<small>Reported by ${manager}. Audio tracks may differ.</small>` : ""}
+  </details>`;
 }
 
 function queueSeeders(row) {
@@ -283,7 +298,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.71</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.72</span></div></div>
       </aside><main class="main" data-page-view="${esc(page.id)}">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head">
@@ -298,7 +313,9 @@ export class AkurrCard extends HTMLElement {
       </main></div>` : `<div class="setup">${empty("No Akurr tabs are visible for this account", "", "grid")}</div>`;
     const markup=`<style>${styles}</style><ha-card class="${this._config.compact?"compact":""}">${layout}</ha-card>${page&&this._dialog?this._renderDialog():""}${page&&this._toast?`<div role="status" class="toast ${this._toast.error?"error":""}">${esc(this._toast.text)}</div>`:""}`;
     // Removing a focused input can close the on-screen keyboard.
-    if ((live || editingSearch) && this.shadowRoot.firstChild) updateLiveView(this.shadowRoot, markup);
+    // Keep an expanded release in place through manual refreshes and library reloads, too.
+    const readingRelease = this._managerTabs[this._page] === "activity" && this.shadowRoot.querySelector(".activity-release[open]");
+    if ((live || editingSearch || readingRelease) && this.shadowRoot.firstChild) updateLiveView(this.shadowRoot, markup);
     else this.shadowRoot.innerHTML = markup;
     const scrollers = new Map([...this.shadowRoot.querySelectorAll("[data-scroll]")].map(el => [el.dataset.scroll, el]));
     for (const [name, left, top] of scrolls) {
@@ -811,10 +828,17 @@ export class AkurrCard extends HTMLElement {
       full,
     });
   }
-  _activityRow(r){
+  _activityRow(r, service){
     const imported=["downloadFolderImported","episodeFileImported","downloadImported"].includes(r.state);
     const identity = r.id != null ? ` data-live-key="${esc(`history:${r.service || this._page}:${r.id}`)}"` : "";
-    return `<div class="activity-row"${identity}>${poster(r,"mini")}<div class="activity-title"><strong title="${esc(r.title)}">${esc(r.title)}</strong><small>${esc([r.episode,r.service||r.quality,age(r.date)].filter(Boolean).join(" · "))}</small></div><span class="tag ${imported?"good":""}">${imported?icon("check"):""}${esc(imported?"Imported":r.state||"Queued")}</span></div>`;
+    return `<div class="activity-row${service ? " manager-event" : ""}"${identity}>
+      ${poster(r,"mini")}
+      <div class="activity-title"><strong title="${esc(r.title)}">${esc(r.title)}</strong>
+        <small>${esc([r.episode,r.service||r.quality,age(r.date)].filter(Boolean).join(" · "))}</small>
+      </div>
+      <span class="tag ${imported?"good":""}">${imported?icon("check"):""}${esc(imported?"Imported":r.state||"Queued")}</span>
+      ${service ? activityRelease(r, service) : ""}
+    </div>`;
   }
   _posterSection(title,sub,rows,kind){
     if(!rows.length)return "";
@@ -989,6 +1013,7 @@ export class AkurrCard extends HTMLElement {
             <div class="queue-info">${queueSeeders(row)}${tv && row.shared_download ? "<span>Shared download</span>" : ""}</div>
           </div>
           <span class="tag">${progress == null ? "Queued" : progress.toFixed(0) + "%"}</span>
+          ${activityRelease(row, service)}
           ${canAct ? `<div class="queue-row-actions">
             ${row.can_import ? `<button type="button" class="button primary" data-action="open-queue-import" data-queue-id="${row.id}"
               aria-label="Import ${esc([row.title, row.episode].filter(Boolean).join(" "))}" ${disabled}>${icon("download")} ${tv ? "Import replacement" : "Import"}</button>` : ""}
@@ -1000,9 +1025,9 @@ export class AkurrCard extends HTMLElement {
       </div>`;
     });
     return `<div class="subhead">Download queue · ${queue?.total || 0}</div>
-      <div class="panel">${rows.length ? rows.join("") : empty("Queue is clear", "New downloads will appear here.")}</div>
+      <div class="panel" data-live-key="manager-queue-${service}">${rows.length ? rows.join("") : empty("Queue is clear", "New downloads will appear here.")}</div>
       <div class="subhead">Recent history <span class="tag">Latest 20</span></div>
-      <div class="panel">${history?.rows?.length ? history.rows.map(row => this._activityRow(row)).join("") : empty("No history yet", "", "clock")}</div>`;
+      <div class="panel" data-live-key="manager-history-${service}">${history?.rows?.length ? history.rows.map(row => this._activityRow(row, service)).join("") : empty("No history yet", "", "clock")}</div>`;
   }
   async _loadLibrary(service,force=false,renderOptions){
     const loading = this._loadingLibraries;

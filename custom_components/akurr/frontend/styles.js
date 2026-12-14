@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.71";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.72";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -390,7 +390,22 @@ dialog.torrent-delete-dialog{width:min(440px,calc(100vw - 20px))}
 .torrent-delete-confirmation .button{min-height:44px}
 .torrent-delete-confirmation .button.danger{white-space:normal}
 .queue-row-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;padding:0;border:0}
-.queue-row-actions{grid-column:4;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.manager-event{display:grid;grid-template-columns:auto minmax(0,1fr) auto}
+.manager-event>.tag{max-width:clamp(72px,25cqi,155px);white-space:normal;overflow-wrap:anywhere}
+.activity-release{grid-column:2/-1;min-width:0;margin-top:-7px}
+.activity-release:not([open]){margin-bottom:-7px}
+.activity-release summary{display:flex;align-items:center;gap:7px;min-height:44px;width:fit-content;max-width:100%;list-style:none;cursor:pointer;font-size:13px;font-weight:550;color:var(--om-muted);border-radius:5px}
+.activity-release summary::-webkit-details-marker{display:none}
+.activity-release summary:hover,.activity-release[open] summary{color:var(--om-highlight)}
+.activity-release summary:focus-visible{outline:2px solid var(--om-accent);outline-offset:1px}
+.activity-release .icon{width:15px;height:15px;flex:none}
+.activity-release[open] .icon{transform:rotate(180deg)}
+.activity-release dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(110px,100%),1fr));gap:10px 14px;background:var(--om-raised);border:1px solid var(--om-line);border-radius:10px;margin:0;padding:12px}
+.activity-release dl>div{min-width:0}
+.activity-release dt,.activity-release small{font-size:12px;color:var(--om-muted);line-height:1.45}
+.activity-release dd{margin:3px 0 0;font-size:14px;font-weight:550;line-height:1.45;overflow-wrap:anywhere}
+.activity-release small{display:block;margin-top:7px}
+.queue-row-actions{grid-row:1;grid-column:4;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .queue-info{display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;color:var(--om-muted);font-size:11px;overflow-wrap:anywhere}
 .queue-info:empty{display:none}
 .activity-title .queue-info{margin-top:4px}
@@ -421,7 +436,7 @@ dialog.torrent-delete-dialog{width:min(440px,calc(100vw - 20px))}
 .episode-import-files small{display:block;color:var(--om-muted);font-size:11px;margin-top:3px}
 .dialog-body:has(.queue-search) .back-button{max-width:100%;overflow-wrap:anywhere;text-align:left}
 @container(max-width:540px){
-  .queue-row-head .queue-row-actions{grid-column:2/-1;justify-self:stretch}
+  .queue-row-head .queue-row-actions{grid-row:auto;grid-column:2/-1;justify-self:stretch}
   .queue-row-head .queue-row-actions .button{width:100%;padding-inline:6px;white-space:normal}
   .queue-search .tabs,.release-grab-actions{width:100%}
   .queue-search .tab{padding-inline:5px}

@@ -41,6 +41,33 @@ def download_percent(record):
     return None
 
 
+def _release_label(value):
+    """Expose display names only, never tracker links or manager credentials."""
+    if isinstance(value, dict):
+        value = value.get("name")
+    label = _detail_text(value)
+    if (not label or len(label) > 160 or label.casefold() in {"unknown", "n/a", "none"}
+            or re.search(r"[/\\?=&@]|[\x00-\x1f]|(?:api[ _-]?key|passkey|token)\s*:", label, re.I)):
+        return None
+    return label
+
+
+def release_metadata(record):
+    """Queue and grab history can use different field names for the same release."""
+    data = record.get("data")
+    data = data if isinstance(data, dict) else {}
+    indexer = (_release_label(record.get("indexer")) or _release_label(data.get("indexer"))
+               or _release_label(data.get("Indexer")))
+    names = {}
+    for value in (record.get("languages"), record.get("language")):
+        for entry in value if isinstance(value, list) else [value]:
+            if name := _release_label(entry):
+                names.setdefault(name.casefold(), name)
+        if names:
+            break
+    return {"indexer": indexer, "languages": list(names.values())}
+
+
 def activity_row(record, section):
     movie, show, episode = record.get("movie") or {}, record.get("series") or {}, record.get("episode") or {}
     media = movie or show
@@ -51,6 +78,7 @@ def activity_row(record, section):
         "state": record.get("eventType") if section == "history" else record.get("trackedDownloadState") or record.get("status"),
         "date": record.get("date"), "quality": ((record.get("quality") or {}).get("quality") or {}).get("name"),
         "percent": download_percent(record), "eta": record.get("timeleft"),
+        **release_metadata(record),
     }
     if episode.get("seasonNumber") is not None and episode.get("episodeNumber") is not None:
         row["episode"] = f"S{episode['seasonNumber']:02}E{episode['episodeNumber']:02}"

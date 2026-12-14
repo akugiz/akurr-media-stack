@@ -124,10 +124,10 @@ const demoTorrents=[
   return {...row, media: {service: row.category === "tv" ? "sonarr" : "radarr", title, year, poster}};
 });
 const history=[
-  {...movies[3],media_id:4,state:"downloadFolderImported",date:ago(8),quality:"Bluray-1080p"},
-  {...shows[2],media_id:3,state:"downloadFolderImported",date:ago(19),episode:"S38E10",quality:"WEB-1080p"},
-  {...movies[6],media_id:7,state:"downloadFolderImported",date:ago(43),quality:"Bluray-1080p"},
-  {...shows[0],media_id:1,state:"downloadFolderImported",date:ago(64),episode:"S02E13",quality:"WEB-1080p"},
+  {...movies[3],media_id:4,state:"downloadFolderImported",indexer:"Torrent.ai",languages:["Korean","Lithuanian"],date:ago(8),quality:"Bluray-1080p"},
+  {...shows[2],media_id:3,state:"downloadFolderImported",indexer:"Sample TV",languages:["English"],date:ago(19),episode:"S38E10",quality:"WEB-1080p"},
+  {...movies[6],media_id:7,state:"downloadFolderImported",languages:["English"],date:ago(43),quality:"Bluray-1080p"},
+  {...shows[0],media_id:1,state:"downloadFolderImported",indexer:"Torrent.ai",languages:["Lithuanian","English"],date:ago(64),episode:"S02E13",quality:"WEB-1080p"},
 ];
 const feedMovies=movies.map((m,i)=>({...m,id:String(i+1).repeat(64),title:`${m.title} (${m.year}) ${i%2?"BDRip":"WEB-DL"} 1080p ${i%3?"LT/EN":"EN"}`,seeders:20+i*13,size:(2+i)*GiB,published:now/1000-i*3600-1300,tracker_ids:i%3?[74]:[54],details_url:"https://torrent.ai/"}));
 const feedTv=shows.map((s,i)=>({...s,id:String(i+1).repeat(64),title:`${s.title}.S01E0${i+1}.1080p.WEB-DL.LT-EN`,seeders:30+i*5,size:2*GiB,published:now/1000-i*3600,tracker_ids:[79]}));
@@ -142,9 +142,9 @@ export const demoLibraries={
   sonarr:shows.map((s,i)=>({...s,id:i+1,added:ago(i*720),genres:seriesGenres[i],root_folder:demoManagerFolders.sonarr[i === 2 ? 1 : 0],has_file:true,monitored:true,category:i===0?"downloaded":"missing",episodes:i===0?62:12,total_episodes:i===0?62:24,missing_episodes:i===0?0:12,size:40*GiB})),
 };
 const demoReleases=[
-  {title:"1080p.WEB-DL.DDP5.1.H264-LT.EN",indexer:"Torrent.ai",quality:"WEB-1080p",size:4.7*GiB,seeders:85,protocol:"torrent",rejected:false,token:"demo-accepted-release-token-01"},
-  {title:"1080p.BluRay.x265.AAC5.1-LT.EN",indexer:"Torrent.ai",quality:"Bluray-1080p",size:3.1*GiB,seeders:42,protocol:"torrent",rejected:false,token:"demo-accepted-release-token-02"},
-  {title:"2160p.UHD.BluRay.REMUX.DTS-HD",indexer:"Torrent.ai",quality:"Remux-2160p",size:57*GiB,seeders:12,protocol:"torrent",rejected:true,rejections:["Quality is not allowed in the selected profile."],token:"demo-rejected-release-token-03"},
+  {title:"1080p.WEB-DL.DDP5.1.H264-LT.EN",languages:["Lithuanian","English"],indexer:"Torrent.ai",quality:"WEB-1080p",size:4.7*GiB,seeders:85,protocol:"torrent",rejected:false,token:"demo-accepted-release-token-01"},
+  {title:"1080p.BluRay.x265.AAC5.1-LT.EN",languages:["Lithuanian","English"],indexer:"Torrent.ai",quality:"Bluray-1080p",size:3.1*GiB,seeders:42,protocol:"torrent",rejected:false,token:"demo-accepted-release-token-02"},
+  {title:"2160p.UHD.BluRay.REMUX.DTS-HD",languages:["English"],indexer:"Torrent.ai",quality:"Remux-2160p",size:57*GiB,seeders:12,protocol:"torrent",rejected:true,rejections:["Quality is not allowed in the selected profile."],token:"demo-rejected-release-token-03"},
 ];
 const demoEpisodes = [
   {id: 90, season: 0, episode: 1, title: "Behind the scenes", has_file: false, monitored: false},
@@ -277,13 +277,13 @@ export function createDemoHass(){
   const state={entry_id:"akurr-demo",title:"Akurr",services:{
     qbittorrent:{connected:true,error:null,data:{version:"v5.1.0",stats:{dl_info_speed:8.4*MiB,up_info_speed:512*1024,alltime_dl:4.2*1024**4,alltime_ul:1.6*1024**4,free_space_on_disk:1.24*1024**4},torrents}},
     radarr:{connected:true,error:null,data:{queue:{total:3,movie_progress:{[movies[0].id]:68,[movies[2].id]:14},rows:[
-      {...movies[0],media_id:1,percent:68,state:"downloading",quality:"WEB-2160p",eta:"00:24:00",connected_seeders:0},
-      {...movies[2],media_id:3,percent:14,state:"downloading",quality:"Bluray-1080p",connected_seeders:5},
-      {...movies[3],media_id:4,percent:100,state:"importPending",quality:"Bluray-1080p",can_import:true},
+      {...movies[0],media_id:1,percent:68,indexer:"Torrent.ai",languages:["Lithuanian","English"],state:"downloading",quality:"WEB-2160p",eta:"00:24:00",connected_seeders:0},
+      {...movies[2],media_id:3,percent:14,indexer:"Sample HD",languages:["English"],state:"downloading",quality:"Bluray-1080p",connected_seeders:5},
+      {...movies[3],media_id:4,percent:100,indexer:"Torrent.ai",languages:["Korean","Lithuanian"],state:"importPending",quality:"Bluray-1080p",can_import:true},
     ]},history:{total:726,rows:history.filter(r=>r.media_type==="movie")}}},
     sonarr:{connected:true,error:null,data:{queue:{total:3,rows:[
-      {...shows[1],id:501,media_id:2,episode_id:202,season_number:2,percent:42,episode:"S02E03",quality:"HDTV-720p",state:"downloading",connected_seeders:0},
-      ...[1, 2].map(n => ({...shows[3],id:501+n,media_id:4,episode_id:99+n,season_number:1,percent:58,
+      {...shows[1],id:501,media_id:2,indexer:"Torrent.ai",languages:["Lithuanian","English"],episode_id:202,season_number:2,percent:42,episode:"S02E03",quality:"HDTV-720p",state:"downloading",connected_seeders:0},
+      ...[1, 2].map(n => ({...shows[3],id:501+n,media_id:4,indexer:"Sample TV",languages:["English"],episode_id:99+n,season_number:1,percent:58,
         episode:`S01E0${n}`,quality:"HDTV-720p",state:"downloading",shared_download:true,connected_seeders:3})),
     ]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
     seerr:{connected:true,error:null,data:{movies,tv:series}},
@@ -779,7 +779,8 @@ export function createDemoHass(){
             return {episodes, name: `${episodes}.WEB-DL.mkv`, quality: release.quality, size: release.size / target.length};
           });
           queue.rows.push({...shows[seriesId - 1], id, media_id: seriesId, percent: held ? 100 : 0,
-            episode: files[0].episodes, quality: release.quality, state: held ? "importPending" : "downloading", can_import: held});
+            episode: files[0].episodes, quality: release.quality, indexer: release.indexer, languages: release.languages,
+            state: held ? "importPending" : "downloading", can_import: held});
           queue.total = queue.rows.length;
           if (held) demoSonarrImports.set(id, {seriesId, token: `demo-sonarr-import-${id}`, files,
             name: release.title, current: files.filter((_, i) => target[i].has_file).map(f => f.episodes).join(", "),
@@ -793,7 +794,7 @@ export function createDemoHass(){
           for (const row of rows) {
             if (row === queued || (queued.shared_download && row.media_id === queued.media_id && row.shared_download)) {
               Object.assign(row, {quality: message.token.endsWith("-720p") ? "WEB-720p" : "WEB-1080p",
-                percent: 0, connected_seeders: 1});
+                indexer: demoReleases[0].indexer, languages: demoReleases[0].languages, percent: 0, connected_seeders: 1});
             }
           }
           update();
@@ -805,7 +806,8 @@ export function createDemoHass(){
           if (message.service !== "radarr" || !queued || !release || (message.replace_queue_id && message.replace_queue_id !== queued.id))
             throw new Error("This queued download changed. Search again.");
           demoMovieSearches.delete(message.token);
-          const next = {quality: release.quality, percent: 0, state: "downloading", can_import: false, eta: null, connected_seeders: 1};
+          const next = {quality: release.quality, indexer: release.indexer, languages: release.languages,
+            percent: 0, state: "downloading", can_import: false, eta: null, connected_seeders: 1};
           if (message.replace_queue_id) {
             Object.assign(queued, next);
             queue.movie_progress[movies[queued.media_id - 1].id] = 0;

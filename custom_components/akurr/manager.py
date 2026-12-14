@@ -15,7 +15,7 @@ from time import monotonic
 
 from .api import MediaError
 from .const import TORRENT_HASH_PATTERN
-from .models import activity_row, download_percent, imdb_title_id, poster_url, radarr_ratings
+from .models import activity_row, download_percent, imdb_title_id, poster_url, radarr_ratings, release_metadata
 
 
 def _torrent_key(value):
@@ -99,6 +99,35 @@ def _include(client):
     return {"includeMovie": "true"} if client.service == "radarr" else {"includeSeries": "true", "includeEpisode": "true"}
 
 
+def _release_key(record):
+    """Match only the same manager title and download, never a similar filename."""
+    media = record.get("movie") or record.get("series") or {}
+    media_id = media.get("id") or record.get("movieId") or record.get("seriesId")
+    download = record.get("downloadId")
+    if _valid_id(media_id) and isinstance(download, str) and download.strip():
+        return media_id, _torrent_key(download) or download.strip()
+    return None
+
+
+def _grab_metadata(history):
+    # A season pack can have several grab events. Skip conflicting fields.
+    by_download = {}
+    for record in history:
+        if record.get("eventType") not in ("grabbed", 1) or not (key := _release_key(record)):
+            continue
+        details = by_download.setdefault(key, {})
+        for field, value in release_metadata(record).items():
+            if value and details.setdefault(field, value) != value:
+                details[field] = None
+    return by_download
+
+
+def _fill_release(row, record, by_download):
+    for field, value in by_download.get(_release_key(record), {}).items():
+        if value and not row[field]:
+            row[field] = value
+
+
 async def _history(client, page_size):
     # Look further back for seeding torrents in the same request. The Activity
     # tab and early-grab detection continue to use only the latest 20 records.
@@ -108,6 +137,9 @@ async def _history(client, page_size):
     history = data.get("records", [])
     records = history[:20]
     rows = [activity_row(record, "history") for record in records]
+    releases = _grab_metadata(history)
+    for record, row in zip(records, rows):
+        _fill_release(row, record, releases)
     grabs = {}
     if client.service == "radarr":
         # Newest event wins. Never revive a failed, removed or already imported download.
@@ -121,7 +153,7 @@ async def _history(client, page_size):
                     and type(row["media_id"]) is int and row["media_id"] > 0):
                 grabs[key] = (row, (record.get("movie") or {}).get("tmdbId"))
     covers = _torrent_media(history, client.service)
-    return {"total": data.get("totalRecords", 0), "rows": rows}, grabs, covers
+    return {"total": data.get("totalRecords", 0), "rows": rows}, grabs, covers, releases
 
 
 async def _queue(client, with_movie_progress):
@@ -188,10 +220,11 @@ async def activity(client, *, with_movie_progress=False, downloads=None, cached=
         pending = {key: torrent for key, torrent in transfers.items()
                    if key not in queued and torrent["group"] == "downloading" and torrent["progress"] < 1}
     if cached:
-        recent, grabs, covers = await cached(f"{client.service}/history", 0 if pending else 30,
-                                            lambda: _history(client, history_size))
+        recent, grabs, covers, releases = await cached(
+            f"{client.service}/history", 0 if pending else 30, lambda: _history(client, history_size)
+        )
     else:
-        recent, grabs, covers = await _history(client, history_size)
+        recent, grabs, covers, releases = await _history(client, history_size)
     if torrent_media is not None:
         torrent_media.update(_torrent_media(records, client.service, history=covers))
 
@@ -199,6 +232,7 @@ async def activity(client, *, with_movie_progress=False, downloads=None, cached=
     rows = []
     for record in page:
         row = activity_row(record, "queue")
+        _fill_release(row, record, releases)
         if client.service == "radarr":
             row["can_import"] = _ready_for_queue_import(record)
         elif _sonarr_episode(record, waiting=True) and (record.get("episode") or {}).get("hasFile") is not False:

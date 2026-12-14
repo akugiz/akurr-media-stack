@@ -4332,6 +4332,30 @@ test("Radarr shows a live download while waiting for the real queue row and its 
   } finally { card.disconnectedCallback(); }
 });
 
+test("Activity shows individual indexers and release languages under movies, episodes and history only", async () => {
+  const card = await connectedCard();
+  try {
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /<details class="activity-release"/);
+    for (const [service, title] of [["radarr", "Dune: Part Two"], ["sonarr", "The Last of Us S02E03"]]) {
+      card._nav(service);
+      const html = card.shadowRoot.innerHTML;
+      assert.ok(html.includes(`aria-label="Release details for ${title}"`));
+      assert.ok(html.includes(`Reported by ${service === "radarr" ? "Radarr" : "Sonarr"}`));
+      const [queue, history] = html.split("Recent history");
+      assert.equal(queue.match(/<details class="activity-release"[^>]+data-preserve-open>/g)?.length, 3);
+      assert.equal(history.match(/<details class="activity-release"/g)?.length, 2);
+      assert.match(queue, /<dt>Indexer<\/dt><dd>Torrent\.ai/);
+      assert.match(queue, /<dt>Languages<\/dt><dd>Lithuanian, English/);
+      assert.match(history, /<dt>Indexer<\/dt><dd>/);
+      const row = {...card._serviceData(service).queue.rows[0], indexer: "<b>source</b>", languages: ["<script>"]};
+      const markup = card._managerActivity(service, {queue: {rows: [row, {...row, id: 25, indexer: null, languages: []}]}});
+      assert.match(markup, /&lt;b&gt;source&lt;\/b&gt;/);
+      assert.match(markup, /&lt;script&gt;/);
+      assert.equal(markup.match(/<dd>Not reported<\/dd>/g)?.length, 2);
+    }
+  } finally { card.disconnectedCallback(); }
+});
+
 test("Radarr Activity opens a replacement search for the selected queue item", async () => {
   const card = await connectedCard();
   const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
@@ -4469,7 +4493,9 @@ test("Radarr queue controls and movie replacement fit phone and desktop layouts"
   try {
     card._nav("radarr");
     const rows = card._serviceData("radarr").queue.rows.map(row => ({...row, poster: null, title: "Movie".repeat(30)}));
-    const queue = card._managerActivity("radarr", {queue: {total: rows.length, rows}});
+    rows[0].indexer = "AnExtremelyLongIndexerName".repeat(5);
+    rows[0].languages = ["Lithuanian", "English", "Language".repeat(9)];
+    const queue = card._managerActivity("radarr", {queue: {total: rows.length, rows}, history: {rows: [rows[0]]}});
     await card._findLibraryReleases({queued: rows[0]});
     card._dialog.rows[1].title = "Long.Movie.Release.".repeat(15);
     card._dialog.rows[1].replace_options[0].title = "Old.Release.".repeat(15);
@@ -4481,8 +4507,9 @@ test("Radarr queue controls and movie replacement fit phone and desktop layouts"
       root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${queue}</main><div class="dialog-body">${confirm}</div>`)};
       const results = [280, 320, 360, 390, 540, 760, 1100].map(width => {
         host.style.width = width + "px";
+        root.querySelectorAll(".activity-release").forEach(details => details.open = true);
         const controls = [...root.querySelectorAll(".queue-row-head button,.release-search-row button,.release-filters button,select")];
-        const layout = [...root.querySelectorAll(".queue-row-head,.dialog-body,.file-confirm,.release-search-row,.release-grab-actions")];
+        const layout = [...root.querySelectorAll(".queue-row-head,.manager-event,.activity-release,dd,.dialog-body,.file-confirm,.release-search-row,.release-grab-actions")];
         return controls.length >= 12 && controls.every(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1) &&
           layout.every(el => el.scrollWidth <= el.clientWidth + 1) &&
           root.querySelector(".file-confirm").textContent.includes("partial files") &&
@@ -4819,6 +4846,7 @@ test("Sonarr queue controls and pack confirmation fit phone and desktop layouts"
       root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${queue}</main><div class="dialog-body">${confirm}</div><div class="dialog-body">${library}</div><div class="dialog-body">${warning}</div>`)};
       const results = [280, 320, 360, 390, 540, 760, 1100].map(width => {
         host.style.width = width + "px";
+        root.querySelectorAll(".activity-release").forEach(details => details.open = true);
         const controls = [...root.querySelectorAll(".queue-row-head button,.queue-search button,.release-grab-actions button,.file-confirm button,select")];
         const layout = [...root.querySelectorAll(".queue-row-head,.dialog-body,.file-confirm,.release-search-row,.replacement-qualities,.release-warning")];
         return root.querySelector(".grab-review")?.textContent.includes("Download anyway") &&

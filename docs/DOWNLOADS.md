@@ -48,6 +48,14 @@ Open **Radarr** or **Sonarr** and choose a view.
 | Unmonitored | Titles the manager is not watching for new releases. |
 | Upcoming | Future titles when the manager has a usable date. |
 
+🔎 In **Activity**, tap **Release details** under a movie or episode in **Download queue** or **Recent history**.
+
+- **Indexer** tells you where Radarr or Sonarr found that release.
+- **Languages** lists what Radarr or Sonarr reported for the release. The audio tracks in the finished file may differ. Check **Library → Downloaded files** for file information.
+- **Not reported** means that information was missing. Akurr checks the original download record when it can match the same title and download ID.
+
+Tap **Release details** again to close it. It stays open while progress updates.
+
 Select a folder below the view buttons to narrow the results. Choosing a folder from **Activity** opens the filtered **Library**. In the other views, it keeps the view selected.
 
 - Use **Filters** for download status, monitoring, year and genre. Sort by title, year or when the title was added.

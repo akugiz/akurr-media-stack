@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.72
+
+- 🔎 In **Movies** or **TV**, open **Activity** and tap **Release details** under a movie or episode. See the indexer and languages for downloads and recent history. The details stay open as progress updates.
+
 ## 0.1.71
 
 - 🍿 Open **Discover → My requests** to follow your new Akurr requests. See approval, download progress, import and Jellyfin availability. The card shows the percentage, size and time left when available.
