@@ -307,7 +307,7 @@ def ws_subscribe(hass, connection, msg):
         "library", "library_details", "library_options", "edit_options", "movie_files", "episode_files",
         "radarr_replacement_imports", "radarr_queue_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
         "radarr_ratings", "seerr_requests", "sonarr_queue_imports",
-        "playback_posters", "playback_sessions", "playback_history", "tv_player_options", "tv_playback_status", "tv_episode_neighbors", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
+        "playback_posters", "playback_sessions", "playback_history", "playback_stats", "tv_player_options", "tv_playback_status", "tv_episode_neighbors", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
     )),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
@@ -440,17 +440,25 @@ async def ws_data(hass, connection, msg):
                         person["portrait"] = _signed_jellyfin_poster(hass, connection, coordinator, portrait_id)
             else:
                 result = await client.library_episodes(msg["jellyfin_item"], msg["jellyfin_season"], profile_id)
-        elif kind in ("playback_sessions", "playback_posters", "playback_history"):
-            if not can_view_playback(coordinator, connection.user) or (kind == "playback_history" and not profile_id):
+        elif kind in ("playback_sessions", "playback_posters", "playback_history", "playback_stats"):
+            # Only admins can read the extended household history. Ignore client-supplied profile IDs.
+            household_stats = kind == "playback_stats" and not profile_id
+            if (not can_view_playback(coordinator, connection.user) or (kind == "playback_history" and not profile_id)
+                    or (household_stats and not connection.user.is_admin)):
                 connection.send_error(msg["id"], "unauthorized", "Playback is unavailable to this account.")
                 return
             if kind == "playback_sessions":
                 result = playback.visible_rows(await coordinator.playback_sessions(), profile_id)
             elif kind == "playback_history":
                 result = playback.visible_rows(await coordinator.profile_history(profile_id), profile_id)
+            elif kind == "playback_stats":
+                result = await coordinator.playback_statistics(profile_id)
             else:
                 result = await coordinator.playback_posters(msg["poster_ids"], profile_id)
-            if not can_view_playback(coordinator, connection.user) or tv != _member_settings(coordinator, connection.user):
+            current_tv = _member_settings(coordinator, connection.user)
+            if (not can_view_playback(coordinator, connection.user) or tv != current_tv
+                    or profile_id != (current_tv or {}).get("jellyfin_profile")
+                    or (household_stats and not connection.user.is_admin)):
                 raise MediaError("Playback permissions changed. Reload the card.")
         elif kind == "episodes":
             result = await manager.episodes(coordinator.client("sonarr"), msg["series_id"])

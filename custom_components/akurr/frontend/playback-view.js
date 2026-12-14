@@ -1,4 +1,5 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.69";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.70";
+import {renderPlaybackStats, watchTimestamp} from "./playback-stats.js?v=0.1.70";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -81,7 +82,8 @@ function renderPlaybackPosition(row, seek) {
   const progress = timed ? percent(100 * value / (interactive ? end : row.duration)) : null;
   const track = progress == null ? "" : `<div class="track" role="progressbar" aria-label="Playback progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}"><span style="width:${progress}%"></span></div>`;
   if (!seek) {
-    return `${track}${position ? `<div class="playback-meta">${position}${duration ? ` / ${duration}` : ""}</div>` : ""}`;
+    const remaining = timed && row.position < row.duration ? ` · ${playbackTime(row.duration - row.position)} left` : "";
+    return `${track}${position ? `<div class="playback-meta">${position}${duration ? ` / ${duration}` : ""}${remaining}</div>` : ""}`;
   }
   if (!position) return "";
   const slider = interactive ? `<input type="range" data-change="tv-seek" aria-label="Playback position" aria-valuetext="${position} of ${duration}"
@@ -101,14 +103,15 @@ function playbackKey(row) {
 }
 
 function renderSession(row, posters) {
-  const device = playbackDevice(row);
+  const device = playbackDevice({...row, user: null});
   return `<article class="playback-session"${playbackKey(row)}>
     ${renderPlaybackCover(row, posters)}
     <div class="playback-body">
       <div class="playback-summary">
         <div class="playback-title"><strong>${esc(row.title)}</strong><span>${playbackMethodTag(row.method)}${row.paused ? '<span class="tag">Paused</span>' : ""}</span></div>
         ${row.episode ? `<div class="playback-meta">${esc(row.episode)}</div>` : ""}
-        ${device ? `<div class="playback-meta">${device}</div>` : ""}
+        ${row.user || device ? `<div class="playback-meta playback-viewer">
+          ${row.user ? `<strong>${icon("users")}${esc(row.user)}</strong>` : ""}${device}</div>` : ""}
         ${playbackCodecs(row)}
       </div>
       ${renderPlaybackPosition(row)}
@@ -267,7 +270,7 @@ export function renderTvPlayback(session, options) {
 
 function renderWatch(row, posters) {
   const duration = playbackTime(row.duration);
-  const date = row.date ? `<time datetime="${esc(row.date)}">${esc(age(row.date))}</time>` : "";
+  const date = row.date ? `<time datetime="${esc(row.date)}" title="${esc(watchTimestamp(row.date))}">${esc(age(row.date))}</time>` : "";
   const detail = [playbackDevice(row), duration ? `${duration} watched` : ""].filter(Boolean).join(" · ");
   return `<article class="playback-watch">
     ${renderPlaybackCover(row, posters)}
@@ -288,9 +291,14 @@ export function renderNowPlaying(data, connected, posters) {
     ${sessions.length ? sessions.map(row => renderSession(row, posters)).join("") : empty(live ? "Nothing playing" : "Live playback unavailable", "", "play")}`;
 }
 
-export function renderPlayback(data, connected, posters = new Map()) {
+export function renderPlayback(data, connected, posters = new Map(), canSeeStats = false, stats = null) {
+  const tabs = canSeeStats ? `<div class="toolbar playback-switcher"><div class="tabs" role="group" aria-label="Playback view">
+    <button type="button" class="tab ${stats ? "" : "active"}" data-action="playback-activity" aria-pressed="${!stats}">Activity</button>
+    <button type="button" class="tab ${stats ? "active" : ""}" data-action="playback-stats" aria-pressed="${!!stats}">Statistics</button>
+  </div></div>` : "";
+  if (canSeeStats && stats) return tabs + renderPlaybackStats(stats);
   const history = data.history || [];
-  return `<div class="playback-grid">
+  return tabs + `<div class="playback-grid">
     <section class="panel" data-live-key="now-playing">${renderNowPlaying(data, connected, posters)}</section>
     <section class="panel"><div class="panel-head"><h2>Recent watch history</h2></div>
       ${data.history_error ? `<p class="playback-note" role="status">${esc(data.history_error)}</p>` : ""}

@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.70
+
+- 📊 Open **Playback → Statistics** for watch time, plays, top titles, devices and playback methods. Choose today, 7 days or 30 days.
+- 👥 Administrators can tap a viewer to see what they watched. Members with Playback access and a linked Jellyfin profile see their own statistics.
+- ⏱️ **Activity** highlights who is watching and how much time is left.
+
 ## 0.1.69
 
 - 🎬 Tap **Watch trailer** in **Seerr → Requests** or when choosing seasons. You can also watch trailers from movie and series details in **Jellyfin**.

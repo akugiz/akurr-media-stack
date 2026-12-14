@@ -201,6 +201,16 @@ The row appears when Jellyfin reports at least two audio tracks or one subtitle 
 > [!NOTE]
 > With Jellystat alone, selected viewers see household activity. If you remove Jellyfin, Akurr clears the selected Playback viewers. Choose again only if you want to share that household view.
 
+### 📊 Watch statistics
+
+1. Open **Playback → Statistics** and choose **Today**, **7 days** or **30 days**. The dates follow the clock on your phone or computer.
+2. As an administrator, tap a name under **By viewer** to see that person's watch time, favourite titles, devices and playback methods. Tap the name again to see everyone.
+3. Scroll to **What was watched** for individual plays, including episode numbers, dates and times. Tap **Show more** to see older entries.
+
+Members with Playback access and a linked Jellyfin profile see only their own statistics. The longer household report is for administrators. The **Activity** tab keeps its usual permissions.
+
+Akurr checks up to 250 recent plays from Jellystat. Repeat plays count separately. Watch time adds up recorded durations, so two people watching for an hour each count as two hours. Live streams appear under **Activity**. If the limit is reached, the card warns that older plays may be missing. Reopen **Statistics** to refresh the report after two minutes.
+
 **Direct Play** means the device can play the original file. **Transcoding** means the server is converting video or audio while it plays. Video can play directly while audio is converted. Expand the details to check the formats, bitrate, conversion speed and reason when available.
 
 [Back to Akurr](../README.md) · [Requests and seasons](REQUESTS.md) · [Card settings](SETTINGS.md)

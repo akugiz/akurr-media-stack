@@ -19,7 +19,7 @@ Everyone at home can use the same card with their own Jellyfin profile and TV.
 | 🔍 Discover | [Seerr](docs/REQUESTS.md) | Watch trailers and request movies or shows. |
 | 🍿 Library | [Jellyfin](docs/JELLYFIN.md) | Play a movie or resume a show. |
 | ✨ Releases | [Torrent.ai](docs/REQUESTS.md#open-a-release-in-seerr) | Open new releases in Seerr. |
-| 🕒 Playback | [Playback](docs/JELLYFIN.md#see-who-is-watching) | See who's watching with Jellystat. |
+| 🕒 Playback | [Playback](docs/JELLYFIN.md#see-who-is-watching) | See who’s watching and compare watch time, titles and devices. |
 
 <a id="how-a-movie-gets-to-your-tv"></a>
 

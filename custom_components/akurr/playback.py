@@ -9,6 +9,7 @@ from math import isfinite
 from uuid import UUID
 
 HISTORY_LIMIT = 15
+STATS_LIMIT = 250
 TICKS_PER_SECOND = 10_000_000
 TRACK_COMMANDS = {"audio": "SetAudioStreamIndex", "subtitle": "SetSubtitleStreamIndex"}
 
@@ -44,6 +45,25 @@ def visible_rows(rows, profile_id):
     """Keep unverified activity out of personal views and strip the internal owner ID."""
     return [{key: value for key, value in row.items() if key != "_profile_id"}
             for row in rows if isinstance(row, dict) and (not profile_id or row.get("_profile_id") == profile_id)]
+
+
+def statistics(rows, profile_id):
+    """Keep distinct accounts separate without exposing Jellyfin IDs or poster references."""
+    viewers = {}
+    plays = []
+    for row in rows:
+        owner = row.get("_profile_id")
+        if profile_id and owner != profile_id:
+            continue
+        if len(plays) >= STATS_LIMIT:
+            return {"rows": plays, "truncated": True}
+        # Viewer numbers belong only to this result, never to a future query.
+        key = ("id", owner) if owner else ("name", row.get("user"))
+        viewer = viewers.setdefault(key, len(viewers))
+        play = {field: row.get(field) for field in
+                ("title", "episode", "user", "date", "device", "client", "duration", "method")}
+        plays.append({**play, "viewer": viewer})
+    return {"rows": plays, "truncated": False}
 
 
 def _track_mode(direct, method):
@@ -232,9 +252,12 @@ def history_rows(groups, limit=HISTORY_LIMIT, *, profile_id=None):
                                                 event.get("SeriesName") or group.get("SeriesName"),
                                                 event.get("SeasonNumber", group.get("SeasonNumber")),
                                                 event.get("EpisodeNumber", group.get("EpisodeNumber")))
+            username = _text(event.get("UserName"))
+            if not username and owner == _poster_id(group.get("UserId")):
+                username = _text(group.get("UserName"))
             rows.append({
                 "_profile_id": owner,
-                "title": title, "episode": episode, "user": _text(event.get("UserName")),
+                "title": title, "episode": episode, "user": username,
                 "poster_id": _poster_id(event.get("NowPlayingItemId")) or _poster_id(group.get("NowPlayingItemId")),
                 "device": _text(event.get("DeviceName")), "client": _text(event.get("Client")),
                 "method": _method(event.get("PlayMethod")), "duration": _number(event.get("PlaybackDuration")),

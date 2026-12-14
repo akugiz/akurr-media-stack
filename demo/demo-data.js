@@ -93,6 +93,23 @@ function demoJellyfinEpisodes(show, season) {
 }
 const now=Date.now();
 const ago=m=>new Date(now-m*60000).toISOString();
+const demoWatchHistory = [
+  [40, "Alex", movies[2], 102], [75, "Erin", movies[1], 169],
+  [310, "Alex", shows[0], 47, "S02E12", "Transcoding"],
+  [1465, "Erin", shows[5], 48, "S01E03", "Direct Stream", "Tablet"],
+  [1610, "Alex", shows[3], 22, "S01E02"], [2800, "Erin", movies[3], 132],
+  [3250, "Erin", shows[5], 49, "S01E02"], [4360, "Alex", shows[0], 44, "S02E11", "Transcoding"],
+  [5550, "Erin", movies[6], 138], [5790, "Alex", shows[3], 23, "S01E01"],
+  [7330, "Erin", shows[5], 51, "S01E01", "Direct Play", "Tablet"],
+  [8120, "Alex", movies[2], 28, null, "Direct Stream", "Phone"],
+  [8710, "Erin", shows[2], 21, "S38E10"], [11620, "Alex", shows[0], 46, "S02E10"],
+  [15490, "Erin", movies[4], 125], [18900, "Alex", shows[0], 45, "S02E09"],
+  [24550, "Erin", movies[7], 118, null, "Transcoding"], [30750, "Alex", shows[0], 45, "S02E08"],
+  [35900, "Erin", movies[0], 166], [39800, "Alex", shows[0], 47, "S02E07"],
+].map(([minutes, user, item, length, episode, method = "Direct Play", device]) => ({
+  user, title: item.title, poster: item.poster, episode, method, date: ago(minutes), duration: length * 60,
+  device: device || (user === "Erin" ? "Living room TV" : "Bedroom TV"),
+}));
 const torrent=(n,title,progress,speed,group="downloading",category="movies")=>({hash:String(n).repeat(40),name:title,progress,size:(n+4)*GiB,downloaded:(n+4)*GiB*progress,uploaded:GiB,dlspeed:speed,upspeed:85*1024,eta:progress===1?8640000:Math.round((1-progress)*(n+4)*GiB/(speed||1)),ratio:.32*n,num_seeds:24+n*4,num_leechs:3,category,state:group==="seeding"?"uploading":group==="paused"?"stoppedDL":"downloading",group});
 const demoTorrents=[
   torrent(1,"Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.HEVC",.68,4.2*MiB),
@@ -253,7 +270,7 @@ export function createDemoHass(){
           video:{mode:"transcoding",source:{codec:"hevc",width:1920,height:1080},output:{codec:"h264",width:1280,height:720}},
           audio:{mode:"direct",source:{codec:"aac",channels:2}},stream_bitrate:3600000,encoding_fps:124,transcode_reasons:["VideoCodecNotSupported"]},
       ],
-      history:[{title:"Interstellar",poster:movies[1].poster,user:"Erin",device:"Living room TV",method:"Direct Play",date:ago(75),duration:10140}],
+      history:structuredClone(demoWatchHistory),
     }},
   }};
   const snapshot=()=>{
@@ -263,7 +280,7 @@ export function createDemoHass(){
     state.services.radarr.data.downloaded_movie_ids = libraries.radarr.filter(movie => movie.has_file).map(movie => movie.tmdb_id);
     const services = {...state.services};
     if (!canViewPlayback()) delete services.jellystat;
-    else services.jellystat = {...services.jellystat, data: {sessions: playbackRows("sessions"), history: playbackRows("history")}};
+    else services.jellystat = {...services.jellystat, data: {sessions: playbackRows("sessions"), history: playbackRows("history").slice(0, 15)}};
     if (!hasAccess("jellyfin")) delete services.jellyfin;
     const tv = assignedTv();
     return structuredClone({...state,services,permissions:{manage:role==="admin",request:hasAccess("seerr")},
@@ -417,9 +434,19 @@ export function createDemoHass(){
           const offset = message.offset || 0, page_size = 48;
           return {[tv ? "shows" : "movies"]: rows.slice(offset, offset + page_size), total: rows.length, offset, page_size};
         }
+        if (message.kind === "playback_stats") {
+          if (!canViewPlayback()) throw new Error("Playback is available to allowed viewers.");
+          const names = new Map();
+          const history = playbackRows("history");
+          const rows = history.slice(0, 250).map(({title, episode, user, date, device, client, duration, method}) => {
+            if (!names.has(user)) names.set(user, names.size);
+            return {title, episode, user, date, device, client, duration, method, viewer: names.get(user)};
+          });
+          return {rows, truncated: history.length > 250};
+        }
         if (message.kind === "playback_sessions" || message.kind === "playback_history") {
           if (!canViewPlayback()) throw new Error("Playback is available to allowed viewers.");
-          if (message.kind === "playback_history") return structuredClone(playbackRows("history"));
+          if (message.kind === "playback_history") return structuredClone(playbackRows("history").slice(0, 15));
           const elapsed = Math.floor((Date.now() - now) / 1000);
           return playbackRows("sessions").map(row => ({...row, position: Math.min(row.duration, row.position + elapsed)}));
         }

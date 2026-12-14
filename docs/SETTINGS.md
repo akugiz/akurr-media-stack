@@ -118,7 +118,8 @@ For a manual update, back up your installation and replace that same integration
 | Radarr and Sonarr history | About 30 seconds. Radarr can check sooner for a new download. |
 | Manager libraries, Seerr popular pages and Jellystat history | About 2 minutes. Some pages load only when opened. |
 | Torrent.ai | About 15 minutes, up to 50 releases per category. |
-| Jellystat live sessions | About once a second while the Playback tab is visible. |
+| Jellystat live sessions | About once a second while **Playback → Activity** is visible. |
+| Jellystat statistics | Loaded when you open **Playback → Statistics**. Results can be reused for 2 minutes. |
 
 Cards using the same connection share saved results. For a matching download, Akurr uses qBittorrent progress and time remaining. Otherwise it uses the manager's information. On the first check it can look through up to 100 history entries to match download covers. **Activity** displays the latest 20.
 
@@ -157,7 +158,7 @@ tv_root_folder: /data/media/tv
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.69
+    - url: /akurr/akurr-card.js?v=0.1.70
       type: module
 ```
 

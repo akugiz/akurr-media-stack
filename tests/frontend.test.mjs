@@ -5,6 +5,7 @@ import {releaseIndexers, renderReleases, visibleReleases} from "../custom_compon
 import {filterLibraryRows} from "../custom_components/akurr/frontend/library-filters.js";
 import {ratingProviderLinks} from "../custom_components/akurr/frontend/rating-providers.js";
 import {renderDiscoverDetails} from "../custom_components/akurr/frontend/discover-view.js";
+import {playbackReport, renderPlaybackStats} from "../custom_components/akurr/frontend/playback-stats.js";
 import {renderTvPlayback} from "../custom_components/akurr/frontend/playback-view.js";
 import {createDemoHass} from "../demo/demo-data.js";
 
@@ -1191,6 +1192,144 @@ test("the editor can rename, add, reorder and remove Jellyfin categories", async
   editor._editCategories("remove", 1);
   assert.deepEqual(saved.jellyfin_categories.map(category => category.name), ["Lithuanian", "Action"]);
   assert.equal(saved.jellyfin_categories[1].genre_id, "1".repeat(32));
+});
+
+test("Playback report uses local calendar days, actual play time and known playback methods", () => {
+  const now = new Date(2026, 2, 31, 14);
+  const event = (day, hour, duration, method, viewer = 0) => ({
+    viewer, user: "Alex", title: "Series", episode: "S01E01", device: "Bedroom", duration, method,
+    date: new Date(2026, 2, day, hour).toISOString(),
+  });
+  const rows = [
+    event(31, 11, 3600, "Direct Play"), event(31, 0, 60, "Transcoding", 1),
+    {...event(25, 0, 25, null), episode: "S01E02"}, event(24, 23, 50, "Direct Play"),
+    event(2, 3, 120, "Direct Stream"), event(1, 23, 300, "Direct Play"),
+    event(31, 15, 500, "Direct Play"), {date: "not a date"}, event(31, 12, null, null),
+  ];
+  const today = playbackReport(rows, 1, null, now);
+  assert.deepEqual(today.buckets.map(b => b.seconds), [60, 0, 3600, 0, 0, 0]);
+  assert.equal(today.plays.length, 3);
+  assert.equal(today.undated, 1);
+  assert.equal(today.untimed, 1);
+  assert.equal(today.direct, 50);
+  const week = playbackReport(rows, 7, null, now);
+  assert.equal(week.titles.length, 1);
+  assert.equal(week.titles[0].count, 4);
+  assert.deepEqual(week.viewers.map(v => v.seconds), [3625, 60]);
+  assert.deepEqual(week.buckets.map(b => b.plays), [1, 0, 0, 0, 0, 0, 3]);
+  const viewer = playbackReport(rows, 7, 0, now);
+  assert.equal(viewer.direct, 100);
+  assert.equal(viewer.seconds, 3625);
+  assert.equal(viewer.devices[0].count, 3);
+  assert.equal(viewer.plays.at(-1).episode, "S01E02");
+  const month = playbackReport(rows, 30, null, now);
+  assert.equal(month.plays.length, 6);
+  assert.equal(month.buckets.length, 6);
+  assert.equal(month.seconds, 3855);
+  assert.equal(month.buckets[0].seconds, 120);
+});
+
+test("Playback stats escape service values, explain partial coverage and keep an empty filter reversible", () => {
+  const row = {viewer: 0, user: "<name>", title: "<title>", device: "<tv>", episode: "<episode>",
+    date: new Date().toISOString()};
+  const state = {days: 7, limit: 10, truncated: true, rows: [row, {...row, viewer: 1, method: "<stream>"}]};
+  const html = renderPlaybackStats(state);
+  assert.match(html, /latest 2 plays/);
+  assert.match(html, /Watch time excludes 2 plays/);
+  assert.match(html, /known method/);
+  for (const value of ["name", "title", "tv", "episode", "stream"]) {
+    assert.ok(html.includes("&lt;" + value + "&gt;"));
+    assert.ok(!html.includes("<" + value + ">"));
+  }
+  const empty = renderPlaybackStats({...state, rows: [{...row, date: "2001-01-01"}], viewer: 0});
+  assert.match(empty, /No plays in this period/);
+  assert.match(empty, /data-viewer="all"/);
+  assert.doesNotMatch(empty, /watch-totals/);
+});
+
+test("Playback stats load on demand, filter by viewer, expand history and clear when access changes", async () => {
+  const card = await connectedCard();
+  const click = (action, data = {}) => card._click({target: {closest: () => ({dataset: {action, ...data}})}});
+  let requests = 0;
+  const send = card._hass.callWS;
+  card._hass.callWS = msg => { if (msg.kind === "playback_stats") requests++; return send(msg); };
+  try {
+    card._nav("jellystat");
+    assert.equal(requests, 0);
+    assert.match(card.shadowRoot.innerHTML, /2:01:00 left/);
+    await click("playback-stats");
+    assert.match(card.shadowRoot.innerHTML, /By viewer[\s\S]*Most watched[\s\S]*Devices[\s\S]*Playback methods/);
+    await click("stats-days", {days: "30"});
+    assert.equal(card._playbackStats.rows.length, 20);
+    assert.match(card.shadowRoot.innerHTML, /Show 10 more/);
+    await click("stats-more");
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /data-action="stats-more"/);
+    await click("stats-viewer", {viewer: "0"});
+    assert.equal(card._playbackStats.viewer, 0);
+    assert.equal(card._playbackStats.limit, 10);
+    const list = card.shadowRoot.innerHTML.split("What was watched")[1];
+    assert.match(list, /Alex · Bedroom TV/);
+    assert.doesNotMatch(list, /Erin|Living room TV/);
+    await click("stats-viewer", {viewer: "all"});
+    assert.equal(card._playbackStats.viewer, null);
+    await click("stats-days", {days: "1"});
+    assert.equal(requests, 1);
+    card._hass.setRole("viewer");
+    assert.equal(card._playbackStats, null);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /watch-report" data-live-key|What was watched/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Playback stats retry safely and ignore responses after returning to Activity", async () => {
+  const card = await connectedCard();
+  const response = Promise.withResolvers();
+  try {
+    card._nav("jellystat");
+    const send = card._hass.callWS;
+    card._hass.callWS = msg => {
+      if (msg.kind === "playback_stats") throw new Error("Private server error");
+      return send(msg);
+    };
+    await card._openPlaybackStats();
+    assert.match(card.shadowRoot.innerHTML, /Try again/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Private server error/);
+    card._hass.callWS = msg => msg.kind === "playback_stats" ? response.promise : send(msg);
+    const retry = card._click({target: {closest: () => ({dataset: {action: "stats-retry"}})}});
+    assert.match(card.shadowRoot.innerHTML, /Loading watch statistics/);
+    await card._click({target: {closest: () => ({dataset: {action: "playback-activity"}})}});
+    response.resolve({rows: [{viewer: 0, user: "Old account", date: new Date().toISOString()}]});
+    await retry;
+    assert.equal(card._playbackStats, null);
+    assert.match(card.shadowRoot.innerHTML, /Recent watch history/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Old account|What was watched/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Playback statistics fit long names and titles at phone and desktop widths", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const {execFileSync} = await import("node:child_process");
+  const {styles} = await import("../custom_components/akurr/frontend/styles.js");
+  const rows = [0, 1].map(viewer => ({viewer, user: "Alex".repeat(12), title: "Film".repeat(30),
+    device: "Bedroom".repeat(10), method: "Direct Stream", date: new Date().toISOString(), duration: 12345}));
+  const html = renderPlaybackStats({rows, days: 7, viewer: 0, limit: 10});
+  const page = `<!doctype html><meta charset="utf-8"><div id="host"></div><script>
+    const host = document.getElementById("host");
+    const root = host.attachShadow({mode: "open"});
+    root.innerHTML = ${JSON.stringify(`<style>${styles}</style><main class="main">${html}</main>`)};
+    const results = [280, 320, 360, 390, 480, 760, 1100].map(width => {
+      host.style.width = width + "px";
+      return root.querySelectorAll(".watch-person").length === 2 &&
+        [host, ...root.querySelectorAll(".watch-report, .watch-line, .watch-person, .watch-bars")]
+          .every(el => el.scrollWidth <= el.clientWidth + 1) &&
+        [...root.querySelectorAll("button")].every(el => el.offsetHeight >= 44);
+    });
+    document.body.textContent = JSON.stringify(results);
+  </script>`;
+  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
+    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), Array(7).fill(true));
 });
 
 test("Playback shows live sessions and watch history for an allowed account", async () => {
@@ -3239,7 +3378,13 @@ test("a profile without a TV uses only its own movie and TV categories, progress
     assert.match(card.shadowRoot.innerHTML, /Personal film/);
     assert.doesNotMatch(card.shadowRoot.innerHTML, /Bedroom TV|Breaking Bad/);
     assert.ok(seen.some(msg => msg.kind === "playback_history" && !msg.jellyfin_profile));
+    await card._openPlaybackStats();
+    assert.ok(seen.some(msg => msg.kind === "playback_stats" && !msg.jellyfin_profile));
+    assert.match(card.shadowRoot.innerHTML, /What was watched/);
+    assert.doesNotMatch(card.shadowRoot.innerHTML, /Bedroom TV|Breaking Bad|By viewer/);
+    assert.ok(card._playbackStats.rows.every(row => row.user === "Erin"));
     hass.setRole("admin");
+    assert.equal(card._playbackStats, null);
     assert.doesNotMatch(card.shadowRoot.innerHTML, /Personal film/);
     assert.match(card.shadowRoot.innerHTML, /Bedroom TV/);
     await send({...grant, tv_changes: [{user_id: "viewer"}]});

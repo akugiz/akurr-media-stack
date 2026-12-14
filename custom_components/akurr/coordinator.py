@@ -114,6 +114,14 @@ class AkurrCoordinator(DataUpdateCoordinator):
     async def playback_sessions(self):
         return await self.cached("jellystat/sessions", 1, self.client("jellystat").sessions)
 
+    async def playback_statistics(self, profile_id):
+        # The extra row tells the card when the selected period may be incomplete.
+        async def load():
+            rows = await self.client("jellystat").history(limit=playback.STATS_LIMIT + 1, profile_id=profile_id)
+            return playback.statistics(rows, profile_id)
+
+        return await self.cached(f"jellystat/stats/{profile_id or 'household'}", 120, load)
+
     async def profile_history(self, profile_id):
         # Fetch the member's own latest plays, even if the last 15 shared plays
         # all belong to someone else. Only load this when Playback is open.

@@ -1,18 +1,19 @@
-import {styles} from "./styles.js?v=0.1.69";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.69";
-import {PAGES,esc,bytes,age,mediaStatus,percent,isLithuanian,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.69";
-import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.69";
-import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.69";
-import {updateLiveView} from "./live-view.js?v=0.1.69";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.69";
-import {canSaveTitle, groupEpisodeFiles, hasReleaseWarning, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.69";
-import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.69";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.69";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.69";
-import "./editor.js?v=0.1.69";
+import {styles} from "./styles.js?v=0.1.70";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.70";
+import {PAGES,esc,bytes,age,mediaStatus,percent,isLithuanian,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.70";
+import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.70";
+import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.70";
+import {updateLiveView} from "./live-view.js?v=0.1.70";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.70";
+import {canSaveTitle, groupEpisodeFiles, hasReleaseWarning, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.70";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.70";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.70";
+import {PLAYBACK_PERIODS} from "./playback-stats.js?v=0.1.70";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.70";
+import "./editor.js?v=0.1.70";
 
 const TITLES={overview:"Your media, together.",qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
-const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live Jellyfin streams and recent plays."};
+const SUBTITLES={overview:"A little less switching. A lot more watching.",qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Torrent.ai releases, delivered through your media managers.",jellystat:"Live streams, watch history and statistics."};
 const PLAYBACK_REFRESH_MS = 1000;
 const PLAYBACK_RETRY_MS = 5000;
 const TV_PLAYBACK_REFRESH_MS = 2000;
@@ -70,6 +71,7 @@ export class AkurrCard extends HTMLElement {
     this._playbackPosters = new Map();
     this._loadingPlaybackPosters = new Set();
     this._playbackRefresh = null;
+    this._playbackStats = null;
     this._livePlayback = null;
     this._tvPlaybackRefresh = null;
     this._dialog = null;
@@ -137,12 +139,14 @@ export class AkurrCard extends HTMLElement {
     clearTimeout(this._searchTimer);clearTimeout(this._toastTimer);
     for (const state of Object.values(this._jellyfinLibraries)) clearTimeout(state.searchTimer);
     this.ownerDocument?.removeEventListener?.("visibilitychange", this._onPlaybackVisibility);
+    this._playbackStats = null;
     this._stopPlaybackRefresh();
     this._stopTvPlaybackRefresh();
   }
   getCardSize(){return 12;}
   getGridOptions(){return {columns:"full",rows:"auto",min_columns:6,min_rows:6};}
   _resetJellyfin() {
+    this._playbackStats = null;
     this._stopTvPlaybackRefresh();
     this._stopPlaybackRefresh();
     this._playbackPosters = new Map();
@@ -249,6 +253,7 @@ export class AkurrCard extends HTMLElement {
       this._libraryQuery = "";
     }
     if (this._page !== "qbittorrent" || !this._manage()) this._torrentSelection = null;
+    if (!this._canSeeStats()) this._playbackStats = null;
     if (!this._manage() || !this._canRequestFeed()) this._directFeed = false;
     const canSearch = pages.some(item => item.id === "seerr");
     if (!canSearch && (this._query || this._searching || this._searchData || this._searchError)) this._resetSearch();
@@ -269,7 +274,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.69</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.70</span></div></div>
       </aside><main class="main" data-page-view="${esc(page.id)}">
       <div class="topbar"><div class="breadcrumb">${icon("grid")}<span>${esc(this._config.title)}</span><span>/</span><strong>${esc(page.label)}</strong></div>${canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:""}</div>
       <header class="page-head">
@@ -302,7 +307,7 @@ export class AkurrCard extends HTMLElement {
         }
       }
     }
-    if (this._page === "jellystat" && this._service("jellystat")?.data) this._loadPlaybackPosters();
+    if (this._page === "jellystat" && !this._playbackStats && this._service("jellystat")?.data) this._loadPlaybackPosters();
     if (this._data && !this._service("jellystat")) this._playbackPosters.clear();
     this._syncPlaybackRefresh();
     this._syncTvPlaybackRefresh();
@@ -654,13 +659,33 @@ export class AkurrCard extends HTMLElement {
     const playback = this._tvPlaybackRefresh;
     if (playback?.range?.input === input) playback.range = null;
   }
+  _canSeeStats() {
+    return this._page === "jellystat" && this._service("jellystat") &&
+      (this._manage() || Boolean(this._data?.assigned_tv?.jellyfin_resume_profile));
+  }
+  async _openPlaybackStats() {
+    if (!this._canSeeStats() || this._playbackStats?.loading) return;
+    const state = {days: this._playbackStats?.days || 7, viewer: null, limit: 10, loading: true};
+    this._playbackStats = state;
+    this._render({live: true});
+    try {
+      const {rows, truncated} = await this._ws("data", {kind: "playback_stats"});
+      if (!Array.isArray(rows)) throw new Error();
+      Object.assign(state, {rows, truncated});
+    } catch {
+      state.error = "Could not load watch statistics. Check Jellystat and your Playback access.";
+    }
+    state.loading = false;
+    if (state === this._playbackStats) this._render({live: true});
+  }
   _stopPlaybackRefresh() {
     clearTimeout(this._playbackRefresh?.timer);
     this._playbackRefresh = null;
     this._livePlayback = null;
   }
   _syncPlaybackRefresh() {
-    if (!this.isConnected || this._page !== "jellystat" || !this._service("jellystat") || this.ownerDocument?.visibilityState === "hidden") {
+    if (!this.isConnected || this._page !== "jellystat" || this._playbackStats ||
+        !this._service("jellystat") || this.ownerDocument?.visibilityState === "hidden") {
       this._stopPlaybackRefresh();
       return;
     }
@@ -735,7 +760,8 @@ export class AkurrCard extends HTMLElement {
     else if(this._page==="jellyfin")html+=renderJellyfinLibrary(this._jellyfinLibrary, this._jellyfinCategories(), clearInputButton(), {
       nowPlaying: this._tvPlaybackMarkup(null), continueWatching: this._continueWatching(),
     });
-    else if(this._page==="jellystat")html+=renderPlayback(this._playbackData(),this._service("jellystat").connected,this._playbackPosters);
+    else if (this._page === "jellystat") html += renderPlayback(this._playbackData(),
+      this._service("jellystat").connected, this._playbackPosters, this._canSeeStats(), this._playbackStats);
     else html+=this._feed();
     return html;
   }
@@ -2118,6 +2144,7 @@ export class AkurrCard extends HTMLElement {
           await Promise.all([this._loadJellyfinOptions(), this._loadJellyfinPage(this._jellyfinLibrary.page?.offset || 0)]);
         }
         if (this._page === "seerr" && this._explore) await this._loadExplore(true);
+        if (this._playbackStats) await this._openPlaybackStats();
         await this._loadJellyfinResume(true);
       }
     }
@@ -2141,6 +2168,25 @@ export class AkurrCard extends HTMLElement {
     else if(a==="clear-input")this._clearInput(el.previousElementSibling);
     else if(a==="retry")this._connect();
     else if(a==="refresh")this._action("refresh",{action:"refresh"},"Refreshing your services.");
+    else if (a === "playback-activity") {
+      this._playbackStats = null;
+      this._render({live: true});
+    }
+    else if (a === "playback-stats" || a === "stats-retry") {
+      if (!this._playbackStats || a === "stats-retry") return this._openPlaybackStats();
+    }
+    else if (a?.startsWith("stats-") && this._playbackStats?.rows) {
+      const stats = this._playbackStats;
+      if (a === "stats-days" && PLAYBACK_PERIODS.includes(Number(el.dataset.days))) {
+        stats.days = Number(el.dataset.days);
+        stats.limit = 10;
+      } else if (a === "stats-viewer") {
+        const viewer = Number(el.dataset.viewer);
+        stats.viewer = viewer !== stats.viewer && stats.rows.some(row => row.viewer === viewer) ? viewer : null;
+        stats.limit = 10;
+      } else if (a === "stats-more") stats.limit += 10;
+      this._render({live: true});
+    }
     else if(a==="torrent-filter"){this._torrentFilter=el.dataset.filter;this._render();}
     else if(a==="torrent")this._action(`torrent:${el.dataset.hash}`,{action:"torrent",torrent_action:el.dataset.control,torrent_hash:el.dataset.hash},`Torrent ${el.dataset.control==="pause"?"paused":"resumed"}.`);
     else if (a === "toggle-torrent-selection" && this._page === "qbittorrent" && this._manage()) {

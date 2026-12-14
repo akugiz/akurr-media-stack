@@ -1841,6 +1841,86 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([err[1] for err in self.errors[-4:]], ["unauthorized"] * 4)
         self.assertFalse(session.responses)
 
+    async def test_playback_stats_separate_profiles_repeats_and_cache_without_private_fields(self):
+        profile, other = "a" * 32, "b" * 32
+        await self.command(changes=[{"service": service, "user_id": "viewer", "allowed": True}
+                                    for service in ("jellystat", "jellyfin")],
+                           tv_changes=[{"user_id": "viewer", "jellyfin_profile": profile}])
+        self.assertFalse(self.errors)
+        self.results.clear()
+        group = {"UserId": profile, "UserName": "Alex", "NowPlayingItemName": "Personal film",
+                 "NowPlayingItemId": "c" * 32, "results": [
+                     {"PlaybackDuration": 200, "ActivityDateInserted": "2026-03-19T13:00:00Z"},
+                     {"PlaybackDuration": 600, "ActivityDateInserted": "2026-03-19T14:00:00Z",
+                      "DeviceName": "TV", "PlayMethod": "DirectPlay"},
+                 ]}
+        data = {"results": [group, {"UserId": other, "UserName": "Alex", "NowPlayingItemName": "Other film",
+                                    "PlaybackDuration": 400, "ActivityDateInserted": "2026-03-19T13:30:00Z"},
+                            {"UserName": "Alex", "NowPlayingItemName": "Unverified"}]}
+        session = Session(Response(data), Response(data))
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = self.entry
+        coordinator._locks, coordinator._cache = {}, {}
+        coordinator.clients = {"jellystat": JellystatClient(session, {"url": "https://stats.test", "api_key": "test"})}
+        self.hass.data["akurr"]["home"] = coordinator
+        msg = {"id": 1, "entry_id": "home", "kind": "playback_stats", "jellyfin_profile": other}
+        await COMMANDS.ws_data(self.hass, self.conn, msg)
+        await COMMANDS.ws_data(self.hass, self.conn, msg)
+        self.assertFalse(self.errors)
+        self.assertEqual(len(session.calls), 1)
+        self.assertEqual(session.calls[0][:2], ("GET", "https://stats.test/api/getHistory"))
+        self.assertEqual(session.calls[0][2]["params"], {"page": 1, "size": 251})
+        report = self.results[-1]
+        self.assertFalse(report["truncated"])
+        self.assertEqual([row["viewer"] for row in report["rows"]], [0, 1, 0, 2])
+        self.assertEqual([row["user"] for row in report["rows"]], ["Alex"] * 4)
+        self.assertEqual(report["rows"][0]["method"], "Direct Play")
+        self.assertEqual(report["rows"][0]["device"], "TV")
+        for private in (profile, other, "c" * 32, "_profile_id", "poster_id"):
+            self.assertNotIn(private, json.dumps(report))
+        self.conn.user = self.viewer
+        await COMMANDS.ws_data(self.hass, self.conn, msg)
+        await COMMANDS.ws_data(self.hass, self.conn, msg)
+        self.assertFalse(self.errors)
+        self.assertEqual(len(session.calls), 2)
+        self.assertEqual(session.calls[1][:2], ("POST", "https://stats.test/api/getUserHistory"))
+        self.assertEqual(session.calls[1][2]["json"], {"userid": profile})
+        self.assertEqual([row["duration"] for row in self.results[-1]["rows"]], [600, 200])
+        self.assertNotIn("Other film", json.dumps(self.results[-1]))
+
+    def test_playback_stats_limit_is_applied_after_profile_filtering(self):
+        profile = "a" * 32
+        rows = [{"_profile_id": profile, "user": "Alex"}] * 250
+        result = COMMANDS.playback.statistics([{"user": "Unverified"}, *rows], profile)
+        self.assertFalse(result["truncated"])
+        self.assertEqual(len(result["rows"]), 250)
+        capped = COMMANDS.playback.statistics(rows + [rows[0]], profile)
+        self.assertTrue(capped["truncated"])
+        self.assertEqual(capped["rows"], result["rows"])
+
+    async def test_playback_stats_recheck_access_and_deny_unlinked_household_history(self):
+        await self.command(changes=[{"service": service, "user_id": "viewer", "allowed": True}
+                                    for service in ("jellystat", "jellyfin")],
+                           tv_changes=[{"user_id": "viewer", "jellyfin_profile": "a" * 32}])
+        self.results.clear()
+        self.conn.user = self.viewer
+
+        async def change_profile(profile):
+            self.entry.data["tv_assignments"]["viewer"]["jellyfin_profile"] = "b" * 32
+            return {"rows": [{"title": "Private"}]}
+
+        self.coordinator.playback_statistics = AsyncMock(side_effect=change_profile)
+        msg = {"id": 1, "entry_id": "home", "kind": "playback_stats"}
+        await COMMANDS.ws_data(self.hass, self.conn, msg)
+        self.assertEqual(self.errors[-1][1], "media_error")
+        self.entry.data["tv_assignments"] = {}
+        del self.entry.data["connections"]["jellyfin"]
+        self.assertTrue(COMMANDS.can_view_playback(self.coordinator, self.viewer))
+        await COMMANDS.ws_data(self.hass, self.conn, msg)
+        self.assertEqual(self.errors[-1][1], "unauthorized")
+        self.coordinator.playback_statistics.assert_awaited_once_with("a" * 32)
+        self.assertFalse(self.results)
+
     async def test_profile_playback_filters_live_streams_history_and_posters_by_id_and_fails_closed(self):
         profile, other = "a" * 32, "b" * 32
         mine, theirs, old = "c" * 32, "d" * 32, "e" * 32
@@ -1893,7 +1973,7 @@ class CardPermissionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.errors)
         self.entry.data["tv_assignments"] = {}
         self.assertNotIn("jellystat", COMMANDS.snapshot(coordinator, self.viewer)["services"])
-        for kind in ("playback_sessions", "playback_history", "playback_posters"):
+        for kind in ("playback_sessions", "playback_history", "playback_posters", "playback_stats"):
             await COMMANDS.ws_data(self.hass, self.conn, {**msg, "kind": kind})
             self.assertEqual(self.errors[-1][1], "unauthorized")
 
