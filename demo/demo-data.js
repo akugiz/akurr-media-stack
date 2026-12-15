@@ -129,8 +129,50 @@ const history=[
   {...movies[6],media_id:7,state:"downloadFolderImported",languages:["English"],date:ago(43),quality:"Bluray-1080p"},
   {...shows[0],media_id:1,state:"downloadFolderImported",indexer:"Torrent.ai",languages:["Lithuanian","English"],date:ago(64),episode:"S02E13",quality:"WEB-1080p"},
 ];
-const feedMovies=movies.map((m,i)=>({...m,id:String(i+1).repeat(64),title:`${m.title} (${m.year}) ${i%2?"BDRip":"WEB-DL"} 1080p ${i%3?"LT/EN":"EN"}`,seeders:20+i*13,size:(2+i)*GiB,published:now/1000-i*3600-1300,tracker_ids:i%3?[74]:[54],details_url:"https://torrent.ai/"}));
-const feedTv=shows.map((s,i)=>({...s,id:String(i+1).repeat(64),title:`${s.title}.S01E0${i+1}.1080p.WEB-DL.LT-EN`,seeders:30+i*5,size:2*GiB,published:now/1000-i*3600,tracker_ids:[79]}));
+// Each sample indexer has its own category IDs. Only the demo uses these fixtures.
+export const demoIndexers = [
+  ["7", "Torrent.ai", ["LT","EN"], ["Filmai", "Filmai HD", "Serialai", "Serialai HD", "Animacija", "Animacija HD"]],
+  ["9", "Screen UK", ["EN"], ["Movies HD", "Movies 4K", "TV HD", "TV 4K", "Animated films", "Animated series"]],
+  ["12", "Kino RU", ["RU","EN"], ["Фильмы HD", "Фильмы 4K", "Сериалы HD", "Сериалы 4K", "Мультфильмы", "Мультсериалы"]],
+  ["18", "Kino PL", ["PL","EN"], ["Filmy HD", "Filmy 4K", "Seriale HD", "Seriale 4K", "Animacja"]],
+  ["24", "Serien DE", ["DE","EN"], [null, null, "Serien HD", "Serien 4K"]],
+].map(([id, name, languages, names]) => ({
+  id, name, languages, default:id==="7",
+  groups: names.flatMap((label, n) => label ? [{id:String(n+1), label, tab:["movies","tv","animation"][Math.floor(n/2)]}] : []),
+}));
+function demoFeed() {
+  const feed = {indexers:demoIndexers, movies:[], tv:[], animation:[]};
+  const titles = [movies[0], movies[1], shows[3], shows[0], movies[2], shows[2],
+    movies[3], movies[4], shows[4], shows[1], shows[2], movies[2]];
+  const samples = [
+    [0,1,2,3,4,5,6,7,8,9],
+    [7,6,9,8,4,5,1,0,3,2],
+    [6,0,3,2,4,5,7,1,9,8],
+    [1,7,8,9,4,5,0,6,2,3],
+    [0,1,9,3,4,5,0,1,2,8],
+  ];
+  demoIndexers.forEach((source, i) => {
+    for (const group of source.groups) {
+      const n = Number(group.id)-1;
+      const quality = i === 0 ? (n%2 ? "1080p" : "576p") : (n%2 && n<4 ? "2160p" : "1080p");
+      for (const offset of n<4 ? [0,6] : [0]) {
+        const index = samples[i][n+offset];
+        const media = titles[index];
+        const languages = i === 0 && offset && n%2 ? ["EN"] : source.languages;
+        const suffix = media.media_type === "tv" ? `S01E0${1+i+offset/3}` : `(${media.year})`;
+        const minutes = 4+(n%2)*24+i*7+offset*20;
+        feed[group.tab].push({
+          ...media, id:(Number(source.id)*1000+n+offset).toString(16).padStart(64,"0"),
+          indexer_id:source.id, group_ids:[group.id], languages,
+          title:`${media.title} ${suffix} ${n%2 ? "BluRay" : "WEB-DL"} ${quality} ${languages.join("/")}`,
+          size:Math.round((quality === "2160p" ? 9.6 : quality === "576p" ? 1.2 : 3.4) * GiB * (1+i/10+offset/12)),
+          seeders:12+(index*11+i*7)%89, published:now/1000-minutes*60,
+        });
+      }
+    }
+  });
+  return feed;
+}
 const movieGenres = [["Science Fiction", "Adventure"], ["Science Fiction", "Drama"], ["Animation", "Adventure"], ["Drama", "Thriller"], ["Science Fiction", "Drama"], ["Drama", "History"], ["Action", "Crime"], ["Action", "Adventure"]];
 const seriesGenres = [["Crime", "Drama"], ["Drama", "Adventure"], ["Animation", "Comedy"], ["Comedy"], ["Comedy"], ["Drama", "Science Fiction"]];
 const demoManagerFolders = {
@@ -288,7 +330,7 @@ export function createDemoHass(){
     ]},history:{total:3885,rows:history.filter(r=>r.media_type==="tv")}}},
     seerr:{connected:true,error:null,data:{movies,tv:series}},
     jellyfin:{connected:true,error:null,data:{}},
-    prowlarr:{connected:true,error:null,data:{movies:feedMovies,tv:feedTv,animation:[feedMovies[2]]}},
+    prowlarr:{connected:true,error:null,data:demoFeed()},
     jellystat:{connected:true,error:null,data:{
       sessions:[
         {id:"demo-living-room",title:"Dune: Part Two",poster:movies[0].poster,user:"Erin",device:"Living room TV",client:"Jellyfin for webOS",method:"Direct Play",position:2700,duration:9960,
@@ -405,6 +447,7 @@ export function createDemoHass(){
         return structuredClone({accounts: selectable, access, tv_assignments: tvAssignments, own_player: ownPlayer, phones, volume_phones: volumePhones, shared_phones: [...sharedPhones]});
       }
       if(message.type==="akurr/data"){
+        if(message.kind==="release_indexers" && role==="admin")return structuredClone(demoIndexers);
         if (message.kind === "tv_playback_status") {
           if (!canPlay(message)) throw new Error("This TV is unavailable to your account.");
           if (message.device_id !== "demo-tv" || !tvPlayback ||

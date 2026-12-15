@@ -18,7 +18,7 @@ Everyone at home can use the same card with their own Jellyfin profile and TV.
 | 📺 TV | [Sonarr](docs/DOWNLOADS.md#find-a-movie-or-series) | Find missing episodes and seasons. |
 | 🔍 Discover | [Seerr](docs/REQUESTS.md) | Watch trailers and request movies or shows. |
 | 🍿 Library | [Jellyfin](docs/JELLYFIN.md) | Play a movie or resume a show. |
-| ✨ Releases | [Torrent.ai](docs/REQUESTS.md#open-a-release-in-seerr) | Open new releases in Seerr. |
+| ✨ Releases | [Prowlarr](docs/REQUESTS.md#connect-prowlarr) | Pick indexers and categories. Filter by language and open a title in Seerr. |
 | 🕒 Playback | [Playback](docs/JELLYFIN.md#see-who-is-watching) | See who’s watching and compare watch time, titles and devices. |
 
 <a id="how-a-movie-gets-to-your-tv"></a>
@@ -93,7 +93,7 @@ An **API key** is like a password for an app. Enter it during setup. Keep it out
 | Radarr and Sonarr | **Settings → General** in each app. Each has its own key. |
 | qBittorrent | Use your Web UI username and password. |
 | Jellystat 1.x | Use the key from Jellystat settings. |
-| Torrent.ai or Torrent.LT | Use the Prowlarr address, API key and [indexer ID](docs/REQUESTS.md#connect-prowlarr). |
+| Prowlarr | Use the Prowlarr address and API key. [Choose indexers](docs/REQUESTS.md#connect-prowlarr) in the card editor. |
 
 To add another app, open **Settings → Devices & services → Akurr → ⋮ → Reconfigure**. Keep the apps you still use ticked. Leave a saved key or password blank to keep it.
 

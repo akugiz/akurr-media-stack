@@ -306,11 +306,18 @@ def ws_subscribe(hass, connection, msg):
     vol.Required("kind"): vol.In((
         "library", "library_details", "library_options", "edit_options", "movie_files", "episode_files",
         "radarr_replacement_imports", "radarr_queue_imports", "search", "seerr_explore", "seerr_details", "episodes", "releases", "request_options", "ratings",
-        "radarr_ratings", "seerr_requests", "sonarr_queue_imports",
+        "radarr_ratings", "seerr_requests", "sonarr_queue_imports", "release_indexers", "release_feed",
         "playback_posters", "playback_sessions", "playback_history", "playback_stats", "tv_player_options", "tv_playback_status", "tv_episode_neighbors", "jellyfin_options", "jellyfin_movies", "jellyfin_movie",
         "jellyfin_shows", "jellyfin_show", "jellyfin_episodes", "jellyfin_resume_users", "jellyfin_resume", "jellyfin_next_episode",
     )),
     vol.Optional("service"): vol.In(("radarr", "sonarr")),
+    vol.Optional("category"): vol.In(tuple(feed.CATEGORIES)),
+    vol.Optional("release_tabs"): vol.All([vol.In(tuple(feed.CATEGORIES))], vol.Length(max=3)),
+    vol.Optional("release_sources"): vol.All([{
+        vol.Required("id"): vol.Match(r"^[a-f0-9]{32}$"),
+        vol.Required("groups"): vol.All([vol.Match(r"^\d{1,9}$")], vol.Length(max=256)),
+    }], vol.Length(max=32)),
+    vol.Optional("refresh_indexers"): bool,
     vol.Optional("query"): vol.All(str, vol.Length(min=2, max=200)),
     vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=500)),
     vol.Optional("explore_limit"): vol.All(int, vol.Range(min=1, max=MAX_SEERR_EXPLORE_TITLES)),
@@ -344,7 +351,20 @@ async def ws_data(hass, connection, msg):
         kind = msg["kind"]
         tv = _member_settings(coordinator, connection.user) if kind.startswith(("tv_", "jellyfin_", "playback_")) else None
         profile_id = tv["jellyfin_profile"] if tv else None
-        if kind == "library":
+        if kind == "release_indexers":
+            if not permissions(coordinator, connection.user)["manage"]:
+                connection.send_error(msg["id"], "unauthorized", "Only administrators can list Prowlarr indexers.")
+                return
+            catalog = await coordinator.release_indexers(refresh=msg.get("refresh_indexers", False))
+            result = [source["info"] for source in catalog.values()]
+        elif kind == "release_feed":
+            if not connection.user or not connection.user.is_active:
+                connection.send_error(msg["id"], "unauthorized", "Sign in to browse releases.")
+                return
+            result = await coordinator.release_feed(
+                msg.get("category", "movies"), msg.get("release_tabs", tuple(feed.CATEGORIES)), msg.get("release_sources"),
+            )
+        elif kind == "library":
             result = await coordinator.library(msg["service"])
         elif kind in ("library_details", "library_options"):
             result = await coordinator.library_details(msg["service"], include_profiles=kind == "library_details")
@@ -551,6 +571,7 @@ async def ws_data(hass, connection, msg):
     vol.Optional("confirm_warning"): bool,
     vol.Optional("category"): vol.In(tuple(feed.CATEGORIES)),
     vol.Optional("release_id"): vol.Match(r"^[a-f0-9]{64}$"),
+    vol.Optional("indexer_id"): vol.Match(r"^[a-f0-9]{32}$"),
     vol.Optional("tmdb_id"): vol.All(int, vol.Range(min=1)),
     vol.Optional("device_id"): vol.All(str, vol.Length(min=1, max=1024)),
     vol.Optional("playback_session"): vol.All(str, vol.Length(min=1, max=1024)),
@@ -667,8 +688,13 @@ async def ws_action(hass, connection, msg):
             category, service = msg["category"], msg["service"]
             if category != "animation" and service != ("radarr" if category == "movies" else "sonarr"):
                 raise MediaError("Use Radarr for movies and Sonarr for TV releases.")
-            await feed.grab(coordinator.client("prowlarr"), coordinator.config["prowlarr"]["indexer_id"],
-                            category, msg["release_id"], coordinator.client(service))
+            catalog = await coordinator.release_indexers()
+            source = (catalog.get(msg["indexer_id"]) if "indexer_id" in msg else
+                      next((s for s in catalog.values() if s["info"]["default"]), None))
+            if not source or not any(g["tab"] == category for g in source["info"]["groups"]):
+                raise MediaError("This indexer or category is no longer available. Refresh Releases.")
+            await feed.grab(coordinator.client("prowlarr"), source["number"], category, msg["release_id"],
+                            coordinator.client(service), categories=feed.query_categories(source, category))
             coordinator.invalidate(service)
         else:
             for name in coordinator.clients:

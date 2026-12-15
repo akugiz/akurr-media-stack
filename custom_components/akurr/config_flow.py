@@ -105,7 +105,7 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     raise MediaError("Enter the service API key.")
                 client = make_client(async_get_clientsession(self.hass), service, values)
                 await client.validate()
-                if service == "prowlarr":
+                if service == "prowlarr" and values.get("indexer_id"):
                     await client.request("GET", f"indexer/{values['indexer_id']}")
             except MediaError as err:
                 if service == "qbittorrent" and err.status == 403:
@@ -130,7 +130,7 @@ class AkurrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         else:
             fields[vol.Optional("api_key")] = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
         if service == "prowlarr":
-            fields[vol.Required("indexer_id", default=old.get("indexer_id", 1))] = vol.All(vol.Coerce(int), vol.Range(min=1))
+            fields[vol.Required("indexer_id", default=old.get("indexer_id", 0))] = vol.All(vol.Coerce(int), vol.Range(min=0))
         if service == "seerr":
             fields[vol.Optional("user_id", default=old.get("user_id", 0))] = vol.All(vol.Coerce(int), vol.Range(min=0))
         return self.async_show_form(step_id=service, data_schema=vol.Schema(fields), errors=errors)

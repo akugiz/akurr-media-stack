@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.73
+
+- ✨ **Torrent.ai** is now **Releases**. Your existing indexer stays selected. Open **Edit card → Releases → Add indexer** to choose more sources from Prowlarr.
+- ☑️ Pick **Movies**, **TV shows** and **Animation**. Choose categories separately for each indexer. Save a different selection on each card.
+- 🌍 Filter new releases by indexer or language. Each row shows its source. If one indexer fails, you can still browse the others.
+
 ## 0.1.72
 
 - 🔎 In **Movies** or **TV**, open **Activity** and tap **Release details** under a movie or episode. See the indexer and languages for downloads and recent history. The details stay open as progress updates.

@@ -1,8 +1,11 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.72";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.72";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.72";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.72";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.72";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.73";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.73";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.73";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.73";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.73";
+
+import {releaseSettings} from "./release-options.js?v=0.1.73";
+import {editReleaseSettings, renderReleaseSettings, releaseEditorStyles} from "./release-settings.js?v=0.1.73";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
@@ -14,6 +17,7 @@ const ACCESS_GROUPS = [
 ];
 
 const EDITOR_CSS = `
+  ${releaseEditorStyles}
   :host {
     display: block;
     color: var(--primary-text-color);
@@ -222,6 +226,9 @@ class AkurrEditor extends HTMLElement {
     this.attachShadow({mode: "open"});
     this.shadowRoot.addEventListener("change", event => this._change(event));
     this.shadowRoot.addEventListener("click", event => {
+      if (event.target.closest("[data-indexer-refresh]")) return this._loadIndexers(true);
+      const sourceButton = event.target.closest("[data-source-action]");
+      if (sourceButton) return this._editReleases(sourceButton);
       const reset = event.target.closest("[data-reset-color]");
       if (reset) this._setPaletteColor(reset.dataset.resetColor, "");
       if (event.target.closest("[data-reset-colors]")) this._resetPalette();
@@ -238,6 +245,8 @@ class AkurrEditor extends HTMLElement {
     this._tvRead = 0;
     this._managerOptionsRead = 0;
     this._openSections = new Set(["general"]);
+    this._indexerRead = 0;
+    this._releaseUI = {picker:false,expanded:null};
   }
 
   setConfig(config) {
@@ -246,6 +255,7 @@ class AkurrEditor extends HTMLElement {
     this._render();
     if (previousEntry !== this._config.entry_id || !this._choicesEntry) this._loadChoices();
     if (previousEntry !== this._config.entry_id) {
+      this._loadIndexers();
       this._loadPermissions();
       this._loadTvPlayers();
       this._loadManagerOptions();
@@ -264,6 +274,8 @@ class AkurrEditor extends HTMLElement {
     ++this._choicesRead;
     ++this._tvRead;
     ++this._managerOptionsRead;
+    ++this._indexerRead;
+    this._indexers=null;
     this._managerOptions = null;
     this._permissions = null;
     this._entries = null;
@@ -284,7 +296,7 @@ class AkurrEditor extends HTMLElement {
       ? users.value.filter(user => user.is_active && !user.system_generated)
         .map(user => ({id: user.id, label: user.name || user.username || user.id}))
         .sort((a, b) => a.label.localeCompare(b.label)) : [];
-    await Promise.all([this._loadPermissions(), this._loadChoices(), this._loadTvPlayers(), this._loadManagerOptions()]);
+    await Promise.all([this._loadPermissions(), this._loadChoices(), this._loadTvPlayers(), this._loadManagerOptions(), this._loadIndexers()]);
   }
 
   _selectedEntry() {
@@ -783,6 +795,65 @@ class AkurrEditor extends HTMLElement {
       }).join("")}`;
   }
 
+  async _loadIndexers(refresh=false) {
+    const read=++this._indexerRead;
+    const entry=this._selectedEntry();
+    this._indexers=null;
+    this._indexerError=null;
+    this._releaseUI={picker:false,expanded:null};
+    if (!this._hass?.user?.is_admin || !entry?.services?.includes("prowlarr")) return;
+    this._render();
+    try {
+      const indexers=await this._hass.callWS({type:"akurr/data",entry_id:entry.entry_id,
+        kind:"release_indexers",refresh_indexers:refresh});
+      if (read!==this._indexerRead) return;
+      if (!Array.isArray(indexers)) throw new Error("Update the Akurr integration and restart Home Assistant.");
+      this._indexers=indexers;
+    } catch (error) {
+      if (read!==this._indexerRead) return;
+      this._indexerError=error.message || "Could not read the Prowlarr indexers.";
+    }
+    this._render();
+  }
+
+  _releaseSection() {
+    if (!this._hass?.user?.is_admin || !this._selectedEntry()?.services?.includes("prowlarr")) return "";
+    const settings=releaseSettings(this._config.releases,this._indexers || []);
+    return this._renderSection("releases","Releases","spark",`
+      <div class="release-config">${this._indexerError ? `<p role="alert">${esc(this._indexerError)}</p>` :
+        renderReleaseSettings(settings,this._indexers,this._releaseUI)}</div>
+      <div class="category-controls"><button type="button" data-indexer-refresh
+        ${this._indexers||this._indexerError?"":"disabled"}>Refresh indexers</button></div>`);
+  }
+
+  _editReleases(el) {
+    const {sourceAction:action, source:id} = el.dataset;
+    const indexers = this._indexers;
+    if (!this._hass?.user?.is_admin || !indexers) return;
+    const ui = this._releaseUI;
+    let focus = target => target.dataset.source===id && target.dataset.sourceAction===action &&
+      target.dataset.release===el.dataset.release && target.value===el.value;
+    if (action==="picker") ui.picker=!ui.picker;
+    else if (action==="expand") ui.expanded=ui.expanded===id?null:id;
+    else {
+      const releases = editReleaseSettings(releaseSettings(this._config.releases,indexers),indexers,el);
+      this._config = {...this._config,releases};
+      if (action==="add" || action==="remove") {
+        ui.picker=false;
+        ui.expanded=null;
+        focus = target => action==="add" ? target.dataset.source===id && target.dataset.sourceAction==="expand"
+          : target.dataset.sourceAction==="picker";
+      }
+      this._emitConfig();
+    }
+    const box = this.shadowRoot.querySelector(".release-config");
+    if (!box) { this._render(); return; }
+    box.innerHTML=renderReleaseSettings(releaseSettings(this._config.releases,indexers),indexers,ui);
+    const target=[...box.querySelectorAll("input,button")].find(focus);
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:"nearest"});
+  }
+
   _renderTabVisibility() {
     return PAGES.map(page => {
       const rule = this._config.tab_visibility?.[page.id];
@@ -880,6 +951,7 @@ class AkurrEditor extends HTMLElement {
         <label class="field">Starting page<select data-key="default_page">${pages}</select></label>`)}
       ${this._renderSection("appearance", "Appearance", "spark", this._renderAppearance(displayOptions))}
       ${this._renderPermissions()}
+      ${this._releaseSection()}
       ${this._renderSection("seerr", "Seerr", "search", this._renderSeerrSettings())}
       ${jellyfin}
       ${this._renderManagerCategories()}
@@ -889,6 +961,7 @@ class AkurrEditor extends HTMLElement {
 
   _change(event) {
     const el = event.target;
+    if (el.dataset.release) return this._editReleases(el);
     if (el.dataset.householdTv) return this._changeHouseholdTv(el.dataset.householdTv, el.value);
     const service = el.dataset.accessService;
     if (service) {
@@ -950,6 +1023,7 @@ class AkurrEditor extends HTMLElement {
       }
       if (key === "webos_tv_entity") delete this._config.webos_app_source;
       if (key === "entry_id") {
+        this._loadIndexers();
         this._loadPermissions();
         this._loadChoices();
         this._loadTvPlayers();

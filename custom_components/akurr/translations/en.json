@@ -29,7 +29,7 @@
           "username": "Username",
           "password": "Password (leave blank to keep saved password)",
           "api_key": "API key (leave blank to keep saved key)",
-          "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
+          "indexer_id": "Default indexer ID (0 to choose in the card)",
           "user_id": "Seerr user ID (0 = API key default)"
         }
       },
@@ -42,7 +42,7 @@
           "username": "Username",
           "password": "Password (leave blank to keep saved password)",
           "api_key": "API key (leave blank to keep saved key)",
-          "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
+          "indexer_id": "Default indexer ID (0 to choose in the card)",
           "user_id": "Seerr user ID (0 = API key default)"
         }
       },
@@ -55,20 +55,20 @@
           "username": "Username",
           "password": "Password (leave blank to keep saved password)",
           "api_key": "API key (leave blank to keep saved key)",
-          "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
+          "indexer_id": "Default indexer ID (0 to choose in the card)",
           "user_id": "Seerr user ID (0 = API key default)"
         }
       },
       "prowlarr": {
-        "title": "Connect Torrent.ai through Prowlarr",
-        "description": "Enter Prowlarr's base URL and API key. The indexer ID is the number before /api in its copied Torznab feed URL. Do not paste the private feed URL here.",
+        "title": "Connect Prowlarr for Releases",
+        "description": "Enter the Prowlarr server URL and API key. Keep your existing ID or leave it at 0 to choose indexers in Edit card → Releases.",
         "data": {
           "url": "Server URL",
           "verify_ssl": "Verify SSL certificate",
           "username": "Username",
           "password": "Password (leave blank to keep saved password)",
           "api_key": "API key (leave blank to keep saved key)",
-          "indexer_id": "Torrent.ai / Torrent.LT indexer ID",
+          "indexer_id": "Default indexer ID (0 to choose in the card)",
           "user_id": "Seerr user ID (0 = API key default)"
         }
       },

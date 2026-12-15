@@ -8,6 +8,22 @@ import {renderDiscoverDetails} from "../custom_components/akurr/frontend/discove
 import {playbackReport, renderPlaybackStats} from "../custom_components/akurr/frontend/playback-stats.js";
 import {renderTvPlayback} from "../custom_components/akurr/frontend/playback-view.js";
 import {createDemoHass} from "../demo/demo-data.js";
+import {execFileSync} from "node:child_process";
+import {mkdtempSync, writeFileSync, rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {pathToFileURL} from "node:url";
+
+// The card CSS plus a populated view can exceed the OS limit for a single data URL argument.
+function renderInChrome(chrome, page) {
+  const dir=mkdtempSync(join(tmpdir(),"akurr-layout-"));
+  try {
+    const file=join(dir,"card.html");
+    writeFileSync(file,page);
+    return execFileSync(chrome,["--headless","--disable-background-networking","--dump-dom",pathToFileURL(file).href],
+      {encoding:"utf8",timeout:60000,stdio:"pipe"});
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+}
 
 test("titles are escaped before entering HTML",()=>{
   assert.equal(esc('<img src=x onerror="x">&\''),'&lt;img src=x onerror=&quot;x&quot;&gt;&amp;&#39;');
@@ -774,7 +790,6 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const remote = renderTvPlayback({
     title: "Test show", episode: "S01E01 · Pilot", series_id: "series", device: "Living room TV",
@@ -830,8 +845,7 @@ test("the TV remote fits narrow cards and keeps play centred with volume on eith
     });
     document.body.textContent = JSON.stringify(results);
   </script>`;
-  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  const output = renderInChrome(chrome, page);
   const sizes = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
   assert.equal(sizes?.length, 8);
   t.diagnostic(sizes.map(({width, height}) => `Remote ${width} × ${height}`).join(", "));
@@ -1309,7 +1323,6 @@ test("Playback statistics fit long names and titles at phone and desktop widths"
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const rows = [0, 1].map(viewer => ({viewer, user: "Alex".repeat(12), title: "Film".repeat(30),
     device: "Bedroom".repeat(10), method: "Direct Stream", date: new Date().toISOString(), duration: 12345}));
@@ -1327,8 +1340,7 @@ test("Playback statistics fit long names and titles at phone and desktop widths"
     });
     document.body.textContent = JSON.stringify(results);
   </script>`;
-  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  const output = renderInChrome(chrome, page);
   assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), Array(7).fill(true));
 });
 
@@ -1774,7 +1786,6 @@ test("Downloads layout keeps covers, progress, filters and controls aligned on p
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const card = new AkurrCard();
   const torrent = {name: "Release".repeat(20) + ".1080p.mkv", hash: "a".repeat(40), group: "downloading",
@@ -1817,8 +1828,7 @@ test("Downloads layout keeps covers, progress, filters and controls aligned on p
     });
     document.body.textContent = JSON.stringify(results);
   </script>`;
-  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  const output = renderInChrome(chrome, page);
   const sizes = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
   assert.equal(sizes?.length, 10);
   assert.deepEqual(sizes.filter(s => !s.aligned || !s.collapsed || !s.expanded || !s.fits || !s.controls), []);
@@ -1977,6 +1987,134 @@ test("Copy title writes the release's clean name and confirms success", async ()
   } finally { card.disconnectedCallback(); }
 });
 
+test("Releases editor adds Prowlarr indexers and saves separate categories per source", async () => {
+  const editor=AkurrCard.getConfigElement();
+  editor.setConfig({title:"Akurr"});
+  editor.hass=createDemoHass();
+  const updates=[];
+  editor.dispatchEvent=event=>updates.push(event.detail.config);
+  await editor._load();
+  const html=()=>editor.shadowRoot.innerHTML;
+  assert.match(html(),/data-settings-section="releases"/);
+  assert.match(html(),/Show Torrent.ai/);
+  assert.doesNotMatch(html(),/Show Kino RU/);
+  const edit=(sourceAction,source)=>editor._editReleases({dataset:{sourceAction,source}});
+  const tick=(release,source,value,checked)=>editor._change({target:{dataset:{release,source},value,checked}});
+  edit("picker");
+  assert.match(html(),/Add Kino RU/);
+  edit("add","12");
+  edit("expand","7");
+  assert.match(html(),/Filmai HD/);
+  edit("all","7");
+  tick("group","7","2",true);
+  tick("tab","","tv",false);
+  const saved=updates.at(-1);
+  assert.deepEqual(saved.releases.tabs,["movies","animation"]);
+  assert.deepEqual(saved.releases.sources.map(s=>s.groups),[["2"],["1","2","3","4","5","6"]]);
+  const card=await connectedCard();
+  try {
+    card.setConfig(saved);
+    card._nav("prowlarr");
+    assert.doesNotMatch(card._feed(),/data-category="tv"/);
+    assert.deepEqual(new Set(card._visibleFeed.map(r=>r.indexer_id)),new Set(["7","12"]));
+    assert.ok(card._visibleFeed.every(r=>r.indexer_id!=="7" || r.group_ids[0]==="2"));
+    const filter=(change,value)=>card._change({target:{dataset:{change},value,checked:true}});
+    filter("tracker","12/2");
+    assert.ok(card._visibleFeed.length && card._visibleFeed.every(r=>r.indexer_id==="12" && r.group_ids[0]==="2"));
+    filter("feed-indexer","7");
+    assert.ok(card._visibleFeed.every(r=>r.indexer_id==="7"));
+    await feedClick(card,"clear-feed");
+    filter("feed-language","RU");
+    assert.ok(card._visibleFeed.length && card._visibleFeed.every(r=>r.indexer_id==="12"));
+    tick("enable","12","",false);
+    card.setConfig(updates.at(-1));
+    assert.doesNotMatch(card._feed(),/Kino RU|data-category="animation"/);
+    edit("remove","7");
+    card.setConfig(updates.at(-1));
+    assert.match(card._feed(),/No categories selected/);
+    assert.equal(card._visibleFeed.length,0);
+    card.setConfig(saved);
+    assert.match(card._feed(),/Kino RU/);
+  } finally { card.disconnectedCallback(); }
+  editor._hass.setRole("viewer");
+  await editor._load();
+  assert.doesNotMatch(html(),/data-settings-section="releases"/);
+});
+
+test("Releases settings fit a narrow editor with the picker and an indexer expanded", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
+  const editor=AkurrCard.getConfigElement();
+  editor.setConfig({});
+  editor.hass=createDemoHass();
+  await editor._load();
+  editor._indexers[0].name="LongIndexer".repeat(7);
+  editor._indexers[1].name="Available".repeat(8);
+  editor._openSections.add("releases");
+  editor._releaseUI={picker:true,expanded:"7"};
+  const markup=editor.shadowRoot.innerHTML.match(/<style>[\s\S]*?<\/style>/)[0]+editor._releaseSection();
+  const page=`<!doctype html><meta charset="utf-8"><div id="host"></div><script>
+    const host=document.getElementById("host"), root=host.attachShadow({mode:"open"});
+    root.innerHTML=${JSON.stringify(markup)};
+    const results=[280,320,390,600,800].map(width=>{
+      host.style.width=width+"px";
+      const items=[...root.querySelectorAll(".source-choice,.release-editor,.source-subset,.source-entry,.release-choices")];
+      return items.length>8 && items.every(el=>el.offsetWidth>0 && el.scrollWidth<=el.clientWidth+1)
+        && [...root.querySelectorAll("[data-source-action],.release-editor label")].every(el=>el.offsetHeight>=44);
+    });
+    document.body.textContent=JSON.stringify(results);
+  </script>`;
+  assert.match(renderInChrome(chrome,page),/<body>\[true,true,true,true,true\]<\/body>/);
+});
+
+test("Releases only loads an open tab and ignores stale results after card or tab changes", async () => {
+  const card=await connectedCard();
+  const data=card._serviceData("prowlarr");
+  card._service("prowlarr").data={on_demand:true};
+  const pending=[];
+  card._hass.callWS=msg=>{
+    const next=Promise.withResolvers();
+    pending.push({msg,...next});
+    return next.promise;
+  };
+  try {
+    await card._loadFeed();
+    assert.equal(pending.length,0);
+    card._nav("prowlarr");
+    await card._loadFeed();
+    assert.equal(pending.length,1);
+    assert.deepEqual(pending[0].msg,{type:"akurr/data",entry_id:"akurr-demo",kind:"release_feed",category:"movies"});
+    pending[0].resolve({...data,category:"movies"});
+    await Promise.resolve();
+    assert.match(card._feed(),/Torrent.ai/);
+    feedClick(card,"feed-category",{category:"tv"});
+    assert.equal(pending[1].msg.category,"tv");
+    card.setConfig({releases:{tabs:["movies"],sources:[{id:"12",groups:["1"],enabled:true},{id:"7",groups:["1"],enabled:false}]}});
+    const result=card._loadFeed();
+    assert.deepEqual(pending[2].msg.release_sources,[{id:"12",groups:["1"]}]);
+    assert.deepEqual(pending[2].msg.release_tabs,["movies"]);
+    pending[2].resolve({...data,category:"movies",warnings:["& <bad>"]});
+    await result;
+    pending[1].resolve({...data,category:"tv"});
+    await Promise.resolve();
+    assert.equal(card._feedCategory,"movies");
+    assert.match(card._feed(),/Kino RU/);
+    assert.match(card._feed(),/&amp; &lt;bad&gt;/);
+    assert.doesNotMatch(card._feed(),/Torrent\.ai/);
+    assert.ok(card._visibleFeed.every(row=>row.indexer_id==="12" && row.group_ids[0]==="1"));
+    const failed=card._loadFeed(true);
+    pending[3].reject(Error("Temporary failure"));
+    await failed;
+    assert.match(card._feed(),/Temporary failure/);
+    assert.match(card._feed(),/Kino RU/);
+  } finally { card.disconnectedCallback(); }
+});
+
+function feedSample(row, group="1", languages=["EN"]) {
+  return {...row,indexer_id:"7",group_ids:[group],languages};
+}
+
 function feedClick(card, action, data = {}) {
   return card._click({target: {closest: () => ({dataset: {action, ...data}})}});
 }
@@ -1997,12 +2135,12 @@ test("Torrent.ai opens the right Seerr movie and sends only the reviewed request
   try {
     card._hass.setRole("requester");
     card._serviceData("prowlarr").movies = [
-      {title: "Other 1080p EN"},
-      {id: "a".repeat(64), title: "The Dog Stars (2026) BD-Remux 1080p LT/RU/EN - LTSubs", tracker_ids: [74]},
+      feedSample({title: "Other 1080p EN"}),
+      feedSample({id: "a".repeat(64), title: "The Dog Stars (2026) BD-Remux 1080p LT/RU/EN - LTSubs"}, "2", ["LT","RU","EN"]),
     ];
     card._nav("prowlarr");
-    card._change({target: {dataset: {change: "lt"}, checked: true}});
-    card._change({target: {dataset: {change: "tracker"}, value: "74", checked: true}});
+    card._change({target: {dataset: {change: "feed-language"}, value: "LT"}});
+    card._change({target: {dataset: {change: "tracker"}, value: "7/2", checked: true}});
     assert.match(card._feed(), /Open in Seerr/);
     assert.doesNotMatch(card._feed(), /feed-grab|feed-mode|Other 1080p/);
     assert.equal(calls.length, 0);
@@ -2021,7 +2159,7 @@ test("Torrent.ai opens the right Seerr movie and sends only the reviewed request
       media_type: "movie", media_id: 42, is_4k: false, profile_id: 2, root_folder: "/data/media/movies", server_id: 0}]);
     card._closeDialog();
     assert.equal(card._page, "prowlarr");
-    assert.ok(card._ltOnly && card._trackerIds.has("74"));
+    assert.ok(card._feedFilters.language==="LT" && card._feedFilters.groups.includes("7/2"));
   } finally { card.disconnectedCallback(); }
 });
 
@@ -2035,8 +2173,8 @@ test("Torrent.ai TV and animation preselect only an available season, including 
   };
   try {
     const data = card._serviceData("prowlarr");
-    data.tv = [{title: "Modern.Family.S02E03.WEB-DL.1080p.LT"}];
-    data.animation = [{title: "The Simpsons 2x03 BDRip"}, {title: "The Simpsons S09E03 1080p"}, ...data.animation];
+    data.tv = [feedSample({title: "Modern.Family.S02E03.WEB-DL.1080p.LT"}, "3", ["LT"])];
+    data.animation = [feedSample({title: "The Simpsons 2x03 BDRip"},"5"), feedSample({title: "The Simpsons S09E03 1080p"},"5"), ...data.animation];
     card._nav("prowlarr");
     feedClick(card, "feed-category", {category: "tv"});
     await feedClick(card, "feed-seerr", {index: 0});
@@ -2078,7 +2216,7 @@ test("Torrent.ai handles duplicate titles, search errors, manual matches and blo
     return {results: msg.page === 1 ? [] : [{...result, title: 'Film & <script>', media_status: 5}], total_pages: 2};
   };
   try {
-    card._serviceData("prowlarr").movies = [{title: "Film (2025) BDRip"}];
+    card._serviceData("prowlarr").movies = [feedSample({title: "Film (2025) BDRip"})];
     card._nav("prowlarr");
     await feedClick(card, "feed-seerr", {index: 0});
     assert.equal(card._dialog.kind, "feed-search");
@@ -2147,6 +2285,7 @@ test("Torrent.ai keeps exact grabs separate for admins and resets to Seerr on re
     assert.equal(calls[0].action, "feed_grab");
     assert.equal(calls[0].service, "radarr");
     assert.equal(calls[0].release_id, card._visibleFeed[0].id);
+    assert.equal(calls[0].indexer_id, "7");
     card._nav("overview");
     card._nav("prowlarr");
     assert.match(card._feed(), /data-action="feed-seerr"/);
@@ -2160,12 +2299,11 @@ test("Torrent.ai layout keeps Open in Seerr, Copy title and the picker usable at
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const card = await connectedCard();
   try {
     const title = "Spider-Man: Brand New Day (2026) BD-Remux 1080p LT/RU/EN - LTSubs";
-    card._serviceData("prowlarr").movies = [{title, seeders: 100, size: 2 ** 34}];
+    card._serviceData("prowlarr").movies = [feedSample({title, seeders: 100, size: 2 ** 34})];
     card._hass.callWS = async () => ({results: [{id: 42, media_type: "movie", title: "LongTitle".repeat(12), year: "2020"}], total_pages: 2});
     card._nav("prowlarr");
     const feed = card._feed();
@@ -2192,8 +2330,7 @@ test("Torrent.ai layout keeps Open in Seerr, Copy title and the picker usable at
       dialog.close();
       document.body.textContent = JSON.stringify(results);
     </script>`;
-    const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-      `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+    const output = renderInChrome(chrome, page);
     const results = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
     assert.equal(results?.length, 7);
     assert.deepEqual(results.filter(item => !item.fits || !item.touches || !item.aligned), []);
@@ -2507,7 +2644,6 @@ test("Seerr Requests layout keeps filters and season actions accessible at phone
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const {renderSeerrBrowse} = await import("../custom_components/akurr/frontend/discover-view.js");
   const view = renderSeerrBrowse({type: "all", status: "all", sort: "newest", page: 1, pages: 9, rows: [
@@ -2532,8 +2668,7 @@ test("Seerr Requests layout keeps filters and season actions accessible at phone
     });
     document.body.textContent = JSON.stringify(results);
   </script>`;
-  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  const output = renderInChrome(chrome, page);
   assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), Array(7).fill(true));
 });
 
@@ -2654,7 +2789,6 @@ test("Seerr season choices and Request more fit phones and desktops", async t =>
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const {renderSeerrRequest} = await import("../custom_components/akurr/frontend/discover-view.js");
   const card = new AkurrCard();
@@ -2682,8 +2816,7 @@ test("Seerr season choices and Request more fit phones and desktops", async t =>
     });
     document.body.textContent = JSON.stringify(results);
   </script>`;
-  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  const output = renderInChrome(chrome, page);
   assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), Array(6).fill(true));
 });
 
@@ -3621,7 +3754,6 @@ test("permission controls fit phones and desktops with long account names", asyn
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const editor = AkurrCard.getConfigElement();
   editor.setConfig({});
   editor.hass = createDemoHass();
@@ -3657,8 +3789,7 @@ test("permission controls fit phones and desktops with long account names", asyn
     });
     document.body.textContent = JSON.stringify(results);
   </script>`;
-  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  const output = renderInChrome(chrome, page);
   assert.match(output, /<body>\[true,true,true,true,true\]<\/body>/);
 });
 
@@ -3988,7 +4119,6 @@ test("library info and title editor wrap long profile names and paths on phones 
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const {renderTitleEditor} = await import("../custom_components/akurr/frontend/library-dialogs.js");
   const path = "/data/" + "Lietuviski".repeat(12);
@@ -4023,8 +4153,7 @@ test("library info and title editor wrap long profile names and paths on phones 
     });
     document.body.textContent = JSON.stringify(result);
   </script>`;
-  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  const output = renderInChrome(chrome, page);
   assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), [true, true, true, true]);
 });
 
@@ -4032,7 +4161,6 @@ test("library dialog keeps phone controls aligned and file details accessible at
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const card = new AkurrCard();
   card.setConfig({jellyfin_device_id: "demo-tv"});
@@ -4076,8 +4204,7 @@ test("library dialog keeps phone controls aligned and file details accessible at
     });
     document.body.textContent = JSON.stringify(results);
   </script>`;
-  const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-    `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+  const output = renderInChrome(chrome, page);
   const sizes = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
   assert.equal(sizes?.length, 7);
   assert.deepEqual(sizes.filter(s => !s.aligned || !s.closed || !s.stats || !s.expanded || !s.fits), []);
@@ -4087,7 +4214,6 @@ test("Sonarr file selectors, facts and long folder names fit phone and desktop d
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const card = await connectedCard();
   try {
@@ -4120,8 +4246,7 @@ test("Sonarr file selectors, facts and long folder names fit phone and desktop d
       });
       document.body.textContent = JSON.stringify(results);
     </script>`;
-    const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-      `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+    const output = renderInChrome(chrome, page);
     const results = JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null");
     assert.equal(results?.length, 7);
     assert.deepEqual(results.filter(item => !item.fits || !item.aligned || !item.touches), []);
@@ -4487,7 +4612,6 @@ test("Radarr queue controls and movie replacement fit phone and desktop layouts"
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const card = await connectedCard();
   try {
@@ -4517,8 +4641,7 @@ test("Radarr queue controls and movie replacement fit phone and desktop layouts"
       });
       document.body.textContent = JSON.stringify(results);
     </script>`;
-    const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-      `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+    const output = renderInChrome(chrome, page);
     assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), Array(7).fill(true));
   } finally { card.disconnectedCallback(); }
 });
@@ -4820,7 +4943,6 @@ test("Sonarr queue controls and pack confirmation fit phone and desktop layouts"
   const {existsSync} = await import("node:fs");
   const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
   if (!chrome) return t.skip("Requires Chrome or Chromium on Linux");
-  const {execFileSync} = await import("node:child_process");
   const {styles} = await import("../custom_components/akurr/frontend/styles.js");
   const card = await connectedCard();
   try {
@@ -4857,8 +4979,7 @@ test("Sonarr queue controls and pack confirmation fit phone and desktop layouts"
       });
       document.body.textContent = JSON.stringify(results);
     </script>`;
-    const output = execFileSync(chrome, ["--headless", "--disable-background-networking", "--dump-dom",
-      `data:text/html;base64,${Buffer.from(page).toString("base64")}`], {encoding: "utf8", timeout: 60000, stdio: "pipe"});
+    const output = renderInChrome(chrome, page);
     assert.deepEqual(JSON.parse(output.match(/<body>(\[.*?\])<\/body>/)?.[1] ?? "null"), Array(7).fill(true));
   } finally { card.disconnectedCallback(); }
 });

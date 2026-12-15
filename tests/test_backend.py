@@ -110,6 +110,12 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(row["id"], release_key("private-guid-secret"))
         self.assertNotIn("secret", json.dumps(row))
 
+    def test_release_language_codes_before_quality_and_multiple_tracks(self):
+        for title in ("Movie 2xLT", "Movie.LTU.1080p", "Movie.LT.EN.1080p", "Movie (2020) LT/EN"):
+            with self.subTest(title=title):
+                body = f"<rss><channel><item><title>{title}</title></item></channel></rss>"
+                self.assertIn("LT", parse_feed(body)[0]["languages"])
+
     def test_feed_rejects_entity_documents(self):
         with self.assertRaises(MediaError):
             parse_feed(b'<!DOCTYPE rss [<!ENTITY x "secret">]><rss><channel><item><title>&x;</title></item></channel></rss>')
@@ -2970,6 +2976,137 @@ class PhonePlayerTests(unittest.IsolatedAsyncioTestCase):
 
 class PermissionAndCacheTests(unittest.IsolatedAsyncioTestCase):
     loop_factory = NoNetworkLoop
+
+    def release_server(self):
+        indexer = {"id": 7, "name": "LT", "protocol": "torrent", "enable": True,
+                   "definitionName": "Torrent.ai", "fields": [{"value": "secret-cookie"}]}
+        indexers = [
+            indexer,
+            {**indexer, "id": 9, "name": "Kino", "definitionName": "Kino", "capabilities": {
+                "categories": [{"id": 2000, "name": "Movies", "subCategories": [
+                    {"id": 2040, "name": "Movies/HD"}, {"id": 2045, "name": "Movies/UHD"}]},
+                    {"id": 5000, "name": "TV", "subCategories": [{"id": 5070, "name": "TV/Anime"}]}]}},
+            {**indexer, "id": 10, "enable": False},
+            {**indexer, "id": 11, "protocol": "usenet"},
+            {**indexer, "id": 12, "definitionName": "Music", "capabilities": {
+                "categories": [{"id": 3000, "name": "Audio"}]}},
+        ]
+        client = SimpleNamespace(base="https://prowlarr.test", headers={"X-Api-Key": "private-key"}, ssl=None,
+                                 request=AsyncMock(return_value=indexers), session=SimpleNamespace(get=Mock()))
+        coordinator = object.__new__(COORDINATOR.AkurrCoordinator)
+        coordinator.entry = SimpleNamespace(entry_id="entry", data={})
+        coordinator.config = {"prowlarr": {"indexer_id": 7}}
+        coordinator.clients = {"prowlarr": client}
+        coordinator._locks, coordinator._cache = {}, {}
+        coordinator._release_slots = asyncio.Semaphore(4)
+        return coordinator, client
+
+    def release_response(self, items):
+        response = Response()
+        response.read = AsyncMock(return_value=(
+            '<rss xmlns:torznab="urn:test"><channel>' + items + '</channel></rss>').encode())
+        return response
+
+    async def test_release_catalog_is_admin_only_and_does_not_expose_prowlarr_settings(self):
+        coordinator, client = self.release_server()
+        hass = SimpleNamespace(data={"akurr": {"entry": coordinator}})
+        user = SimpleNamespace(is_admin=False, is_active=True, id="member")
+        conn = SimpleNamespace(user=user, send_result=Mock(), send_error=Mock())
+        msg = {"id": 1, "kind": "release_indexers"}
+        await COMMANDS.ws_data(hass, conn, msg)
+        self.assertEqual(conn.send_error.call_args.args[1], "unauthorized")
+        client.request.assert_not_awaited()
+        user.is_admin = True
+        await COMMANDS.ws_data(hass, conn, msg)
+        entries = conn.send_result.call_args.args[1]
+        self.assertEqual([s["name"] for s in entries], ["LT", "Kino"])
+        self.assertTrue(entries[0]["default"])
+        self.assertIn({"id": "100074", "tab": "movies", "label": "Filmai HD · LT"}, entries[0]["groups"])
+        self.assertIn({"id": "5070", "tab": "animation", "label": "TV/Anime"}, entries[1]["groups"])
+        self.assertNotRegex(json.dumps(entries), "private-key|secret-cookie|prowlarr.test|fields")
+        self.assertRegex(entries[1]["id"], "^[0-9a-f]{32}$")
+        await COMMANDS.ws_data(hass, conn, msg)
+        client.request.assert_awaited_once_with("GET", "indexer")
+        await COMMANDS.ws_data(hass, conn, {**msg, "refresh_indexers": True})
+        self.assertEqual(client.request.await_count, 2)
+        client.session.get.assert_not_called()
+        user.is_admin = False
+        await COMMANDS.ws_data(hass, conn, {"id": 2, "kind": "release_feed", "release_tabs": ["movies"],
+                                          "release_sources": [{"id": "0"*32, "groups": ["2040"]}]})
+        self.assertTrue(conn.send_result.call_args.args[1]["warnings"])
+        client.session.get.assert_not_called()
+
+    async def test_release_selection_default_native_categories_and_content_are_cached_independently(self):
+        coordinator, client = self.release_server()
+        info = await coordinator._read_service("prowlarr")
+        self.assertTrue(info["on_demand"])
+        client.session.get.assert_not_called()
+        lt, kino = await coordinator.release_indexers()
+        self.assertEqual(info["default_id"], lt)
+        client.session.get.side_effect = [
+            self.release_response("<item><title>Winter (2026) LT/EN</title><category>100074</category>"
+                                  "<pubDate>Sat, 03 Jan 2026 10:00:00 GMT</pubDate></item>"),
+            self.release_response("<item><title>Summer (2026) 1080p RU/EN</title><category>2000</category>"
+                                  '<torznab:attr name="category" value="2040"/>'
+                                  "<pubDate>Sun, 04 Jan 2026 10:00:00 GMT</pubDate></item>"
+                                  "<item><title>Snow</title><category>2045</category><language>pol</language></item>"
+                                  "<item><title>The English Patient (1996) 1080p</title></item>"),
+        ]
+        original = await coordinator.release_feed("movies", ["movies"], None)
+        self.assertEqual([r["indexer_id"] for r in original["movies"]], [lt])
+        selected = [{"id": lt, "groups": ["100074"]}, {"id": kino, "groups": ["2040"]}]
+        page = await coordinator.release_feed("tv", ["movies"], selected)
+        self.assertEqual(page["category"], "movies")
+        self.assertEqual([r["languages"] for r in page["movies"]], [["RU", "EN"], ["LT", "EN"]])
+        self.assertEqual(page["movies"][0]["group_ids"], ["2040"])
+        self.assertEqual([call.args[0] for call in client.session.get.call_args_list],
+                         ["https://prowlarr.test/7/api", "https://prowlarr.test/9/api"])
+        page = await coordinator.release_feed("movies", ["movies"], [{"id": kino, "groups": ["2045"]}])
+        self.assertEqual([r["languages"] for r in page["movies"]], [["PL"]])
+        page = await coordinator.release_feed("movies", ["movies"], [{"id": kino, "groups": ["2000", "2040", "2045"]}])
+        self.assertEqual(page["movies"][-1]["languages"], [])
+        self.assertIsNone((await coordinator.release_feed("tv", [], selected))["category"])
+        self.assertIsNone((await coordinator.release_feed("movies", ["movies"], []))["category"])
+        self.assertEqual(client.session.get.call_count, 2)
+
+    async def test_release_source_failure_keeps_other_indexers_and_tv_and_animation_are_separate(self):
+        coordinator, client = self.release_server()
+        lt, kino = await coordinator.release_indexers()
+        client.session.get.side_effect = [
+            Response(status=503),
+            self.release_response("<item><title>Show S01E02 DE</title><category>5000</category></item>"
+                                  "<item><title>Anime S01E01</title><category>5070</category></item>"),
+            self.release_response("<item><title>Anime S01E01</title><category>5070</category></item>"),
+        ]
+        selected = [{"id": lt, "groups": ["100058"]}, {"id": kino, "groups": ["5000", "5070"]}]
+        for _ in range(2):
+            page = await coordinator.release_feed("tv", ["tv"], selected)
+            self.assertEqual(len(page["warnings"]), 1)
+            self.assertEqual([r["title"] for r in page["tv"]], ["Show S01E02 DE"])
+        anime = await coordinator.release_feed("animation", ["animation"], selected)
+        self.assertEqual([r["title"] for r in anime["animation"]], ["Anime S01E01"])
+        self.assertEqual([c.kwargs["params"]["cat"] for c in client.session.get.call_args_list],
+                         ["100058,100042,100059,100079,100056,100084", "5000", "5070"])
+
+    async def test_release_grab_checks_access_and_resolves_the_selected_indexer(self):
+        coordinator, client = self.release_server()
+        _, kino = await coordinator.release_indexers()
+        coordinator.clients["sonarr"] = object()
+        coordinator.async_request_refresh = Mock(return_value=None)
+        hass = SimpleNamespace(data={"akurr": {"entry": coordinator}}, async_create_task=Mock())
+        user = SimpleNamespace(is_admin=False, is_active=True, id="member")
+        conn = SimpleNamespace(user=user, send_result=Mock(), send_error=Mock())
+        msg = {"id": 1, "action": "feed_grab", "indexer_id": kino,
+               "release_id": "b"*64, "category": "tv", "service": "sonarr"}
+        with patch.object(COMMANDS.feed, "grab", new_callable=AsyncMock) as grab:
+            await COMMANDS.ws_action(hass, conn, msg)
+            self.assertEqual(conn.send_error.call_args.args[1], "unauthorized")
+            user.is_admin = True
+            await COMMANDS.ws_action(hass, conn, {**msg, "indexer_id": "0"*32})
+            grab.assert_not_awaited()
+            await COMMANDS.ws_action(hass, conn, msg)
+            grab.assert_awaited_once_with(client, 9, "tv", "b"*64, coordinator.clients["sonarr"], categories="5000")
+            conn.send_result.assert_called_once_with(1, {"ok": True})
 
     async def test_jellyfin_library_pages_and_plays_the_exact_movie_without_tmdb_metadata(self):
         movie_id, library_id, genre_id = "a" * 32, "b" * 32, "c" * 32

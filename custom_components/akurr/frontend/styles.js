@@ -1,4 +1,4 @@
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.72";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.73";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -732,10 +732,57 @@ summary.tv-status::-webkit-details-marker{display:none}
   .tv-player button{border:1px solid ButtonText}
   .tv-player button:disabled{color:GrayText;opacity:1;border-color:GrayText}
 }
-.feed-count{margin-bottom:13px}
+.feed-toolbar {margin-bottom:12px}
+.feed-toolbar .tab {font-size:.875rem;min-height:40px}
+.feed-toolbar .edit-releases,.feed-blank .edit-releases {min-height:44px;font-size:.875rem}
+.edit-releases .icon {color:var(--om-accent);width:18px;height:18px}
+.feed-toolbar-filters {display:grid;grid-template-columns:repeat(2,minmax(0,200px));gap:10px;margin-bottom:4px}
+.release-select {display:grid;position:relative;min-width:0}
+.release-select select {appearance:none;border:1px solid var(--om-line);background:var(--om-input);color:var(--om-text);
+  height:44px;padding:0 36px 0 12px;border-radius:10px;cursor:pointer;width:100%;min-width:0;font-size:.875rem;text-overflow:ellipsis}
+.release-select .icon {position:absolute;inset:auto 11px auto auto;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--om-muted);width:16px;height:16px}
+.release-advanced {font-size:.875rem;margin:0}
+.release-advanced summary {line-height:24px;padding:10px 0;min-height:44px}
+.release-advanced .category-options {padding:12px 16px 6px;gap:12px 30px;margin:0 0 12px}
+.release-advanced .category-group>strong {font-size:.875rem;margin-bottom:0}
+.release-advanced .toggle {min-height:44px;font-size:.875rem;color:var(--om-text)}
+.release-advanced input {width:17px;height:17px;accent-color:var(--om-accent);margin:0}
+.release-totals {display:flex;align-items:center;justify-content:space-between;font-size:.8125rem;color:var(--om-muted);
+  min-height:44px;border-top:1px solid var(--om-line);gap:10px}
+.release-totals button {color:var(--om-accent);background:transparent;border:0;min-height:44px;font-size:.875rem;font-weight:550;padding:0}
+.feed-blank {text-align:center;padding-bottom:24px}
+.feed-blank .empty {padding-bottom:18px}
+.feed-release .release-title {font-size:.9375rem;line-height:1.35;color:var(--om-text);font-weight:620}
+.feed-release .release-details {font-size:.8125rem;line-height:1.4;margin-top:5px}
+.release-source {display:flex;flex-wrap:wrap;gap:5px 10px;align-items:center;margin-top:6px;line-height:1.4;
+  color:var(--om-muted);font-size:.8125rem;overflow-wrap:anywhere}
+.release-source .indexer-name {color:var(--om-selected-text);background:var(--om-selected);border-radius:5px;padding:2px 6px;font-weight:600}
+.release-source .release-languages {font-weight:600;font-size:.78rem;color:var(--om-success-text)}
+.feed-release>.poster {width:52px;height:78px;border-radius:7px}
+.feed-actions .button {font-size:.875rem}
+@container(max-width:760px){
+  .feed-toolbar {display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:9px}
+  .feed-toolbar .tabs {max-width:100%;width:100%;min-width:0}
+  .feed-toolbar .tab {padding-inline:7px;min-height:38px}
+  .feed-toolbar-filters {grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  .release-select select {padding:0 28px 0 10px}
+  .release-select .icon {right:8px}
+  .feed-release>.poster {width:46px;height:69px}
+  .feed-release .release-title {font-size:.9rem}
+  .feed-release .release-details,.release-source {font-size:.8rem;gap:4px 8px}
+}
+@container(max-width:520px){
+  .feed-toolbar .edit-releases {font-size:0;gap:0;min-width:44px;padding:0}
+  .feed-toolbar .edit-releases .icon {width:21px;height:21px}
+}
+@container(max-width:380px){
+  .feed-toolbar .tab {font-size:.8125rem;padding-inline:5px}
+  .feed-toolbar .tabs[role="group"] .tab {font-size:.8125rem}
+  .release-select select {font-size:.8125rem}
+}
 .feed-setting{max-width:280px;margin:10px 0 16px}
 .feed-setting select{min-width:0;min-height:44px}
-.feed-release{display:grid;grid-template-columns:44px minmax(0,1fr) auto}
+.feed-release{display:grid;grid-template-columns:52px minmax(0,1fr) auto}
 .feed-release .release-content{width:auto}
 .feed-actions,.feed-pages,.feed-review{display:flex;align-items:center;gap:8px}
 .feed-actions .button,.feed-search .button,.feed-pages .button{min-height:44px}
@@ -757,9 +804,9 @@ summary.tv-status::-webkit-details-marker{display:none}
 .release-replace{overflow-wrap:anywhere}
 .release-replace .field{margin-top:8px}
 @container(max-width:760px){
-  .feed-release{grid-template-columns:39px minmax(0,1fr);row-gap:12px}
+  .feed-release{grid-template-columns:46px minmax(0,1fr);row-gap:12px}
   .feed-actions{grid-column:1/-1;margin:0;flex-wrap:wrap}
-  .feed-actions .button{flex:auto;font-size:11px;padding-inline:8px}
+  .feed-actions .button{flex:auto;font-size:.875rem;padding-inline:8px}
   .feed-search input{font-size:16px}
   .feed-search .button,.feed-pages .button{padding-inline:10px}
   .release-grab-actions .button,.release-replace .button{min-height:44px}

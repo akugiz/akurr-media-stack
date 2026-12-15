@@ -29,6 +29,7 @@ class AkurrCoordinator(DataUpdateCoordinator):
         self.selections = manager.ReleaseSelections()
         self._cache = {}
         self._locks = {}
+        self._release_slots = asyncio.Semaphore(4)
 
     def client(self, name):
         if name not in self.clients:
@@ -72,7 +73,10 @@ class AkurrCoordinator(DataUpdateCoordinator):
                 data = {**data, "downloaded_movie_ids": downloaded_ids}
             return data
         if name == "prowlarr":
-            return await self.cached("prowlarr/feed", 900, lambda: feed.fetch(client, self.config[name]["indexer_id"]))
+            # A card can have a different selection. Only load actual releases on that tab.
+            sources = await self.release_indexers()
+            default = next((s["info"]["id"] for s in sources.values() if s["info"]["default"]), None)
+            return {"on_demand": True, "default_id": default}
         if name == "jellystat":
             return await self._read_playback(client)
         if name == "jellyfin":
@@ -83,6 +87,66 @@ class AkurrCoordinator(DataUpdateCoordinator):
             self.seerr_popular_page("movie", 1), self.seerr_popular_page("tv", 1),
         )
         return {"movies": movies["results"][:12], "tv": shows["results"][:12]}
+
+    async def release_indexers(self, *, refresh=False):
+        client = self.client("prowlarr")
+        return await self.cached(
+            "prowlarr/indexers", 0 if refresh else 300,
+            lambda: feed.catalog(client, self.entry.entry_id, self.config["prowlarr"].get("indexer_id")),
+        )
+
+    async def release_feed(self, tab, tabs, selections):
+        catalog = await self.release_indexers()
+        if selections is None:
+            selections = [{"id": key} for key, source in catalog.items() if source["info"]["default"]]
+        warnings = []
+        wanted = {}
+        available_tabs = set()
+        for item in selections:
+            key = item["id"]
+            if key not in catalog:
+                if not warnings:
+                    warnings.append("An indexer is unavailable. Check Prowlarr or choose it again in Edit card → Releases.")
+                continue
+            groups = catalog[key]["info"]["groups"]
+            allowed = {g["id"] for g in groups}
+            selected = set(item["groups"]) & allowed if "groups" in item else allowed
+            wanted[key] = selected
+            available_tabs.update(g["tab"] for g in groups if g["id"] in selected and g["tab"] in tabs)
+        if tab not in available_tabs:
+            tab = next((t for t in feed.CATEGORIES if t in available_tabs), None)
+        result = {"indexers": [catalog[key]["info"] for key in wanted], "warnings": warnings, "category": tab}
+        if not tab:
+            return result
+
+        async def page(key):
+            source = catalog[key]
+            groups = {g["id"] for g in source["info"]["groups"] if g["tab"] == tab}
+            selected = wanted[key] & groups
+            if not selected:
+                return []
+
+            async def read():
+                async with self._release_slots:
+                    try:
+                        rows = await feed.fetch(self.client("prowlarr"), source, tab)
+                    except (MediaError, ValueError, TypeError, KeyError):
+                        rows = None
+                return {"rows": rows}
+
+            # Cache short failures as well so several open cards don't repeat a broken search.
+            cache_key = f"prowlarr/{key}/{tab}"
+            cached = self._cache.get(cache_key)
+            ttl = 60 if cached and cached[1]["rows"] is None else 900
+            data = await self.cached(cache_key, ttl, read)
+            if data["rows"] is None:
+                warnings.append(f"{source['info']['name']} could not load releases. Check the indexer in Prowlarr.")
+                return []
+            return [row for row in data["rows"] if selected == groups or selected.intersection(row["group_ids"])]
+
+        pages = await asyncio.gather(*(page(key) for key in wanted))
+        result[tab] = sorted((row for rows in pages for row in rows), key=lambda row: row["published"] or 0, reverse=True)
+        return result
 
     async def seerr_popular_page(self, media_type, page):
         return await self.cached(

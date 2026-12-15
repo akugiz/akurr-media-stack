@@ -1,6 +1,6 @@
 # Find and request movies and TV shows
 
-[Akurr home](../README.md) · [Another season](#request-another-season) · [Quality and folders](#choose-quality-and-folder) · [Torrent.ai](#open-a-release-in-seerr) · [Request problems](#a-request-did-not-work)
+[Akurr home](../README.md) · [Another season](#request-another-season) · [Quality and folders](#choose-quality-and-folder) · [Releases](#connect-prowlarr) · [Request problems](#a-request-did-not-work)
 
 Open **Seerr** on a wide card or **Discover** on a phone. To see movies you can watch now, go to **Jellyfin** or **Library**.
 
@@ -72,24 +72,37 @@ If a saved choice is missing, Akurr uses **Seerr default** for that field. Seerr
 
 ## Connect Prowlarr
 
-Prowlarr connects to sites that list releases. Each source in Prowlarr is called an **indexer**. Akurr's **Torrent.ai** tab uses your Torrent.ai or Torrent.LT indexer.
+An **indexer** is a source of releases. You can show several sources together in **Releases**.
 
-1. Check that the indexer works in Prowlarr. Find its Torznab feed address.
-2. Read the number immediately before `/api`. For example, if the path ends in `/7/api`, the indexer ID is `7`.
-3. In **Settings → Devices & services → Akurr → ⋮ → Reconfigure**, keep your existing services ticked and add **Torrent.ai / Prowlarr**.
-4. Enter the Prowlarr server URL, Prowlarr API key and indexer ID in their own fields. Keep the full private feed address out of the card and screenshots.
+**Already using Torrent.ai?** Your current indexer stays selected. Skip to **Choose what appears on the card**.
+
+1. Add your torrent indexers to Prowlarr. Enable and test them there.
+2. In Home Assistant, open **Settings → Devices & services → Akurr → ⋮ → Reconfigure**. Keep the services you already use ticked and add **Prowlarr (Releases)**.
+3. Enter the Prowlarr server URL and API key. Leave the default indexer ID at `0` to choose sources in the card. Save.
+
+### Choose what appears on the card
+
+1. As an admin, open **Edit dashboard → Edit card → Releases**.
+2. Tick **Movies**, **TV shows** or **Animation**. You can tick more than one.
+3. Tap **Add indexer** and choose a source. Repeat to add another. If you just added a source in Prowlarr, tap **Refresh indexers** first.
+4. Tap **All categories** next to each source. Tick the categories you want. For example, choose **Filmai HD · LT** on Torrent.ai and **Movies/HD** on another indexer.
+5. Save the card and the dashboard. Everyone using that card sees the same choices.
+
+Untick an indexer to hide it and keep your choices. **Remove from card** leaves the indexer in Prowlarr. To show another selection on a second card, edit that card separately. These choices control the display. They do not change Seerr permissions or Jellyfin library access.
+
+Each indexer has its own categories. **Animation** appears when the selected sources have a matching category, such as **Animacija** or **TV/Anime**. Some sites report only Movies and TV. If you change the Prowlarr address or API key, remove any missing entries and add those sources again.
 
 ## Open a release in Seerr
 
 A **release** is one particular version of a movie or show. A **request** asks for the title or season and lets the manager choose a file.
 
-1. Open **Torrent.ai** or **Releases**. Choose **Movies**, **TV shows** or **Animacija** (animation).
-2. Use **Lithuanian only** or expand **Tracker categories** to narrow the results. Tap a linked title to see the listing or use **Copy title**.
+1. Open **Releases**. Choose **Movies**, **TV shows** or **Animation**.
+2. Choose an indexer or a language, such as **Lithuanian** or **Russian**. Expand **Tracker categories** to narrow the list further. **Clear filters** returns to the choices saved in the card.
 3. Choose **Open in Seerr**. Check the match and year. If it is wrong, use **Change title** and edit the search.
 4. For TV, check the selected season. Akurr can pick the season named in the release if it is available to request.
 5. Review the quality and folder. Press **Send request** or **Request more**. Closing the window keeps the feed filters.
 
-**Looking for Lithuanian audio?** The language filter helps you find listings. Seerr hands the title to Radarr or Sonarr. Choose a profile set up for your language and check the audio tracks after import. A folder name alone cannot guarantee the audio language.
+**Looking for Lithuanian audio?** Language tags are estimates from release titles and listing details. They can include subtitles. Seerr hands the title to Radarr or Sonarr. Choose a profile set up for your language and check the audio tracks after import. A folder name alone cannot guarantee the audio language.
 
 ### Grab an exact release
 
@@ -107,6 +120,6 @@ The manager can decline a release because of its monitoring, quality or language
 | No folders or profiles | Check Seerr's default server for movies or TV and the configured user's rights. Try **Seerr default**. |
 | A request is pending | Check whether it needs approval in Seerr before sending another one. |
 | A release was declined | Check the title in Radarr or Sonarr, its quality profile and the manager's message. Use **Open in Seerr** for a new title. |
-| A specific release disappeared | The feed holds up to 50 entries per category and refreshes about every 15 minutes. Refresh and check **Activity** before trying again. |
+| A specific release disappeared | Akurr checks up to 50 recent releases per indexer for the open tab about every 15 minutes. Filters can leave fewer results. Refresh and check **Activity** before trying again. |
 
 [Back to Akurr](../README.md) · [Check a download](DOWNLOADS.md) · [Play on TV](JELLYFIN.md)

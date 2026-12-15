@@ -1,27 +1,39 @@
-import {TRACKER_GROUPS,esc,safeUrl,bytes,age,isLithuanian,feedMediaTitle,icon,poster,empty} from "./helpers.js?v=0.1.72";
-
-const FEED_CATEGORIES = {movies: "Movies", tv: "TV shows", animation: "Animacija"};
+import {esc,safeUrl,bytes,age,feedMediaTitle,icon,poster,empty} from "./helpers.js?v=0.1.73";
+import {releaseTabs,releaseLanguages,feedKey} from "./release-options.js?v=0.1.73";
 
 export function feedManager(category, animationManager) {
   return category === "movies" ? "radarr" : category === "tv" ? "sonarr" : animationManager;
 }
 
-function renderFeedFilters({category, ltOnly, trackerIds, filterOpen, canSwitch, direct, manager}) {
-  const trackers = Object.entries(TRACKER_GROUPS[category]).map(([group, ids]) => `
-    <div class="category-group"><strong>${group}</strong><div>
-      ${Object.entries(ids).map(([id, label]) => `<label class="toggle">
-        <input type="checkbox" data-change="tracker" value="${id}" ${trackerIds.has(id) ? "checked" : ""}>${label}
-      </label>`).join("")}
-    </div></div>`).join("");
-  return `<div class="toolbar">
+function feedSelect(key, label, all, choices, value) {
+  return `<label class="release-select"><select aria-label="${label}" data-change="feed-${key}">
+    <option value="">${all}</option>${choices.map(([id,text])=>`<option value="${esc(id)}" ${id===value?"selected":""}>${esc(text)}</option>`).join("")}
+  </select>${icon("chevronDown")}</label>`;
+}
+
+function renderFeedFilters({category,tabs,filters,options,groups,languages,admin,showHelp,filterOpen,canSwitch,direct,manager,rows}) {
+  const edit = admin ? `<button type="button" class="button edit-releases" data-action="edit-releases" aria-label="How to edit releases" aria-expanded="${!!showHelp}">${icon("settings")} How to edit</button>` : "";
+  const help = admin && showHelp ? '<p class="discover-label">Open Edit dashboard → Edit card → Releases. Choose Add indexer or change the categories next to an indexer, then save the card.</p>' : "";
+  if (!tabs.length) return `<div class="feed-blank">${empty("No categories selected",admin?
+    "Choose an indexer and tick the categories you want to see.":"Ask an admin to select categories for this card.","spark")}${edit}${help}</div>`;
+  const trackers = options.filter(item => !filters.indexer || filters.indexer===item.id).map(source =>
+    `<div class="category-group"><strong>${esc(source.name)}</strong><div>${groups.filter(group=>group.key.startsWith(source.id+"/")).map(group =>
+      `<label class="toggle"><input type="checkbox" data-change="tracker" value="${esc(group.key)}" ${filters.groups.includes(group.key)?"checked":""}>${esc(group.label)}</label>`).join("")}</div></div>`).join("");
+  const applied = filters.groups.length || filters.indexer || filters.language;
+  return `<div class="toolbar feed-toolbar">
     <div class="tabs" role="group" aria-label="Release categories">
-      ${Object.entries(FEED_CATEGORIES).map(([id, label]) => `<button class="tab ${category === id ? "active" : ""}"
-        data-action="feed-category" data-category="${id}">${label}</button>`).join("")}
+      ${tabs.map(id=>`<button type="button" class="tab ${category===id?"active":""}" aria-pressed="${category===id}"
+        data-action="feed-category" data-category="${id}">${releaseTabs[id]}</button>`).join("")}
     </div>
-    <label class="toggle"><input type="checkbox" data-change="lt" ${ltOnly ? "checked" : ""}>Lithuanian only</label>
+    ${edit}
   </div>
-  <details class="category-filter" ${filterOpen ? "open" : ""}>
-    <summary data-action="filter-toggle">Tracker categories${canSwitch ? " &amp; options" : ""} · ${trackerIds.size ? trackerIds.size + " selected" : "All"}</summary>
+  ${help}
+  <div class="feed-toolbar-filters">
+    ${feedSelect("indexer","Indexer","All indexers",options.map(item=>[item.id,item.name]),filters.indexer)}
+    ${feedSelect("language","Language","All languages",languages.map(code=>[code,releaseLanguages[code]||code]),filters.language)}
+  </div>
+  <details class="category-filter release-advanced" ${filterOpen?"open":""}>
+    <summary data-action="filter-toggle">Tracker categories${canSwitch?" &amp; options":""}${filters.groups.length?` · ${filters.groups.length} selected`:""}</summary>
     ${canSwitch ? `<label class="field feed-setting">Release action<select data-change="feed-mode">
       <option value="seerr" ${direct ? "" : "selected"}>Open in Seerr</option>
       <option value="direct" ${direct ? "selected" : ""}>Grab exact release</option>
@@ -31,12 +43,14 @@ function renderFeedFilters({category, ltOnly, trackerIds, filterOpen, canSwitch,
   ${direct && category === "animation" ? `<label class="field feed-setting">Send animation releases to<select data-change="animation-manager">
     <option value="radarr" ${manager === "radarr" ? "selected" : ""}>Radarr · movies</option>
     <option value="sonarr" ${manager === "sonarr" ? "selected" : ""}>Sonarr · series</option>
-  </select></label>` : ""}`;
+  </select></label>` : ""}
+  <div class="release-totals"><span role="status">${rows.length} release${rows.length===1?"":"s"} · Newest first</span>
+    ${applied?`<button type="button" data-action="clear-feed">Clear filters</button>`:""}</div>`;
 }
 
 function feedAction(row, index, {direct, canRequest, connected, manager, managerConnected, pending, sent}) {
   if (direct) {
-    const key = `feed:${row.id}`;
+    const key = feedKey(row);
     const label = manager === "radarr" ? "Radarr" : "Sonarr";
     return `<button type="button" class="button" data-action="feed-grab" data-index="${index}"
       ${pending.has(key) || sent.has(key) || !row.id || !managerConnected ? "disabled" : ""}>
@@ -48,13 +62,18 @@ function feedAction(row, index, {direct, canRequest, connected, manager, manager
 }
 
 export function renderFeed(rows, options) {
+  if (!options.tabs.length) return renderFeedFilters(options);
   const releases = rows.map((row, index) => {
     const link = safeUrl(row.details_url);
     const title = esc(feedMediaTitle(row.title, options.category !== "movies"));
-    return `<div class="release-row feed-release">${poster(row)}<div class="release-content">
+    return `<div class="release-row feed-release" data-live-key="feed-${esc(row.indexer_id)}-${esc(row.id)}">${poster(row)}<div class="release-content">
       ${link ? `<a class="release-title" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(row.title)}</a>` : `<strong class="release-title">${esc(row.title)}</strong>`}
+      <div class="release-source"><span class="indexer-name">${esc(row.group.source)}</span>
+        <span>${esc(row.group.label)}</span>
+        <span class="release-languages" title="${esc(row.languages.map(code=>releaseLanguages[code]||code).join(", "))}">${esc(row.languages.join(" / ") || "Language unknown")}</span>
+      </div>
       <div class="release-details"><span>${esc(age(row.published))}</span><span>${esc(bytes(row.size))}</span>
-        <span class="seeders">↑ ${esc(row.seeders ?? "—")} seeders</span>${isLithuanian(row.title) ? '<span class="tag good">LT</span>' : ""}
+        <span class="seeders">${esc(row.seeders ?? "—")} seeders</span>
       </div>
     </div><div class="release-action feed-actions">
       ${feedAction(row, index, options)}
@@ -64,7 +83,6 @@ export function renderFeed(rows, options) {
   const note = options.direct ? "Only grab an exact release if the title is already monitored in Radarr or Sonarr."
     : options.canRequest && !options.connected ? "Seerr is offline. Requests will be available when it reconnects." : "";
   return `${renderFeedFilters(options)}
-    <div class="discover-label feed-count">${rows.length} releases · Latest 50 per category · Updated every 15 minutes</div>
     ${note ? `<p class="discover-label" role="status">${note}</p>` : ""}
     <div class="panel">${releases || empty("No matching releases", "Try another category or language filter.", "spark")}</div>`;
 }

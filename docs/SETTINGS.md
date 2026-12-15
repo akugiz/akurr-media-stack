@@ -23,6 +23,7 @@ Open the dashboard editor, find Akurr and select **Edit**. Save the card after m
 - **Seerr** — Choose [request defaults and Explore page sizes](REQUESTS.md#choose-quality-and-folder).
 - **Jellyfin** — Set up the [administrator's TV and Continue Watching](JELLYFIN.md#set-up-the-administrators-tv). Under **Library categories**, add movie shortcuts for a library, genre or both. Linked members see their own Jellyfin libraries.
 - **Radarr library categories** and **Sonarr library categories** — Add, rename, reorder or remove buttons. Choose **Use automatic categories** to return to the current folder list. [Help with old folders](DOWNLOADS.md#after-renaming-a-folder).
+- **Releases** — [Choose Prowlarr indexers and categories](REQUESTS.md#choose-what-appears-on-the-card) for this card. Admins can add or hide sources and choose which tabs to show.
 - **Tab visibility** — Choose **Everyone**, **Admins only**, **Selected users** or **Hidden** per tab. This also changes related shortcuts and Overview panels on this card.
 
 **Example for a shared card** — Set **Radarr** and **Sonarr** to **Admins only** to keep the menu simple for others. Give members [Jellyfin access and a profile](JELLYFIN.md#link-a-household-member) under **Permissions**. Set **Jellyfin** to **Everyone** or include them under **Selected users**. Check the result using a member's login.
@@ -118,7 +119,7 @@ For a manual update, back up your installation and replace that same integration
 | Radarr and Sonarr history | About 30 seconds. Radarr can check sooner for a new download. |
 | Manager libraries, Seerr popular pages and Jellystat history | About 2 minutes. Some pages load only when opened. |
 | Seerr → My requests | About every 15 seconds while this page is visible and a request is in progress. |
-| Torrent.ai | About 15 minutes, up to 50 releases per category. |
+| Releases | About 15 minutes while open. Up to 50 recent releases per indexer for the selected tab, before filters. |
 | Jellystat live sessions | About once a second while **Playback → Activity** is visible. |
 | Jellystat statistics | Loaded when you open **Playback → Statistics**. Results can be reused for 2 minutes. |
 
@@ -159,7 +160,7 @@ tv_root_folder: /data/media/tv
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.72
+    - url: /akurr/akurr-card.js?v=0.1.73
       type: module
 ```
 

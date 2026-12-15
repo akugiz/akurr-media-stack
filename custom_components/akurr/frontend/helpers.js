@@ -13,15 +13,9 @@ export const PAGES = [
   {id:"sonarr", label:"Sonarr", short:"TV", icon:"tv", sub:"Series & episodes"},
   {id:"seerr", label:"Seerr", short:"Discover", icon:"search", sub:"Find your next watch"},
   {id:"jellyfin", label:"Jellyfin", short:"Library", icon:"film", sub:"Jellyfin"},
-  {id:"prowlarr", label:"Torrent.ai", short:"Releases", icon:"spark", sub:"Fresh from your indexer"},
+  {id:"prowlarr", label:"Releases", short:"Releases", icon:"spark", sub:"Prowlarr"},
   {id:"jellystat", label:"Playback", short:"Playback", icon:"play", sub:"Jellystat"},
 ];
-
-export const TRACKER_GROUPS = {
-  movies:{"Filmai":{33:"LT",34:"EN",32:"RU",43:"LT subs",72:"3D",31:"DVD"},"Filmai HD":{74:"LT",54:"EN",78:"RU"}},
-  tv:{"Serialai":{58:"LT",42:"EN",59:"RU"},"Serialai HD":{79:"LT",56:"EN",84:"RU"}},
-  animation:{"Animacija":{76:"LT",27:"EN",81:"RU",86:"3D",35:"Anime"},"Animacija HD":{80:"LT",52:"EN",85:"RU"}},
-};
 
 export function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -127,6 +121,8 @@ export async function copyText(root, text) {
 }
 
 const paths={
+  settings:'<path d="M4 6h6m4 0h6M4 12h2m4 0h10M4 18h10m4 0h2"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
   users:'<circle cx="9" cy="7" r="3.5"/><path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 4a3.5 3.5 0 0 1 0 6.5m2 3a5.5 5.5 0 0 1 4 5.5v2"/>',
   grid:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
   download:'<path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
