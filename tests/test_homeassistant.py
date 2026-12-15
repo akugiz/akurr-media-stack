@@ -5,7 +5,6 @@ neither import Home Assistant here nor reuse those doubles for this check.
 """
 
 import asyncio
-from inspect import signature
 import json
 import logging
 from pathlib import Path
@@ -87,9 +86,11 @@ async def smoke():
             connection = websocket_api.ActiveConnection(
                 logger=logging.getLogger(__name__), hass=hass,
                 send_message=lambda msg: messages.append(msg if isinstance(msg, dict) else json.loads(msg)),
-                user=SimpleNamespace(id="viewer", is_active=True, is_admin=False),
+                user=SimpleNamespace(id="viewer", name="Viewer", is_active=True, is_admin=False),
                 refresh_token=SimpleNamespace(id="offline"),
-                **({"remote": None} if "remote" in signature(websocket_api.ActiveConnection).parameters else {}),
+                # The newer slotted connection needs a remote address. Avoid evaluating
+                # HA's type-only annotations via inspect.signature on Python 3.14.
+                **({"remote": None} if hasattr(websocket_api.ActiveConnection, "remote") else {}),
             )
             try:
                 connection.async_handle({"id": 1, "type": "akurr/entries"})
