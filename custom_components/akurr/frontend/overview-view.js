@@ -1,7 +1,7 @@
-import {age, bytes, empty, esc, eta, feedMediaTitle, icon, JELLYFIN_POSTER_PATH, percent, poster, safeUrl} from "./helpers.js?v=0.1.75";
-import {episodeNumber, jellyfinPoster} from "./jellyfin-library.js?v=0.1.75";
-import {renderPlaybackPreview} from "./playback-view.js?v=0.1.75";
-import {releaseFeed, releaseSettings, releaseTabs} from "./release-options.js?v=0.1.75";
+import {age, bytes, empty, esc, eta, feedMediaTitle, icon, JELLYFIN_POSTER_PATH, percent, poster, safeUrl} from "./helpers.js?v=0.2.0-beta.1";
+import {episodeNumber, jellyfinPoster} from "./jellyfin-library.js?v=0.2.0-beta.1";
+import {renderPlaybackPreview} from "./playback-view.js?v=0.2.0-beta.1";
+import {releaseFeed, releaseSettings, releaseTabs} from "./release-options.js?v=0.2.0-beta.1";
 
 function overviewHeading(title, glyph, action = "", count = null) {
   const badge = count == null ? "" : `<span class="count-badge">${esc(count)}</span>`;
@@ -150,7 +150,7 @@ function overviewReleases({data, error, category, filters, saved}) {
     `<div class="overview-list">${listings.join("")}</div>`);
 }
 
-export function renderOverview({sections, services, resume, playbackPosters, feed, renderDownload, renderEvent, renderTile, admin}) {
+export function renderOverview({sections, services, cinema, resume, playbackPosters, feed, renderDownload, renderEvent, renderTile, admin}) {
   const panels = [];
   const quiet = [];
   const shelves = [];
@@ -200,7 +200,7 @@ export function renderOverview({sections, services, resume, playbackPosters, fee
     qbittorrent: sections.downloads || sections.download_speed || sections.upload_speed || sections.free_space,
     radarr: sections.movie_activity || sections.media_queue,
     sonarr: sections.tv_activity || sections.media_queue,
-    jellyfin: sections.continue_watching,
+    jellyfin: sections.continue_watching || (cinema != null && sections.recently_added),
     jellystat: sections.now_playing,
     prowlarr: sections.releases,
     seerr: sections.popular_movies || sections.popular_tv,
@@ -208,7 +208,7 @@ export function renderOverview({sections, services, resume, playbackPosters, fee
   const offline = Object.values(services).filter(service => selected[service.id] && !service.connected)
     .map(service => service.label + " offline" + (service.lastUpdate ? " · " + service.lastUpdate : ""));
   const body = [
-    overviewResume(resume), stats,
+    cinema ?? overviewResume(resume), stats,
     quiet.length ? `<div class="overview-idle" data-live-key="overview-idle">${quiet.join("")}</div>` : "",
     panels.length ? `<div class="overview-panels" data-live-key="overview-panels">${panels.join("")}</div>` : "",
     ...shelves,

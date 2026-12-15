@@ -36,6 +36,20 @@ def verify_zip(root=build.ROOT, output=build.OUTPUT):
                 raise ValueError(f"Expected a {size}×{size} PNG for {filename}")
 
 
+def verify_preview(root, output, node):
+    html = (output / "akurr-preview.html").read_text(encoding="utf-8")
+    if html != build.preview_html(root):
+        raise ValueError("Standalone preview differs from source")
+    script = re.search(r'<script type="module">(.*?)</script>', html, re.S)
+    if not script or re.search(r"^\s*import\s", script.group(1), re.M):
+        raise ValueError("Preview must contain a self-contained module")
+    if node:
+        with tempfile.TemporaryDirectory() as folder:
+            module = Path(folder) / "preview.mjs"
+            module.write_text(script.group(1), encoding="utf-8")
+            subprocess.run([node, "--check", str(module)], check=True)
+
+
 def verify():
     verify_zip()
     node = shutil.which("node")
@@ -47,16 +61,8 @@ def verify():
             json.loads(path.read_text(encoding="utf-8"))
         elif node and path.suffix in (".js", ".mjs"):
             subprocess.run([node, "--check", str(path)], check=True)
-    html = (build.OUTPUT / "akurr-preview.html").read_text(encoding="utf-8")
-    script = re.search(r'<script type="module">(.*?)</script>', html, re.S)
-    if not script or re.search(r"^\s*import\s", script.group(1), re.M):
-        raise ValueError("Preview must contain a self-contained module")
-    if node:
-        with tempfile.TemporaryDirectory() as folder:
-            module = Path(folder) / "preview.mjs"
-            module.write_text(script.group(1), encoding="utf-8")
-            subprocess.run([node, "--check", str(module)], check=True)
-    else:
+    verify_preview(build.ROOT, build.OUTPUT, node)
+    if not node:
         print("Node.js unavailable. JavaScript syntax checks skipped.")
     print("Release ZIP, Python, JSON and standalone preview verified.")
 

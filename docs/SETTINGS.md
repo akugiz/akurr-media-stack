@@ -20,7 +20,7 @@ The card hides services you have not configured. A configured service stays visi
 Open the dashboard editor, find Akurr and select **Edit**. Save the card after making changes.
 
 - **General** — Change the title, connection or starting page. For a dashboard mainly used to watch films, try **Jellyfin** as the starting page.
-- **Overview** — Turn **Show Overview tab** on or off. Pick [what you want to see](DOWNLOADS.md#overview) on this card.
+- **Overview → Card layout** — Choose **Cinema** for large artwork and a shorter phone menu, or **Classic** for the original shelves and server statistics. This changes only the card you are editing. The setting is available even when **Show Overview tab** is off. Choose [which sections to show](DOWNLOADS.md#overview) separately.
 - **Appearance** — Choose **Home Assistant theme** to match your dashboard or **Akurr colours** to pick your own. Use a colour picker or a six-digit colour such as `#b2edc6`. Reset one colour or the whole palette. Switching themes keeps your saved Akurr colours.
 - **Appearance** also lets you show the service status strip or use compact lists.
 - **Seerr** — Choose [request defaults and Explore page sizes](REQUESTS.md#choose-quality-and-folder).
@@ -137,6 +137,7 @@ Most people can use the card editor. If you prefer YAML, this is a working start
 ```yaml
 type: custom:akurr-card
 title: Akurr
+card_layout: cinema
 default_page: overview
 show_overview: true
 overview_sections:
@@ -150,6 +151,8 @@ theme_mode: akurr
 colors:
   accent: '#b2edc6'
 ```
+
+Set `card_layout` to `cinema` or `classic`. Existing cards without this key keep Classic. New cards created through the visual picker start in Cinema. Switching layouts preserves the selected sections, theme, profiles, TV and access rules. In Cinema, set `recently_added: false` under `overview_sections` to hide the extra library row.
 
 For `default_page` use `overview`, `qbittorrent`, `radarr`, `sonarr`, `seerr`, `jellyfin`, `prowlarr` or `jellystat`. For dashboard colours use `theme_mode: home_assistant`. Existing cards with an `accent` setting keep it in Akurr mode.
 
@@ -168,7 +171,7 @@ tv_root_folder: /data/media/tv
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.75
+    - url: /akurr/akurr-card.js?v=0.2.0-beta.1
       type: module
 ```
 
@@ -182,7 +185,7 @@ From the repository folder, build the sample dashboard and installation ZIP.
 python tools/build.py
 ```
 
-Open `akurr-preview.html` in the generated `outputs` directory beside the repository folder. Switch between **Desktop** and **Phone**. Try the different user roles or simulate an offline app. The preview uses sample data. Public poster images may load from their image providers.
+Open `akurr-preview.html` in the generated `outputs` directory beside the repository folder. Switch between **Desktop** and **Phone**. Try the different user roles or simulate an offline app. Use **Edit card → Overview** to switch between Cinema and Classic. Saving remembers these preview settings in this browser when local storage is available. The preview uses sample data and illustrated artwork. An installed card uses artwork from your media services.
 
 Run these checks after building the preview.
 

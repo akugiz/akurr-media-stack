@@ -1,12 +1,12 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.75";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.75";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.75";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.75";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.75";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.2.0-beta.1";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.2.0-beta.1";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.2.0-beta.1";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.2.0-beta.1";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.2.0-beta.1";
 
-import {editOverview, overviewEnabled, renderOverviewSettings} from "./overview-options.js?v=0.1.75";
-import {releaseSettings} from "./release-options.js?v=0.1.75";
-import {editReleaseSettings, renderReleaseSettings, releaseEditorStyles} from "./release-settings.js?v=0.1.75";
+import {editOverview, overviewEnabled, renderOverviewSettings} from "./overview-options.js?v=0.2.0-beta.1";
+import {releaseSettings} from "./release-options.js?v=0.2.0-beta.1";
+import {editReleaseSettings, renderReleaseSettings, releaseEditorStyles} from "./release-settings.js?v=0.2.0-beta.1";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
@@ -19,6 +19,26 @@ const ACCESS_GROUPS = [
 
 const EDITOR_CSS = `
   ${releaseEditorStyles}
+  .layout-picker {padding:0;margin:6px 0 0;min-width:0;border:none}
+  .layout-picker legend {padding:0;font-size:14px;font-weight:600}
+  .layout-choices {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:10px;margin:12px 0 0}
+  .layout-choice {display:flex;flex-direction:column;align-items:stretch;gap:7px;min-width:0;padding:10px;border:1px solid var(--divider-color,#626870);border-radius:13px;cursor:pointer;text-align:left}
+  .layout-choice:has(:checked) {border-color:var(--primary-color,#489e75);background:color-mix(in srgb,var(--primary-color,#489e75) 9%,transparent)}
+  .layout-choice:has(:focus-visible) {outline:2px solid var(--primary-color,#489e75);outline-offset:3px}
+  .layout-title {display:flex;gap:8px;align-items:center;font-size:14px;font-weight:620;line-height:1.35}
+  .layout-title input {min-height:0;appearance:auto;width:17px;height:17px;padding:0;flex:none;margin:0;accent-color:var(--primary-color,#489e75)}
+  .layout-choice small {font-size:12px;color:var(--secondary-text-color,#9099a4);line-height:1.35}
+  .layout-sample {background:#0d131e;position:relative;display:grid;grid-template-columns:14% 1fr;grid-template-rows:2fr 1fr;gap:5px;height:78px;border:1px solid #ffffff0f;border-radius:8px;padding:7px;margin-bottom:3px;box-sizing:border-box}
+  .layout-sample>* {display:block;border-radius:3px;position:relative;overflow:hidden}
+  .layout-sample i {grid-row:span 2;background:linear-gradient(#83e5bb 0 15%,transparent 15%),repeating-linear-gradient(#354353 0 5px,transparent 5px 10px)}
+  .layout-sample em {background:linear-gradient(90deg,#366770 0 22%,transparent 22% 26%,#455776 26% 48%,transparent 48% 52%,#6d674c 52% 74%,transparent 74% 78%,#894833 78%)}
+  .sample-cinema b {background:radial-gradient(circle at 76% 38%,#ffdfa1 0 11%,transparent 12%),linear-gradient(125deg,#181a27 6%,#ae5241 55%,#f3a252)}
+  .sample-cinema b::before {content:"";position:absolute;inset:0;background:#301c26;clip-path:polygon(0 60%,35% 50%,55% 85%,78% 55%,100% 80%,100% 100%,0 100%)}
+  .sample-cinema b::after {content:"";position:absolute;left:8%;top:44%;width:35%;height:4px;background:white;border-radius:3px;box-shadow:-3px 9px 0 -1px #98e3be}
+  .sample-classic {grid-template-rows:1fr 2fr}
+  .sample-classic b {background:linear-gradient(90deg,#293943 0 30%,transparent 30% 35%,#293943 35% 65%,transparent 65% 70%,#293943 70%)}
+  .sample-classic em {background:linear-gradient(90deg,transparent 48%,#0d131e 48% 52%,transparent 52%),repeating-linear-gradient(#384555 0 4px,#1c2633 4px 11px)}
+  .layout-picker p {font-size:12px;margin:10px 0 4px;color:var(--secondary-text-color,#9099a4)}
   .overview-switch {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:54px;font-size:14px;cursor:pointer}
   .overview-switch input[type=checkbox] {
     appearance:none;box-sizing:border-box;cursor:pointer;flex:none;width:42px;height:24px;
@@ -882,10 +902,16 @@ class AkurrEditor extends HTMLElement {
   }
 
   _editOverview(control) {
-    this._config = editOverview(this._config, control);
+    const config = editOverview(this._config, control);
+    if (config === this._config) return;
+    this._config = config;
     this._emitConfig();
     if (control.dataset.overviewSection) return;
     this._render();
+    if (control.dataset.key === "card_layout") {
+      this.shadowRoot.querySelector('[data-key="card_layout"]:checked')?.focus({preventScroll: true});
+      return;
+    }
     const selector = control.dataset.overviewPreset
       ? `[data-overview-preset="${control.dataset.overviewPreset}"]` : '[data-key="show_overview"]';
     this.shadowRoot.querySelector(selector)?.focus({preventScroll: true});
@@ -1000,7 +1026,7 @@ class AkurrEditor extends HTMLElement {
 
   _change(event) {
     const el = event.target;
-    if (el.dataset.key === "show_overview" || el.dataset.overviewSection) return this._editOverview(el);
+    if (["card_layout", "show_overview"].includes(el.dataset.key) || el.dataset.overviewSection) return this._editOverview(el);
     if (el.dataset.release) return this._editReleases(el);
     if (el.dataset.householdTv) return this._changeHouseholdTv(el.dataset.householdTv, el.value);
     const service = el.dataset.accessService;

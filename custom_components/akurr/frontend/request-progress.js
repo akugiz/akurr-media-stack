@@ -1,4 +1,4 @@
-import {age, bytes, esc, eta, icon} from "./helpers.js?v=0.1.75";
+import {age, bytes, esc, eta, icon} from "./helpers.js?v=0.2.0-beta.1";
 
 function transferBar(progress) {
   if (!Number.isFinite(progress.percent)) return "";

@@ -226,7 +226,7 @@ function demoTvTracks(item) {
   };
 }
 
-export function createDemoHass(){
+export function createDemoHass({preview = false} = {}){
   let role="admin";
   const accounts = [
     {id: "admin", name: "Admin", is_admin: true, is_active: true},
@@ -234,13 +234,13 @@ export function createDemoHass(){
     {id: "viewer", name: "Viewer", is_admin: false, is_active: true},
   ];
   const subscribers=new Set();
-  const access = {seerr: ["requester"], jellyfin: [], jellystat: []};
+  const access = {seerr: ["requester"], jellyfin: preview ? ["requester"] : [], jellystat: []};
   const hasAccess = service => role === "admin" || access[service].includes(role);
   const phones = ["mobile_app_alex_phone", "mobile_app_guest_phone", "mobile_app_shared_tablet", "mobile_app_erin_phone"];
   const volumePhones = {mobile_app_erin_phone: "admin", mobile_app_alex_phone: "requester", mobile_app_guest_phone: "viewer"};
   const sharedPhones = new Set(["mobile_app_shared_tablet"]);
   let ownPlayer = {};
-  const tvAssignments = {};
+  const tvAssignments = preview ? {requester:{device_id:"demo-tv",jellyfin_profile:demoJellyfinProfile.id,tv_entity:"media_player.demo_tv"}} : {};
   const assignedTv = () => hasAccess("jellyfin") && tvAssignments[role];
   const canViewPlayback = () => hasAccess("jellystat") && (role === "admin" || Boolean(assignedTv()));
   const playbackRows = key => state.services.jellystat.data[key].filter(row =>
@@ -483,7 +483,8 @@ export function createDemoHass(){
             const show = demoJellyfinShows[0];
             return [
               {...demoJellyfinMovies[0], played_seconds: 2700, progress: 27},
-              {...demoJellyfinEpisodes(show, show.seasons[0])[0], played_seconds: 720, progress: 26},
+              {...demoJellyfinEpisodes(show, show.seasons[0])[0], minutes: 47, played_seconds: 720, progress: 26},
+              ...(preview ? [{...demoJellyfinMovies[1], played_seconds: 6180, progress: 61}] : []),
             ];
           }
           if (["jellyfin_show", "jellyfin_episodes", "jellyfin_next_episode"].includes(message.kind)) {
@@ -499,6 +500,10 @@ export function createDemoHass(){
           const rows = (tv ? demoJellyfinShows : sampleMovies()).filter(movie => movie.title.toLowerCase().includes(query) &&
             (!message.library_id || movie.library_id === message.library_id) &&
             (!message.genre_id || movie.genre_ids.includes(message.genre_id)));
+          if (preview && message.movie_sort === "added" && !tv) {
+            const order=[1184918, 157336, 496243, 872585, 76341, 155, 286217, 693134];
+            rows.sort((a,b)=>order.indexOf(a.tmdb_id)-order.indexOf(b.tmdb_id));
+          }
           if (message.movie_sort === "rating") rows.sort((a, b) => b.rating - a.rating);
           else if (message.movie_sort === "year") rows.sort((a, b) => Number(b.year) - Number(a.year));
           else if (message.movie_sort === "title") rows.sort((a, b) => a.title.localeCompare(b.title));
@@ -691,7 +696,7 @@ export function createDemoHass(){
             ? episodeList.find(episode => episode.id === message.jellyfin_item)
             : sampleMovies().find(movie => movie.id === message.jellyfin_item || movie.tmdb_id === message.tmdb_id);
           if (!item) throw new Error("This title is unavailable on the preview TV.");
-          setTvPlayback(item, message.jellyfin_profile ? 720 : 0);
+          setTvPlayback(item, message.jellyfin_profile ? (preview && item.tmdb_id===693134?2700:preview && item.tmdb_id===157336?6180:720) : 0);
           return {device: "Living room TV (preview)", item_id: item.id};
         }
         if (message.action === "tv_playback_control") {

@@ -28,19 +28,53 @@ class PackageTests(unittest.TestCase):
         self.manifest.write_text(json.dumps({"version": "9.8.7"}), encoding="utf-8")
 
     def test_only_named_sources_are_packaged(self):
-        for name in (".env", "private.log", "backup.json", "docs/private.md",
-                     "tests/scratch.py", "custom_components/akurr/local.py",
-                     "custom_components/akurr/frontend/debug.js"):
+        excluded = (".env", "private.log", "backup.json", "docs/private.md",
+                    "tests/scratch.py", "custom_components/akurr/local.py",
+                    "custom_components/akurr/frontend/debug.js",
+                    "demo/cinema.js", "demo/cinema.css", "demo/smoke-test.mjs")
+        for name in excluded:
             (self.root / name).write_text("local only", encoding="utf-8")
         target = build.build_zip(self.root, self.output)
         self.assertEqual(target.name, "akurr-v9.8.7.zip")
         with ZipFile(target) as archive:
             self.assertCountEqual(archive.namelist(), build.PACKAGE_FILES)
+            self.assertFalse(set(excluded).intersection(archive.namelist()))
+            for name in ("demo/cover-art.js", "demo/panorama.js", "demo/preview.html", "tests/cinema.test.mjs",
+                         "custom_components/akurr/frontend/cinema.js", "custom_components/akurr/frontend/cinema-styles.js",
+                         "custom_components/akurr/frontend/home-library.js"):
+                self.assertIn(name, archive.namelist())
             self.assertIn("custom_components/akurr/frontend/akurr-card.js", archive.namelist())
             self.assertIn("custom_components/akurr/frontend/card-state.js", archive.namelist())
             self.assertIn("tests/test_package.py", archive.namelist())
             self.assertIn("README.md", archive.namelist())
         verify.verify_zip(self.root, self.output)
+
+    def test_preview_inlines_artwork_modules_and_sample_data_in_order(self):
+        template = self.root / "demo/preview.html"
+        template.write_text('<script type="module">\n__CODE__\n</script>', encoding="utf-8")
+        sample = self.root / "demo/demo-data.js"
+        sample.write_text('import {example} from "./example.js";\nexport const data = "</script>";', encoding="utf-8")
+        target = build.build_preview(self.root, self.output)
+        self.assertEqual(target.name, "akurr-preview.html")
+        content = target.read_text(encoding="utf-8")
+        self.assertNotIn("__CODE__", content)
+        self.assertNotIn("import ", content)
+        self.assertNotIn("export ", content)
+        self.assertIn(r"<\/script>", content)
+        names = ("demo/cover-art.js", "demo/panorama.js", "/cinema-styles.js", "/styles.js",
+                 "/overview-view.js", "/home-library.js", "/cinema.js", "/editor.js", "/akurr-card.js", "const data")
+        positions = [content.index(name) for name in names]
+        self.assertEqual(positions, sorted(positions))
+        verify.verify_preview(self.root, self.output, node=None)
+        sample.write_text("changed", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "differs from source"):
+            verify.verify_preview(self.root, self.output, node=None)
+
+    def test_missing_or_duplicate_template_slot_stops_preview_build(self):
+        for content in ("empty", "__CODE__ __CODE__"):
+            (self.root / "demo/preview.html").write_text(content, encoding="utf-8")
+            with self.subTest(content=content), self.assertRaisesRegex(ValueError, "__CODE__"):
+                build.build_preview(self.root, self.output)
 
     def test_missing_source_stops_build(self):
         (self.root / build.COMPONENT / "api.py").unlink()

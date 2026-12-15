@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark"><title>Akurr · 0.2.0 design preview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#e8edf4;background:#070a0f;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+.preview-top{width:min(1540px,96%);margin:0 auto;min-height:76px;padding:13px 0;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.preview-title{display:flex;align-items:center;gap:9px;font-size:12px;letter-spacing:.1px;font-weight:580;margin-right:auto;color:#c1cbdb}
+.preview-title strong{border:1px solid #9decc635;color:#a6e9cc;background:#152323;border-radius:6px;padding:5px 8px;letter-spacing:.85px;font-size:10px;font-weight:700}
+.preview-options,.choice{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.preview-top button,.preview-top select{color:#a7b0be;background:none;font:inherit;font-size:12px;line-height:1;font-weight:540;border:0;border-radius:8px;min-height:33px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer}
+.preview-top select,.choice,.preview-top button#offline{background:#10151e;border:1px solid #222b38;border-radius:11px;min-height:41px}
+.preview-top select{padding-inline:10px 6px}
+.preview-top button#offline[aria-pressed=true]{color:#ffcf95;background:#322618;border-color:#cf924c7a}
+.choice{padding:3px;gap:2px;flex-wrap:nowrap}
+.preview-top button[aria-pressed=true]{background:#29323d;color:white;box-shadow:0 1px 3px #0002}
+.preview-top button:hover{color:white;background:#202733}
+.preview-top :focus-visible{outline:2px solid #9decc6;outline-offset:3px}
+.preview-top svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.preview-top button#offline::before{content:"";width:6px;height:6px;border-radius:50%;background:#89dfb9}
+.preview-top button#offline[aria-pressed=true]::before{background:#ffbf7c}
+.preview-frame{max-width:1540px;width:96%;margin:0 auto;position:relative}
+.preview-note{color:#8e9db0;margin:20px auto 28px;padding:0 16px;max-width:830px;text-align:center;font-size:12px;line-height:1.6}
+.preview-frame.phone{width:min(390px,calc(100% - 24px));height:min(844px,calc(100dvh - 106px));min-height:480px;overflow:auto;scrollbar-width:none;overscroll-behavior:contain;border-radius:22px;box-shadow:0 0 0 5px #1f2530,0 30px 60px #0005;margin-top:8px}
+.phone akurr-card{--om-mobile-radius:20px}
+@media(min-width:1050px){body:has(.phone){background:radial-gradient(ellipse at 50% 30%,#17222f,#070a0f 70%) fixed}}
+@media(max-width:900px){.preview-top{gap:9px}.preview-options{gap:6px}.preview-title{width:100%}.preview-frame.phone{height:min(810px,calc(100dvh - 157px))}}
+@media(max-width:680px){
+  .preview-top{padding:10px 4px 8px;min-height:auto;gap:8px}.preview-title{font-size:11px}.preview-title strong{font-size:9px}
+  .preview-options{width:100%;justify-content:space-between}.screen-size{display:none}.preview-top button,.preview-top select{padding:0 8px;font-size:11px}
+  .preview-top select{max-width:112px}.preview-top button#offline{padding:0 8px}
+  .preview-frame{width:100%}.preview-frame.phone{height:auto;overflow:visible;margin-top:0;width:100%;box-shadow:none}
+}
+@media(max-width:360px){.preview-top button,.preview-top select{padding:0 6px}.preview-top select{max-width:86px}.preview-top button#offline{font-size:0;gap:0;min-width:28px}}
+#edit{color:#a7efce;background:#182f2b;border:1px solid #335349;min-height:41px;border-radius:11px;gap:8px;font-weight:600}
+#edit:hover{background:#21453c}
+#edit svg{width:16px;height:16px}
+#edit span{font-size:11px;font-weight:480;line-height:1.1;border-inline-start:1px solid #547367;color:#c0d7d0;padding-inline-start:10px}
+#settings{--primary-color:#a1edc8;--primary-text-color:#f5f7fb;--secondary-text-color:#a3afbf;--secondary-background-color:#1b2330;--card-background-color:#131b25;--divider-color:#2d3948;color:var(--primary-text-color);width:min(450px,100%);height:100dvh;max-height:100dvh;max-width:none;box-sizing:border-box;margin:0 0 0 auto;padding:0;border:0;border-left:1px solid var(--divider-color);background:#0e141e;box-shadow:-14px 0 100px #0006}
+#settings[open]{display:flex;flex-direction:column}
+#settings::backdrop{background:#0005}
+#settings header,#settings footer{display:flex;align-items:center;gap:12px;padding:17px 20px;flex-shrink:0}
+#settings header{justify-content:space-between;border-bottom:1px solid var(--divider-color)}
+#settings h2{margin:0;font-size:20px;letter-spacing:-.4px}
+#settings button{border:1px solid #394658;background:none;border-radius:10px;color:inherit;min-height:42px;padding:0 16px;font:inherit;cursor:pointer}
+#settings #dismiss{min-height:38px;width:38px;padding:0;font-size:22px;border:none}
+#settings button:hover{background:#ffffff0c}
+#settings button:focus-visible{outline:2px solid #9decc6}
+#settings footer{justify-content:flex-end;border-top:1px solid var(--divider-color);padding-bottom:calc(17px + env(safe-area-inset-bottom,0px))}
+#settings footer span{color:var(--secondary-text-color);font-size:12px;margin-right:auto;line-height:1.5}
+#settings #save{background:#a1edc8;color:#0a2e20;border:none;font-weight:620;padding:0 24px}
+#settings .options{overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;padding:16px}
+#saved-message{position:fixed;inset:auto 0 80px 0;z-index:18;margin:auto;border-radius:12px;background:#d1f6e2;color:#123426;width:max-content;max-width:90%;font-weight:550;padding:13px 20px;font-size:14px;box-shadow:0 6px 25px #0006}
+body:has(#settings[open]){overflow:hidden}
+@media(min-width:1050px){body:has(#settings[open]) .preview-frame:not(.phone){width:calc(96% - 450px);margin-left:max(2%,calc((100% - 1990px)/2))}}
+@media(max-width:680px){#edit span{display:none}}
+@media(max-width:380px){#settings .options{padding:10px}#settings header,#settings footer{padding:12px;gap:8px}#settings button{padding-inline:12px}#settings #save{padding-inline:16px}#settings footer span{font-size:11px}}
+</style></head>
+<body>
+<header class="preview-top">
+  <div class="preview-title"><strong>DEMO</strong> Akurr 0.2.0 <span aria-hidden="true">·</span> Sample data</div>
+  <div class="preview-options">
+    <button id="edit" aria-label="Edit card" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>Edit card <span id="current-layout">Cinema</span></button>
+    <div class="choice screen-size" role="group" aria-label="Card size">
+      <button id="desktop" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10"/></svg>Desktop</button>
+      <button id="phone" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/></svg>Phone</button>
+    </div>
+    <select id="role" aria-label="Demo account"><option value="admin">Admin</option><option value="requester">Household</option><option value="viewer">View only</option></select>
+    <button id="offline" title="Simulate a Seerr outage" aria-label="Simulate a Seerr outage" aria-pressed="false">Online</button>
+  </div>
+</header>
+<div id="frame" class="preview-frame"><akurr-card id="card"></akurr-card></div>
+<p class="preview-note">Choose <b>Edit card → Overview</b> to switch layouts. This demo uses sample media and a simulated TV.</p>
+<dialog id="settings" aria-labelledby="edit-title">
+  <header><h2 id="edit-title">Edit card</h2><button id="dismiss" aria-label="Close without saving">×</button></header>
+  <div class="options"><akurr-editor id="card-editor"></akurr-editor></div>
+  <footer><span>Applies to this demo only</span><button id="cancel">Cancel</button><button id="save">Save</button></footer>
+</dialog>
+<div id="saved-message" hidden role="status"></div>
+<noscript>Open this HTML file in a browser with JavaScript enabled to try Akurr.</noscript>
+<script type="module">
+__CODE__
+const previewById=id=>document.getElementById(id);
+const demo=createDemoHass({preview:true}), card=previewById("card");
+const config={...AkurrCard.getStubConfig(),
+  jellyfin_device_id:"demo-tv", jellyfin_resume_profile:demoJellyfinProfile.id, webos_tv_entity:"media_player.demo_tv"};
+const coverMap=new Map([...movies,...shows].map(item=>[item.poster,demoCoverArt(item.title)]));
+coverMap.set(image("9FKQ7sHImdWSjaBne8Rn1O8jASq.jpg"),demoCoverArt("Home Alone 3"));
+// Only this standalone file provides illustration overrides. Installed cards use
+// the signed Jellyfin artwork or a validated service URL.
+const originalUrl = safeUrl;
+safeUrl = value => coverMap.get(value) || originalUrl(value);
+card._featureImage = row => scenicArt(row.series || row.title) || featureImage(row);
+
+const settings = previewById("settings");
+const previewEditor = previewById("card-editor");
+const previewKey = "akurr:0.2.0:demo:overview";
+const overviewOnly = new CSSStyleSheet();
+overviewOnly.replaceSync(':host > .settings-section:not([data-settings-section="overview"]), :host > p {display:none} .layout-picker {margin-top:16px}');
+previewEditor.shadowRoot.adoptedStyleSheets = [overviewOnly];
+function previewChoices(source) {
+  const clean = {card_layout: isCinemaLayout(source) ? "cinema" : "classic"};
+  for (const key of ["show_overview", "show_popular"]) {
+    if (typeof source[key] === "boolean") clean[key] = source[key];
+  }
+  if (source.overview_sections) clean.overview_sections = Object.fromEntries(
+    Object.keys(overviewSections({})).filter(key=>typeof source.overview_sections[key]==="boolean")
+      .map(key=>[key, source.overview_sections[key]]));
+  return clean;
+}
+function readChoices() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(previewKey));
+    if (saved && ["classic","cinema"].includes(saved.card_layout)) return previewChoices(saved);
+  } catch { /* Local HTML files may not have persistent browser storage. */ }
+  return {};
+}
+let savedConfig = {...config, ...readChoices()}, draft, savedPage, savedScroll, messageTimer;
+function applyPreview(next) {
+  previewById("current-layout").textContent=isCinemaLayout(next) ? "Cinema" : "Classic";
+  card.setConfig(next);
+}
+applyPreview(savedConfig);
+card.hass=demo;
+previewById("edit").onclick=()=>{
+  previewById("saved-message").hidden=true;
+  draft=savedConfig;
+  savedPage=card._page;
+  savedScroll=previewById("frame").scrollTop;
+  previewEditor._openSections = new Set(["overview"]);
+  previewEditor.shadowRoot.querySelector('[data-settings-section="overview"]')?.setAttribute("open","");
+  previewEditor.setConfig(draft);
+  settings.showModal();
+  settings.querySelector(".options").scrollTop=0;
+  previewEditor.shadowRoot.querySelector('[data-key="card_layout"]:checked')?.focus({preventScroll:true});
+};
+previewEditor.addEventListener("config-changed", event=>{
+  if(!settings.open)return;
+  draft=event.detail.config;
+  applyPreview(draft);
+});
+settings.addEventListener("close",()=>{
+  if(settings.returnValue==="save"){
+    savedConfig=draft;
+    let message=previewById("current-layout").textContent+" saved for this demo";
+    try { localStorage.setItem(previewKey, JSON.stringify(previewChoices(savedConfig))); }
+    catch { message+=" until you close it"; }
+    const confirmation=previewById("saved-message");
+    confirmation.textContent=message;
+    confirmation.hidden=false;
+    clearTimeout(messageTimer);
+    messageTimer=setTimeout(()=>{confirmation.hidden=true},2500);
+  }else{
+    card._page=savedPage;
+    applyPreview(savedConfig);
+    previewById("frame").scrollTop=savedScroll;
+  }
+  settings.returnValue="";
+});
+for(const id of ["cancel","dismiss"])previewById(id).onclick=()=>settings.close("cancel");
+previewById("save").onclick=()=>settings.close("save");
+for(const name of ["desktop","phone"])previewById(name).onclick=()=>{
+  previewById("frame").classList.toggle("phone",name==="phone");
+  previewById("frame").scrollTop=0;
+  for(const other of ["desktop","phone"])previewById(other).setAttribute("aria-pressed",String(other===name));
+};
+previewById("role").onchange=event=>{
+  demo.setRole(event.target.value);
+  card._page="overview";card._connect();
+  previewById("frame").scrollTop=0;
+};
+previewById("offline").onclick=event=>{
+  demo.toggleOffline();
+  const off=event.currentTarget.getAttribute("aria-pressed")!=="true";
+  event.currentTarget.setAttribute("aria-pressed",String(off));
+  event.currentTarget.textContent=off?"Seerr offline":"Online";
+  event.currentTarget.title=off?"Reconnect Seerr":"Simulate a Seerr outage";
+  event.currentTarget.setAttribute("aria-label",event.currentTarget.title);
+};
+card.shadowRoot.addEventListener("click",event=>{
+  const button=event.target.closest("[data-action]");
+  if (["nav","home-requests","overview-activity","discover-type"].includes(button?.dataset.action)) {
+    previewById("frame").scrollTop=0;
+    if (previewById("frame").getBoundingClientRect().top<0)previewById("frame").scrollIntoView();
+  }
+});
+</script></body></html>

@@ -1,20 +1,22 @@
-import {resetConnectionState, searchMedia, requestRefreshInterval, lastUpdateText} from "./card-state.js?v=0.1.75";
-import {overviewEnabled, overviewSections} from "./overview-options.js?v=0.1.75";
-import {renderOverview, scrollOverviewShelf} from "./overview-view.js?v=0.1.75";
-import {styles} from "./styles.js?v=0.1.75";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.75";
-import {PAGES,esc,bytes,age,mediaStatus,percent,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.75";
-import {releaseFeed, releaseSettings, releaseQuery, feedKey} from "./release-options.js?v=0.1.75";
-import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.75";
-import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.75";
-import {updateLiveView} from "./live-view.js?v=0.1.75";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.75";
-import {canSaveTitle, groupEpisodeFiles, hasReleaseWarning, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.75";
-import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.75";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.75";
-import {PLAYBACK_PERIODS} from "./playback-stats.js?v=0.1.75";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.75";
-import "./editor.js?v=0.1.75";
+import {resetConnectionState, searchMedia, requestRefreshInterval, lastUpdateText} from "./card-state.js?v=0.2.0-beta.1";
+import {newHomeLibrary, loadHomeLibrary} from "./home-library.js?v=0.2.0-beta.1";
+import {cinemaAction, cinemaHeading, cinemaSidebar, connectCinemaGestures, featureImage, renderFeatured, renderLatest} from "./cinema.js?v=0.2.0-beta.1";
+import {isCinemaLayout, overviewEnabled, overviewSections} from "./overview-options.js?v=0.2.0-beta.1";
+import {renderOverview, scrollOverviewShelf} from "./overview-view.js?v=0.2.0-beta.1";
+import {styles} from "./styles.js?v=0.2.0-beta.1";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.2.0-beta.1";
+import {PAGES,esc,bytes,age,mediaStatus,percent,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.2.0-beta.1";
+import {releaseFeed, releaseSettings, releaseQuery, feedKey} from "./release-options.js?v=0.2.0-beta.1";
+import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.2.0-beta.1";
+import {renderTransfer, transferTitle} from "./downloads.js?v=0.2.0-beta.1";
+import {updateLiveView} from "./live-view.js?v=0.2.0-beta.1";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.2.0-beta.1";
+import {canSaveTitle, groupEpisodeFiles, hasReleaseWarning, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.2.0-beta.1";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.2.0-beta.1";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.2.0-beta.1";
+import {PLAYBACK_PERIODS} from "./playback-stats.js?v=0.2.0-beta.1";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.2.0-beta.1";
+import "./editor.js?v=0.2.0-beta.1";
 
 const TITLES={qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Browse the latest movies and shows from your selected indexers.",jellystat:"Live streams, watch history and statistics."};
@@ -67,7 +69,7 @@ function queueSeeders(row) {
 
 export class AkurrCard extends HTMLElement {
   static getConfigElement(){return document.createElement("akurr-editor");}
-  static getStubConfig(){return {title:"Akurr",default_page:"overview",show_popular:true,show_service_status:true};}
+  static getStubConfig(){return {title:"Akurr",card_layout:"cinema",default_page:"overview",show_popular:true,show_service_status:true};}
   constructor(){
     super();this.attachShadow({mode:"open"});
     this._page="overview";this._data=null;this._libraries={};this._loadingLibraries=new Map();this._libraryErrors={};
@@ -77,6 +79,8 @@ export class AkurrCard extends HTMLElement {
     this._selectedManagerCategories = {};
     this._libraryRootFolders = {};
     this._libraryRefreshAt = {};
+    this._homeLibrary = newHomeLibrary();
+    this._featuredIndex = 0;
     this._jellyfinView = "movie";
     this._jellyfinLibraries = {movie: newJellyfinLibrary(), tv: newJellyfinLibrary("tv")};
     this._jellyfinResume = {};
@@ -98,10 +102,12 @@ export class AkurrCard extends HTMLElement {
     this._tvPlaybackRefresh = null;
     this._dialog = null;
     this._onPlaybackVisibility = () => this._render({live: true});
+    connectCinemaGestures(this);
     this.shadowRoot.addEventListener("click",e=>this._click(e));
     this.shadowRoot.addEventListener("input",e=>this._input(e));
     this.shadowRoot.addEventListener("change",e=>this._change(e));
     this.shadowRoot.addEventListener("keydown", event => {
+      if(event.key==="Escape")this.shadowRoot.querySelector(".cine-more[open]")?.removeAttribute("open");
       if (event.key === "Escape" && this._currentTvPlayback()?.powerPrompt) {
         event.preventDefault();
         event.stopPropagation();
@@ -139,6 +145,13 @@ export class AkurrCard extends HTMLElement {
       if (this._requests?.personal) this._requests = null;
     }
     this._overviewSections = overviewSections(this._config);
+    if (isCinemaLayout(old) !== isCinemaLayout(this._config) ||
+        old?.jellyfin_resume_profile !== config.jellyfin_resume_profile ||
+        old?.overview_sections?.recently_added !== config.overview_sections?.recently_added ||
+        JSON.stringify(old?.tab_visibility?.jellyfin) !== JSON.stringify(config.tab_visibility?.jellyfin)) {
+      this._homeLibrary = newHomeLibrary();
+      this._featuredIndex = 0;
+    }
     if (!old || old.default_page !== this._config.default_page ||
         (this._config.default_page === "overview" && overviewEnabled(old) !== overviewEnabled(this._config))) {
       this._page = this._config.default_page;
@@ -188,6 +201,8 @@ export class AkurrCard extends HTMLElement {
   getCardSize(){return 12;}
   getGridOptions(){return {columns:"full",rows:"auto",min_columns:6,min_rows:6};}
   _resetJellyfin() {
+    this._homeLibrary = newHomeLibrary();
+    this._featuredIndex = 0;
     this._playbackStats = null;
     this._stopTvPlaybackRefresh();
     this._stopPlaybackRefresh();
@@ -229,12 +244,14 @@ export class AkurrCard extends HTMLElement {
         const renderOptions = {live: Boolean(this._data)};
         const couldRequest = this._canRequest();
         const oldTV = this._data?.assigned_tv || {};
+        const hadLibrary = Boolean(this._service("jellyfin"));
         const wasAdmin = this._manage();
         this._data = data;
         // The configured services are now known, including any per-account restrictions.
         if (!renderOptions.live && !this._canSeeTab(this._config.default_page)) this._page = this._config.default_page;
         const newTV = data.assigned_tv || {};
-        if (renderOptions.live && (wasAdmin !== this._manage() || oldTV.jellyfin_device_id !== newTV.jellyfin_device_id ||
+        if (renderOptions.live && (hadLibrary !== Boolean(this._service("jellyfin")) ||
+            wasAdmin !== this._manage() || oldTV.jellyfin_device_id !== newTV.jellyfin_device_id ||
             oldTV.jellyfin_resume_profile !== newTV.jellyfin_resume_profile || oldTV.tv_volume_entity !== newTV.tv_volume_entity ||
             oldTV.tv_power_entity !== newTV.tv_power_entity)) {
           this._requests = null;
@@ -327,16 +344,17 @@ export class AkurrCard extends HTMLElement {
     const services = pages.filter(item => this._service(item.id));
     const total = services.length;
     const connected = services.filter(item => this._service(item.id).connected).length;
-    const layout = page ? `<div class="shell"><aside class="sidebar">
+    const side = page && isCinemaLayout(this._config) ? cinemaSidebar(this,pages,page,connected,total) : page ? `<aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.75</span></div></div>
-      </aside><main class="main" data-page-view="${esc(page.id)}">
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.2.0-beta.1</span></div></div>
+      </aside>` : "";
+    const layout = page ? `<div class="shell">${side}<main class="main" data-page-view="${esc(page.id)}">
       ${this._pageHeader(page, canSearch, connected, total)}
       ${this._data?this._renderPage(pages):this._setup()}
       ${total&&this._config.show_service_status?`<div class="service-strip">${services.map(p=>`<span title="${esc(this._service(p.id).error||"Connected")}"><i class="dot ${this._service(p.id).connected?"online":"offline"}"></i>${esc(p.label)}${this._service(p.id).connected?"":" · offline"}</span>`).join("")}</div>`:""}
       </main></div>` : `<div class="setup">${empty("No Akurr tabs are visible for this account", "", "grid")}</div>`;
-    const markup=`<style>${styles}</style><ha-card class="${this._config.compact?"compact":""}">${layout}</ha-card>${page&&this._dialog?this._renderDialog():""}${page&&this._toast?`<div role="status" class="toast ${this._toast.error?"error":""}">${esc(this._toast.text)}</div>`:""}`;
+    const markup=`<style>${styles}</style><ha-card class="${this._config.compact?"compact":""}${isCinemaLayout(this._config)?" cinema":""}">${layout}</ha-card>${page&&this._dialog?this._renderDialog():""}${page&&this._toast?`<div role="status" class="toast ${this._toast.error?"error":""}">${esc(this._toast.text)}</div>`:""}`;
     // Removing a focused input can close the on-screen keyboard.
     // Keep an expanded release in place through manual refreshes and library reloads, too.
     const readingRelease = this._managerTabs[this._page] === "activity" && this.shadowRoot.querySelector(".activity-release[open]");
@@ -368,6 +386,11 @@ export class AkurrCard extends HTMLElement {
     this._syncTvPlaybackRefresh();
     this._ensureJellyfinLibrary();
     this._loadJellyfinResume();
+    if(this._homeLibraryEnabled()) loadHomeLibrary(this);
+  }
+  _featureImage(row) { return featureImage(row); }
+  _homeLibraryEnabled() {
+    return isCinemaLayout(this._config) && this._showOverviewSection("recently_added", "jellyfin");
   }
   _pageHeader(page, canSearch, connected, total) {
     const searchLabel = this._canSeeTab("seerr") ? "Search movies & TV" :
@@ -378,6 +401,7 @@ export class AkurrCard extends HTMLElement {
           title="Refresh requests" aria-label="Refresh requests" ${this._requests.loading ? "disabled" : ""}>${icon("refresh", this._requests.loading ? "spin" : "")}</button>` :
           this._manage() ?`<button class="icon-button" data-action="refresh" title="Refresh all services" aria-label="Refresh all services" ${this._pending.has("refresh")?"disabled":""}>${icon("refresh",this._pending.has("refresh")?"spin":"")}</button>`:""}</div>`;
     if (page.id === "overview") {
+      if(isCinemaLayout(this._config))return cinemaHeading(this,search);
       return `<header class="overview-header">
         <div class="overview-title">${icon("grid")}
           <div><span>${esc(this._config.title)}</span><h1>Overview</h1></div>
@@ -883,6 +907,7 @@ export class AkurrCard extends HTMLElement {
         filters: this._feedFilters, saved: this._config.releases};
     }
     return renderOverview({
+      cinema: isCinemaLayout(this._config) ? renderFeatured(this) + renderLatest(this) : null,
       services, sections: this._overviewSections, admin: this._manage(), feed,
       resume: this._overviewSections.continue_watching && this._canContinueWatching() ? this._jellyfinResume : null,
       playbackPosters: this._playbackPosters,
@@ -2326,6 +2351,7 @@ export class AkurrCard extends HTMLElement {
         if (this._page === "seerr" && this._explore) await this._loadExplore(true);
         if (this._playbackStats) await this._openPlaybackStats();
         await this._loadJellyfinResume(true);
+        if(this._homeLibraryEnabled()) await loadHomeLibrary(this,true);
       }
     }
     catch(e){
@@ -2342,6 +2368,7 @@ export class AkurrCard extends HTMLElement {
   _click(event){
     const el=event.target.closest?.("[data-action]");if(!el||el.disabled)return;
     const a=el.dataset.action;
+    if(a?.startsWith("home-"))return cinemaAction(this,el,a);
     if (a === "nav") {
       if (el.dataset.page === "seerr" && this._page === "seerr" && this._explore) this._closeExplore();
       else this._nav(el.dataset.page);

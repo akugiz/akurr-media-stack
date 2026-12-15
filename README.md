@@ -4,6 +4,8 @@
 
 Everyone at home can use the same card with their own Jellyfin profile and TV.
 
+Choose **Cinema** or **Classic** for each card under [**Edit card → Overview → Card layout**](docs/SETTINGS.md#change-the-card). Existing cards keep Classic when you update.
+
 [🚀 Get started](#install-with-hacs) · [📺 Play on TV](#jellyfin-library-and-play-on-tv) · [👥 Share the card](#permissions) · [🛟 Get help](#troubleshooting)
 
 <a id="what-would-you-like-to-do"></a>

@@ -8,6 +8,10 @@ Open **qBittorrent** for the transfer, **Radarr** for the movie or **Sonarr** fo
 
 🏠 **Overview** is called **Home** on a phone. To change it, open **Edit dashboard → Edit card → Overview**.
 
+Choose **Cinema** or **Classic** under **Card layout**. Cinema highlights Continue Watching when a profile is linked, or popular movies when available. Swipe the featured title or use its arrows. Choose **Resume** to play on your assigned TV. Under **Recently added**, switch between Jellyfin movies and TV shows without changing your Library filters. Use **My requests** to check your own requests. On phones, **More** opens the remaining tabs.
+
+Classic keeps the original navigation and Continue Watching shelf. Cards you already use keep Classic until you choose Cinema.
+
 1. Turn **Show Overview tab** on or off. Turning it off keeps your choices. If it was your starting page, Akurr opens the first available tab. You can pick a different one in **General**.
 2. Tap **Clear all**, then tick the sections you want. Or use **Select all** or **Reset to defaults**.
 3. Save the card and the dashboard. The layout applies to this card. Each person still needs access to the matching tab and service.

@@ -1,5 +1,6 @@
-import {overviewStyles} from "./overview-styles.js?v=0.1.75";
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.75";
+import {cinemaStyles} from "./cinema-styles.js?v=0.2.0-beta.1";
+import {overviewStyles} from "./overview-styles.js?v=0.2.0-beta.1";
+import {cardAppearanceStyles} from "./appearance.js?v=0.2.0-beta.1";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}
@@ -822,4 +823,6 @@ summary.tv-status::-webkit-details-marker{display:none}
 }
 
 ${overviewStyles}
+${cinemaStyles}
+.cine-head h1{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 `;

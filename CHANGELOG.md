@@ -1,5 +1,11 @@
 # Changes
 
+## 0.2.0-beta.1 (preview)
+
+- Choose **Cinema** or **Classic** in **Edit card → Overview → Card layout**. Existing cards keep Classic. Cards added through the visual picker start in Cinema.
+- Cinema adds a large Continue Watching section, Recently added movies and shows, a My requests shortcut and a shorter phone menu.
+- Compare both layouts in the standalone preview with sample data.
+
 ## 0.1.75
 
 - An invalid queue, history or torrent response now affects only that service. Offline services show when they last updated. Overview distinguishes missing data from an empty queue.

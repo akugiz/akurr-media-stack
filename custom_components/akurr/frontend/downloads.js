@@ -1,4 +1,4 @@
-import {bytes, esc, eta, feedMediaTitle, icon, percent, poster} from "./helpers.js?v=0.1.75";
+import {bytes, esc, eta, feedMediaTitle, icon, percent, poster} from "./helpers.js?v=0.2.0-beta.1";
 
 const TRANSFER_STATES = {
   stalledDL: "Stalled", stalledUP: "Seeding", forcedDL: "Downloading", forcedUP: "Seeding",
