@@ -2337,6 +2337,198 @@ test("Torrent.ai layout keeps Open in Seerr, Copy title and the picker usable at
   } finally { card.disconnectedCallback(); }
 });
 
+test("Overview editor keeps a custom layout across switches, presets and visibility rules", async () => {
+  const editor = AkurrCard.getConfigElement();
+  const scope = {mode: "users", users: ["admin"]};
+  editor.setConfig({show_popular: false, tab_visibility: {overview: scope}});
+  editor.hass = createDemoHass();
+  await editor._load();
+  let saved;
+  editor.dispatchEvent = event => { saved = event.detail.config; };
+  const preset = overviewPreset => editor._editOverview({dataset: {overviewPreset}});
+  const toggle = checked => editor._change({target: {dataset: {key: "show_overview"}, checked, type: "checkbox"}});
+  const section = overviewSection => editor._change({target: {dataset: {overviewSection}, checked: true, type: "checkbox"}});
+  const card = await connectedCard();
+  const body = () => card.shadowRoot.innerHTML.split("</style>").pop();
+  try {
+    assert.match(editor.shadowRoot.innerHTML, /data-settings-section="overview"/);
+    assert.equal(editor.shadowRoot.innerHTML.match(/data-overview-section=/g).length, 12);
+    card.setConfig(editor._config);
+    assert.doesNotMatch(body(), /Popular movies|Popular TV shows|Fresh releases|Now playing/);
+    preset("none");
+    card.setConfig(saved);
+    assert.match(body(), /Nothing to show yet/);
+    assert.doesNotMatch(body(), /Download speed|Media queue|Recent activity|Downloading now/);
+    section("popular_tv");
+    section("free_space");
+    toggle(false);
+    assert.equal(saved.show_overview, false);
+    assert.deepEqual(saved.tab_visibility.overview, scope);
+    assert.match(editor.shadowRoot.innerHTML, /First available tab/);
+    card.setConfig(saved);
+    assert.equal(card._page, "qbittorrent");
+    assert.doesNotMatch(body(), /data-page="overview"/);
+    card._nav("overview");
+    assert.equal(card._page, "qbittorrent");
+    toggle(true);
+    card.setConfig(saved);
+    assert.equal(card._page, "overview");
+    assert.match(body(), /Popular TV shows/);
+    assert.match(body(), /Free space/);
+    assert.doesNotMatch(body(), /Popular movies|Download speed|Media queue|Recent activity/);
+    preset("all");
+    card.setConfig(saved);
+    assert.match(body(), /Now playing/);
+    assert.match(body(), /Fresh releases/);
+    assert.match(body(), /Popular movies/);
+    preset("reset");
+    assert.equal(saved.overview_sections, undefined);
+    assert.equal(saved.show_popular, true);
+    assert.deepEqual(saved.tab_visibility.overview, scope);
+    card.setConfig(saved);
+    assert.doesNotMatch(body(), /Now playing|Fresh releases|Popular TV shows/);
+    card._hass.setRole("requester");
+    assert.doesNotMatch(body(), /data-page="overview"/);
+    editor.setConfig({tab_visibility: {overview: {...scope, mode: "hidden"}}});
+    toggle(true);
+    assert.deepEqual(saved.tab_visibility.overview, scope);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Overview falls back to an available tab on initial connection, including a hidden default", async () => {
+  const card = new AkurrCard();
+  const hass = createDemoHass();
+  const subscribe = hass.connection.subscribeMessage;
+  hass.connection.subscribeMessage = (notify, request) => subscribe(data => {
+    delete data.services.qbittorrent;
+    notify(data);
+  }, request);
+  const config = {show_overview: false, tab_visibility: {radarr: {mode: "hidden"}}};
+  card.setConfig(config);
+  card.hass = hass;
+  try {
+    await card._connect();
+    assert.equal(card._page, "sonarr");
+    card.setConfig({...config, default_page: "seerr"});
+    assert.equal(card._page, "seerr");
+    card.setConfig({...config, default_page: "radarr"});
+    assert.equal(card._page, "sonarr");
+    card.setConfig({show_overview: false, tab_visibility: Object.fromEntries(PAGES.slice(1).map(p => [p.id, {mode: "hidden"}]))});
+    assert.match(card.shadowRoot.innerHTML, /No Akurr tabs are visible/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Overview previews respect personal access, on-demand requests and disabled sections", async () => {
+  const card = await connectedCard();
+  const profile = "c".repeat(32);
+  const data = card._serviceData("prowlarr");
+  card._service("prowlarr").data = {on_demand: true};
+  const calls = [];
+  const send = card._hass.callWS;
+  card._hass.callWS = async msg => {
+    calls.push(msg);
+    if (msg.kind === "release_feed") return data;
+    if (msg.kind === "jellyfin_resume") return [{title: "Personal film", id: "1", progress: 35, played_seconds: 300}];
+    return send(msg);
+  };
+  const body = () => card.shadowRoot.innerHTML.split("</style>").pop();
+  const enabled = {jellyfin_resume_profile: profile, overview_sections: {
+    popular_tv: true, now_playing: true, releases: true, movie_activity: false,
+  }};
+  try {
+    card.setConfig({jellyfin_resume_profile: profile, overview_sections: {continue_watching: false}});
+    await card._loadFeed();
+    assert.deepEqual(calls, []);
+    card.setConfig(enabled);
+    await card._loadFeed();
+    assert.match(body(), /Personal film/);
+    assert.match(body(), /aria-valuenow="35"/);
+    assert.match(body(), /class="overview-stream"/);
+    assert.match(body(), /data-live-key="release-/);
+    assert.match(body(), /<span class="tag">SONARR<\/span>/);
+    assert.doesNotMatch(body(), /data-live-key="radarr-/);
+    assert.equal(calls.find(msg => msg.kind === "jellyfin_resume").jellyfin_profile, profile);
+    await card._loadFeed();
+    assert.equal(calls.filter(msg => msg.kind === "release_feed").length, 1);
+    const restricted = {tab_visibility: Object.fromEntries(["jellyfin", "jellystat", "prowlarr", "seerr", "qbittorrent"]
+      .map(id => [id, {mode: "admins"}]))};
+    card.setConfig({...enabled, ...restricted});
+    card._hass.setRole("requester");
+    await card._loadFeed(true);
+    assert.doesNotMatch(body(), /Personal film|Continue Watching|Now playing|Fresh releases|Popular TV shows|Free space/);
+    assert.equal(calls.filter(msg => msg.kind === "release_feed").length, 1);
+    card._hass.setRole("admin");
+    card.setConfig({jellyfin_resume_profile: profile, overview_sections: {continue_watching: false}});
+    assert.doesNotMatch(body(), /Personal film/);
+    card._nav("jellyfin");
+    await card._loadJellyfinResume(true);
+    assert.match(body(), /Personal film/);
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Overview activity opens the right manager, labels events and collapses idle services", async () => {
+  const card = await connectedCard();
+  try {
+    card._serviceData("qbittorrent").torrents = [];
+    card._serviceData("jellystat").sessions = [];
+    card._serviceData("radarr").history.rows[0].state = "movieFileDeleted";
+    card.setConfig({overview_sections: {now_playing: true, tv_activity: false}});
+    const html = card.shadowRoot.innerHTML;
+    assert.match(html, /All caught up/);
+    assert.match(html, /No active streams/);
+    assert.match(html, /File removed/);
+    assert.doesNotMatch(html, /movieFileDeleted|data-live-key="overview-downloads"|data-live-key="overview-streams"/);
+    card._managerTabs.radarr = "library";
+    card._click({target: {closest: () => ({dataset: {action: "overview-activity", page: "radarr"}})}});
+    assert.equal(card._page, "radarr");
+    assert.equal(card._managerTabs.radarr, "activity");
+  } finally { card.disconnectedCallback(); }
+});
+
+test("Overview shelves, panels and settings fit phone and desktop widths", async t => {
+  const {existsSync} = await import("node:fs");
+  const chrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"].find(path => existsSync(path));
+  if (!chrome) return t.skip("Chrome is unavailable");
+  const card = await connectedCard();
+  try {
+    const config = {title: "A long household dashboard title", jellyfin_resume_profile: "c".repeat(32),
+      overview_sections: {now_playing: true, releases: true, popular_tv: true}};
+    card.setConfig(config);
+    card._jellyfinResume.items = Array.from({length: 6}, (_, i) =>
+      ({id: String(i), title: "Long title ".repeat(9), progress: 92, played_seconds: 6500}));
+    card._render();
+    const editor = AkurrCard.getConfigElement();
+    editor._openSections.add("overview");
+    editor.setConfig(config);
+    const markup = card.shadowRoot.innerHTML.replace(/ src="[^"]*"/g, "");
+    const page = `<!doctype html><meta charset="utf-8"><div id="host"></div><script>
+      const host = document.getElementById("host"), root = host.attachShadow({mode:"open"});
+      const failures = [];
+      function fit(width, selector) {
+        host.style.width = width + "px";
+        for (const el of root.querySelectorAll(selector)) {
+          if (el.scrollWidth > el.clientWidth + 1) failures.push([width, el.className]);
+        }
+      }
+      root.innerHTML = ${JSON.stringify(markup)};
+      const rail = root.querySelector('[data-scroll="continue-watching"]');
+      const items = width => {
+        fit(width, ".main,.overview-header,.overview,.overview-rail>*,.overview-metric,.overview-stats,.overview-heading,.overview-panel,.overview-resume-info,.overview-stream,.overview-list,.overview-event,.transfer-row,.activity-row");
+        return Math.round(rail.clientWidth / (rail.children[1].offsetLeft - rail.children[0].offsetLeft));
+      };
+      for (const width of [280,320,390,480,740,761,800,1024,1440,1900]) items(width);
+      if (items(390) !== 1 || items(1440) !== 3) failures.push("shelf size");
+      if (root.querySelector(".overview-arrows").offsetWidth === 0) failures.push("no controls");
+      rail.replaceChildren(rail.firstElementChild);
+      if (root.querySelector(".overview-arrows").offsetWidth) failures.push("extra controls");
+      root.innerHTML = ${JSON.stringify(editor.shadowRoot.innerHTML)};
+      for (const width of [280,320,390,470]) fit(width, '[data-settings-section="overview"],.overview-presets,.overview-choices,.overview-switch');
+      document.body.textContent = JSON.stringify(failures);
+    </script>`;
+    assert.match(renderInChrome(chrome, page), /<body>\[\]<\/body>/);
+  } finally { card.disconnectedCallback(); }
+});
+
 test("tab visibility applies to signed-in users, navigation and Overview shortcuts", async () => {
   const card = await connectedCard();
   try {

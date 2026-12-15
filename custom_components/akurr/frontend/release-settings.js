@@ -1,5 +1,5 @@
-import {esc, icon} from "./helpers.js?v=0.1.73";
-import {configuredSources, releaseTabs, sourceSettings} from "./release-options.js?v=0.1.73";
+import {esc, icon} from "./helpers.js?v=0.1.74";
+import {configuredSources, releaseTabs, sourceSettings} from "./release-options.js?v=0.1.74";
 
 export const releaseEditorStyles = `
   .release-editor {padding: 15px 0 16px; font-size:.875rem; line-height:1.45}

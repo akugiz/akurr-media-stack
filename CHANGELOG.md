@@ -1,5 +1,11 @@
 # Changes
 
+## 0.1.74
+
+- 🏠 Open **Edit card → Overview** to show or hide the **Overview** tab (**Home** on a phone). Your choices stay saved when the tab is off.
+- ☑️ Pick from 12 sections. You can now include **Now playing**, **Fresh releases** and **Popular TV shows**. Each person sees only the services they can access.
+- 🎬 Resume a movie or episode from the first row. See speeds and storage together, then tap a recent event to open Radarr or Sonarr. An empty download list takes up one line.
+
 ## 0.1.73
 
 - ✨ **Torrent.ai** is now **Releases**. Your existing indexer stays selected. Open **Edit card → Releases → Add indexer** to choose more sources from Prowlarr.

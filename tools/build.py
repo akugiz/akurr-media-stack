@@ -11,8 +11,8 @@ OUTPUT.mkdir(exist_ok=True)
 
 
 def build_preview():
-    files = [FRONTEND / "helpers.js", FRONTEND / "appearance.js", FRONTEND / "styles.js", FRONTEND / "live-view.js", FRONTEND / "downloads.js", FRONTEND / "library-dialogs.js", FRONTEND / "library-filters.js", FRONTEND / "playback-stats.js", FRONTEND / "playback-view.js", FRONTEND / "jellyfin-library.js", FRONTEND / "rating-providers.js", FRONTEND / "request-progress.js", FRONTEND / "discover-view.js",
-             FRONTEND / "release-options.js", FRONTEND / "release-settings.js", FRONTEND / "feed-view.js", FRONTEND / "editor.js", FRONTEND / "akurr-card.js", ROOT / "demo" / "demo-data.js"]
+    files = [FRONTEND / "helpers.js", FRONTEND / "appearance.js", FRONTEND / "overview-styles.js", FRONTEND / "styles.js", FRONTEND / "live-view.js", FRONTEND / "downloads.js", FRONTEND / "library-dialogs.js", FRONTEND / "library-filters.js", FRONTEND / "playback-stats.js", FRONTEND / "playback-view.js", FRONTEND / "jellyfin-library.js", FRONTEND / "rating-providers.js", FRONTEND / "request-progress.js", FRONTEND / "discover-view.js",
+             FRONTEND / "release-options.js", FRONTEND / "release-settings.js", FRONTEND / "feed-view.js", FRONTEND / "overview-options.js", FRONTEND / "overview-view.js", FRONTEND / "editor.js", FRONTEND / "akurr-card.js", ROOT / "demo" / "demo-data.js"]
     code = "\n".join(re.sub(r"^import .*?;\s*$", "", p.read_text(encoding="utf-8"), flags=re.M).replace("export ", "") for p in files)
     html = '''<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -45,7 +45,7 @@ window.akurrPreview={card,demo};
 
 
 def build_zip():
-    target = OUTPUT / "akurr-v0.1.73.zip"
+    target = OUTPUT / "akurr-v0.1.74.zip"
     with ZipFile(target, "w", ZIP_DEFLATED) as archive:
         for path in sorted(ROOT.rglob("*")):
             if not path.is_file() or any(p in ("__pycache__", ".git", "node_modules", ".venv") for p in path.relative_to(ROOT).parts):

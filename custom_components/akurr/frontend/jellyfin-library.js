@@ -1,6 +1,6 @@
-import {bytes, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.73";
-import {renderTitleCast, renderTitleFacts, renderTitleRatings, renderTitleTrailer} from "./discover-view.js?v=0.1.73";
-import {playbackBitrate} from "./playback-view.js?v=0.1.73";
+import {bytes, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, percent, poster} from "./helpers.js?v=0.1.74";
+import {renderTitleCast, renderTitleFacts, renderTitleRatings, renderTitleTrailer} from "./discover-view.js?v=0.1.74";
+import {playbackBitrate} from "./playback-view.js?v=0.1.74";
 
 const JELLYFIN_SORT_OPTIONS = [
   ["title", "Title A–Z"], ["year", "Newest release"], ["rating", "Highest rated"],
@@ -16,7 +16,7 @@ export function jellyfinShortcuts(saved, libraries = []) {
     (category.library_id || category.genre_id));
 }
 
-function jellyfinPoster(row) {
+export function jellyfinPoster(row) {
   if (!JELLYFIN_POSTER_PATH.test(row.poster || "")) return poster(row);
   return `<div class="poster">${icon("film")}<img src="${esc(row.poster)}" alt="${esc(row.title)} poster" loading="lazy" referrerpolicy="no-referrer"></div>`;
 }
@@ -83,7 +83,7 @@ export function renderJellyfinLibrary(state, savedCategories, clearButton, {nowP
     </button>`).join("")}</div>${pager}`;
 }
 
-function episodeNumber(episode) {
+export function episodeNumber(episode) {
   return [
     episode.season_number == null ? "" : `S${String(episode.season_number).padStart(2, "0")}`,
     episode.episode_number == null ? "" : `E${String(episode.episode_number).padStart(2, "0")}`,

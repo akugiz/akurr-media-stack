@@ -18,8 +18,9 @@ If you have two media servers, you can add another Akurr integration entry. Give
 Open the dashboard editor, find Akurr and select **Edit**. Save the card after making changes.
 
 - **General** — Change the title, connection or starting page. For a dashboard mainly used to watch films, try **Jellyfin** as the starting page.
+- **Overview** — Turn **Show Overview tab** on or off. Pick [what you want to see](DOWNLOADS.md#overview) on this card.
 - **Appearance** — Choose **Home Assistant theme** to match your dashboard or **Akurr colours** to pick your own. Use a colour picker or a six-digit colour such as `#b2edc6`. Reset one colour or the whole palette. Switching themes keeps your saved Akurr colours.
-- **Appearance** also lets you show popular movies on Overview, show the service status strip or use compact lists.
+- **Appearance** also lets you show the service status strip or use compact lists.
 - **Seerr** — Choose [request defaults and Explore page sizes](REQUESTS.md#choose-quality-and-folder).
 - **Jellyfin** — Set up the [administrator's TV and Continue Watching](JELLYFIN.md#set-up-the-administrators-tv). Under **Library categories**, add movie shortcuts for a library, genre or both. Linked members see their own Jellyfin libraries.
 - **Radarr library categories** and **Sonarr library categories** — Add, rename, reorder or remove buttons. Choose **Use automatic categories** to return to the current folder list. [Help with old folders](DOWNLOADS.md#after-renaming-a-folder).
@@ -135,6 +136,11 @@ Most people can use the card editor. If you prefer YAML, this is a working start
 type: custom:akurr-card
 title: Akurr
 default_page: overview
+show_overview: true
+overview_sections:
+  now_playing: true
+  popular_tv: true
+  upload_speed: false
 show_popular: true
 show_service_status: true
 compact: false
@@ -160,7 +166,7 @@ tv_root_folder: /data/media/tv
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.73
+    - url: /akurr/akurr-card.js?v=0.1.74
       type: module
 ```
 

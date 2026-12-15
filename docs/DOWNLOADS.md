@@ -6,9 +6,20 @@ Open **qBittorrent** for the transfer, **Radarr** for the movie or **Sonarr** fo
 
 ## Overview
 
-**Overview** is called **Home** on a phone. Depending on the apps you connect, it shows current speeds, free space on the qBittorrent download drive, the combined Radarr and Sonarr queue, current downloads, recent imports and popular movies. The free space figure covers the download drive. Your library may be on another drive.
+🏠 **Overview** is called **Home** on a phone. To change it, open **Edit dashboard → Edit card → Overview**.
 
-With a Jellyfin profile you can also see **Continue Watching**. When the selected TV is playing, look for [Now playing](JELLYFIN.md#use-the-remote).
+1. Turn **Show Overview tab** on or off. Turning it off keeps your choices. If it was your starting page, Akurr opens the first available tab. You can pick a different one in **General**.
+2. Tap **Clear all**, then tick the sections you want. Or use **Select all** or **Reset to defaults**.
+3. Save the card and the dashboard. The layout applies to this card. Each person still needs access to the matching tab and service.
+
+| Section | What you can show |
+| --- | --- |
+| 🍿 Watching | **Continue Watching** for the linked Jellyfin profile and **Now playing** from Playback. Tap a cover to resume a title or open **Playback** for stream details. |
+| 📊 Server stats | Download speed, upload speed, free space on the qBittorrent drive and how many items are in the Radarr and Sonarr queues. |
+| 📥 Activity | Downloads, recent movies, recent TV shows and fresh releases. Tap a recent event to open the matching Activity tab. Releases use your [chosen indexers and categories](REQUESTS.md#choose-what-appears-on-the-card). |
+| 🔎 Discover | Popular movies and TV shows from Seerr. Swipe a row or use the arrows to see more. |
+
+**Example** — For a simple TV dashboard, tick **Continue Watching**, **Now playing** and **Popular movies**. You can still open Downloads from the menu if you have access. For the TV remote, open [Jellyfin](JELLYFIN.md#use-the-remote).
 
 ## Check a download
 

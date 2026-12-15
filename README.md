@@ -12,7 +12,7 @@ Everyone at home can use the same card with their own Jellyfin profile and TV.
 
 | Phone | Computer | What you can do |
 | --- | --- | --- |
-| 🏠 Home | [Overview](docs/DOWNLOADS.md#overview) | Check free space and see what's new. |
+| 🏠 Home | [Overview](docs/DOWNLOADS.md#overview) | Choose what to see, from Continue Watching to downloads and new releases. |
 | ⬇️ Downloads | [qBittorrent](docs/DOWNLOADS.md#check-a-download) | Check speed and time left. |
 | 🎬 Movies | [Radarr](docs/DOWNLOADS.md#find-a-movie-or-series) | Check movie files and quality. |
 | 📺 TV | [Sonarr](docs/DOWNLOADS.md#find-a-movie-or-series) | Find missing episodes and seasons. |

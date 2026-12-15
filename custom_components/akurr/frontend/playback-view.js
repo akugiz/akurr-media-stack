@@ -1,5 +1,5 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.73";
-import {renderPlaybackStats, watchTimestamp} from "./playback-stats.js?v=0.1.73";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.74";
+import {renderPlaybackStats, watchTimestamp} from "./playback-stats.js?v=0.1.74";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 
@@ -100,6 +100,19 @@ function playbackCodecs(row) {
 
 function playbackKey(row) {
   return row.id ? ` data-live-key="${esc(["playback", row.id, row.item_id].filter(Boolean).join(":"))}"` : "";
+}
+
+export function renderPlaybackPreview(row, posters) {
+  return `<article class="overview-stream"${playbackKey(row)}>
+    ${renderPlaybackCover(row, posters)}
+    <div class="playback-body">
+      <div class="playback-title"><strong>${esc(row.title)}</strong>
+        <span>${row.paused ? '<span class="tag">Paused</span>' : playbackMethodTag(row.method)}</span></div>
+      ${row.episode ? `<div class="playback-meta">${esc(row.episode)}</div>` : ""}
+      <div class="playback-meta">${playbackDevice(row)}</div>
+      ${renderPlaybackPosition(row)}
+    </div>
+  </article>`;
 }
 
 function renderSession(row, posters) {

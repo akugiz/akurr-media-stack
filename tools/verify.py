@@ -27,7 +27,7 @@ if node:
         script = Path(folder) / "preview.mjs"
         script.write_text(module, encoding="utf-8")
         subprocess.run([node, "--check", str(script)], check=True)
-with ZipFile(OUTPUT / "akurr-v0.1.73.zip") as archive:
+with ZipFile(OUTPUT / "akurr-v0.1.74.zip") as archive:
     assert archive.testzip() is None
     assert "custom_components/akurr/manifest.json" in archive.namelist()
     assert "custom_components/akurr/frontend/akurr-card.js" in archive.namelist()
@@ -35,6 +35,9 @@ with ZipFile(OUTPUT / "akurr-v0.1.73.zip") as archive:
     assert "custom_components/akurr/frontend/discover-view.js" in archive.namelist()
     assert "custom_components/akurr/frontend/feed-view.js" in archive.namelist()
     assert "custom_components/akurr/frontend/release-options.js" in archive.namelist()
+    assert "custom_components/akurr/frontend/overview-options.js" in archive.namelist()
+    assert "custom_components/akurr/frontend/overview-styles.js" in archive.namelist()
+    assert "custom_components/akurr/frontend/overview-view.js" in archive.namelist()
     assert "custom_components/akurr/frontend/release-settings.js" in archive.namelist()
     assert "custom_components/akurr/frontend/rating-providers.js" in archive.namelist()
     assert "custom_components/akurr/frontend/live-view.js" in archive.namelist()

@@ -1,11 +1,12 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.73";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.73";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.73";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.73";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.73";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.74";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.74";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.74";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.74";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.74";
 
-import {releaseSettings} from "./release-options.js?v=0.1.73";
-import {editReleaseSettings, renderReleaseSettings, releaseEditorStyles} from "./release-settings.js?v=0.1.73";
+import {editOverview, overviewEnabled, renderOverviewSettings} from "./overview-options.js?v=0.1.74";
+import {releaseSettings} from "./release-options.js?v=0.1.74";
+import {editReleaseSettings, renderReleaseSettings, releaseEditorStyles} from "./release-settings.js?v=0.1.74";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
@@ -18,6 +19,30 @@ const ACCESS_GROUPS = [
 
 const EDITOR_CSS = `
   ${releaseEditorStyles}
+  .overview-switch {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:54px;font-size:14px;cursor:pointer}
+  .overview-switch input[type=checkbox] {
+    appearance:none;box-sizing:border-box;cursor:pointer;flex:none;width:42px;height:24px;
+    border-radius:14px;margin:0;padding:3px;background:var(--secondary-text-color,#777);
+  }
+  .overview-switch input:checked {background:var(--primary-color,#489e75)}
+  .overview-switch input::before {content:"";display:block;width:18px;height:18px;border-radius:50%;background:#fff}
+  .overview-switch input:checked::before {transform:translateX(18px)}
+  .overview-switch input:focus-visible {outline:2px solid var(--primary-color);outline-offset:3px}
+  .overview-switch + p {margin:0 0 12px}
+  .overview-choices {min-width:0;margin:0 0 14px;padding:7px 10px 10px;border:1px solid var(--divider-color,#555);border-radius:10px}
+  .overview-choices legend {font-size:13px;font-weight:600;padding:0 6px}
+  .overview-choices .icon {width:16px;height:16px;margin-right:6px;vertical-align:middle;color:var(--primary-color)}
+  .overview-choices>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:5px}
+  .overview-choices label {display:flex;align-items:center;gap:9px;min-height:48px;padding:3px 6px;cursor:pointer;
+    border-radius:7px;font-size:13px;overflow-wrap:anywhere;line-height:1.35}
+  .overview-choices label:has(input:checked) {background:color-mix(in srgb,var(--primary-color) 9%,transparent)}
+  .overview-choices input {margin:0;flex:none;width:17px;height:17px}
+  .overview-choices small {display:block;color:var(--secondary-text-color);font-size:11px;margin-top:1px}
+  .overview-presets button {min-height:44px}
+  @media(forced-colors:active){
+    .overview-switch input[type=checkbox] {appearance:auto}
+    .overview-switch input::before {display:none}
+  }
   :host {
     display: block;
     color: var(--primary-text-color);
@@ -226,6 +251,8 @@ class AkurrEditor extends HTMLElement {
     this.attachShadow({mode: "open"});
     this.shadowRoot.addEventListener("change", event => this._change(event));
     this.shadowRoot.addEventListener("click", event => {
+      const preset = event.target.closest("[data-overview-preset]");
+      if (preset) return this._editOverview(preset);
       if (event.target.closest("[data-indexer-refresh]")) return this._loadIndexers(true);
       const sourceButton = event.target.closest("[data-source-action]");
       if (sourceButton) return this._editReleases(sourceButton);
@@ -854,8 +881,18 @@ class AkurrEditor extends HTMLElement {
     target?.scrollIntoView({block:"nearest"});
   }
 
+  _editOverview(control) {
+    this._config = editOverview(this._config, control);
+    this._emitConfig();
+    if (control.dataset.overviewSection) return;
+    this._render();
+    const selector = control.dataset.overviewPreset
+      ? `[data-overview-preset="${control.dataset.overviewPreset}"]` : '[data-key="show_overview"]';
+    this.shadowRoot.querySelector(selector)?.focus({preventScroll: true});
+  }
+
   _renderTabVisibility() {
-    return PAGES.map(page => {
+    return PAGES.filter(page => page.id !== "overview" || this._config.show_overview !== false).map(page => {
       const rule = this._config.tab_visibility?.[page.id];
       const mode = rule?.mode ?? "everyone";
       const selected = Array.isArray(rule?.users) ? rule.users : [];
@@ -930,10 +967,11 @@ class AkurrEditor extends HTMLElement {
     const c = this._config;
     const connections = (this._entries || []).map(({entry_id, title}) =>
       `<option value="${esc(entry_id)}" ${c.entry_id === entry_id ? "selected" : ""}>${esc(title)}</option>`).join("");
-    const pages = PAGES.map(({id, label}) =>
-      `<option value="${id}" ${c.default_page === id ? "selected" : ""}>${esc(label)}</option>`).join("");
+    const pages = PAGES.map(({id, label}) => {
+      const name = id === "overview" && !overviewEnabled(c) ? "First available tab" : label;
+      return `<option value="${id}" ${c.default_page === id ? "selected" : ""}>${esc(name)}</option>`;
+    }).join("");
     const displayOptions = [
-      ["show_popular", "Show popular movies on Overview"],
       ["show_service_status", "Show service status strip"],
       ["compact", "Compact lists"],
     ].map(([key, label]) => `<label class="toggle"><input data-key="${key}" type="checkbox" ${c[key] ? "checked" : ""}>${label}</label>`).join("");
@@ -949,6 +987,7 @@ class AkurrEditor extends HTMLElement {
         <label class="field">Title<input data-key="title" value="${esc(c.title)}"></label>
         <label class="field">Akurr connection<select data-key="entry_id"><option value="">Automatic (when one connection exists)</option>${connections}</select></label>
         <label class="field">Starting page<select data-key="default_page">${pages}</select></label>`)}
+      ${this._renderSection("overview", "Overview", "grid", renderOverviewSettings(c))}
       ${this._renderSection("appearance", "Appearance", "spark", this._renderAppearance(displayOptions))}
       ${this._renderPermissions()}
       ${this._releaseSection()}
@@ -961,6 +1000,7 @@ class AkurrEditor extends HTMLElement {
 
   _change(event) {
     const el = event.target;
+    if (el.dataset.key === "show_overview" || el.dataset.overviewSection) return this._editOverview(el);
     if (el.dataset.release) return this._editReleases(el);
     if (el.dataset.householdTv) return this._changeHouseholdTv(el.dataset.householdTv, el.value);
     const service = el.dataset.accessService;
