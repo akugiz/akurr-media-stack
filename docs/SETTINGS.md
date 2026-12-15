@@ -13,6 +13,8 @@
 
 If you have two media servers, you can add another Akurr integration entry. Give each a clear name and pick the right one under **General** on each card. Each entry connects to one instance of each service.
 
+The card hides services you have not configured. A configured service stays visible if it goes offline. Check the last update time before relying on saved values. With Jellyfin alone, **Open Library** takes you to your collection and the search box on Overview searches Jellyfin.
+
 ## Change the card
 
 Open the dashboard editor, find Akurr and select **Edit**. Save the card after making changes.
@@ -166,7 +168,7 @@ tv_root_folder: /data/media/tv
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /akurr/akurr-card.js?v=0.1.74
+    - url: /akurr/akurr-card.js?v=0.1.75
       type: module
 ```
 
@@ -185,13 +187,13 @@ Open `akurr-preview.html` in the generated `outputs` directory beside the reposi
 Run these checks after building the preview.
 
 ```sh
-python -m unittest discover -s tests -p test_backend.py -v
-node --test tests/frontend.test.mjs
+python -m unittest discover -s tests -p "test_*.py" -v
+node --test tests/*.test.mjs
 python -m compileall -q custom_components tools tests
 python tools/verify.py
 ```
 
-The automated tests use simulated services. Use the [live testing checklist](LIVE_TESTING.md) to check a real Home Assistant installation, apps and TVs. Remove private details from any logs or screenshots you share.
+GitHub Actions also runs `python tests/test_homeassistant.py` in a separate Home Assistant container with networking disabled. It checks setup, WebSocket messages, reload and unload. The tests use simulated media services. Use the [live testing checklist](LIVE_TESTING.md) to check a real Home Assistant installation, apps and TVs. Remove private details from any logs or screenshots you share.
 
 Akurr builds on [torrentai](https://github.com/akugiz/torrentai), [qbittorrent-dow](https://github.com/akugiz/qbittorrent-dow), [home-assistant-radarr-sonarr](https://github.com/akugiz/home-assistant-radarr-sonarr) and [seerr-home-assistant-card](https://github.com/akugiz/seerr-home-assistant-card).
 

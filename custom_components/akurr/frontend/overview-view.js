@@ -1,7 +1,7 @@
-import {age, bytes, empty, esc, eta, feedMediaTitle, icon, JELLYFIN_POSTER_PATH, percent, poster, safeUrl} from "./helpers.js?v=0.1.74";
-import {episodeNumber, jellyfinPoster} from "./jellyfin-library.js?v=0.1.74";
-import {renderPlaybackPreview} from "./playback-view.js?v=0.1.74";
-import {releaseFeed, releaseSettings, releaseTabs} from "./release-options.js?v=0.1.74";
+import {age, bytes, empty, esc, eta, feedMediaTitle, icon, JELLYFIN_POSTER_PATH, percent, poster, safeUrl} from "./helpers.js?v=0.1.75";
+import {episodeNumber, jellyfinPoster} from "./jellyfin-library.js?v=0.1.75";
+import {renderPlaybackPreview} from "./playback-view.js?v=0.1.75";
+import {releaseFeed, releaseSettings, releaseTabs} from "./release-options.js?v=0.1.75";
 
 function overviewHeading(title, glyph, action = "", count = null) {
   const badge = count == null ? "" : `<span class="count-badge">${esc(count)}</span>`;
@@ -84,19 +84,22 @@ function overviewStats(sections, qb, managers) {
   }
   if (qb) {
     const {counts = {}, stats = {}} = qb.data || {};
-    metric("download_speed", "Download speed", bytes(stats.dl_info_speed, true),
-      `${counts.downloading ?? 0} downloading`, "download", "qbittorrent");
-    metric("upload_speed", "Upload speed", bytes(stats.up_info_speed, true),
-      `${counts.seeding ?? 0} seeding`, "upload", "qbittorrent");
+    const note = text => qb.connected ? text : qb.data ? "Last known · " + text : "Offline";
+    metric("download_speed", "Download speed", qb.data ? bytes(stats.dl_info_speed, true) : "—",
+      note(`${counts.downloading ?? 0} downloading`), "download", "qbittorrent");
+    metric("upload_speed", "Upload speed", qb.data ? bytes(stats.up_info_speed, true) : "—",
+      note(`${counts.seeding ?? 0} seeding`), "upload", "qbittorrent");
   }
   if (managers.length) {
-    const total = managers.reduce((sum, manager) => sum + (manager.data?.queue?.total || 0), 0);
+    const complete = managers.every(manager => Number.isFinite(manager.data?.queue?.total));
+    const total = complete ? managers.reduce((sum, manager) => sum + manager.data.queue.total, 0) : "—";
     const note = managers.map(manager => manager.label).join(" + ");
-    metric("media_queue", "Media queue", total, note, "queue");
+    const label = managers.every(manager => manager.connected) ? note : "Last known · " + note;
+    metric("media_queue", "Media queue", total, complete ? label : "Queue unavailable", "queue");
   }
   if (qb) {
-    metric("free_space", "Free space", bytes(qb.data?.stats?.free_space_on_disk),
-      "Download drive", "server", "qbittorrent");
+    metric("free_space", "Free space", qb.data ? bytes(qb.data.stats?.free_space_on_disk) : "—",
+      qb.connected ? "Download drive" : qb.data ? "Last known" : "Offline", "server", "qbittorrent");
   }
   return metrics.length ? `<div class="overview-stats" data-live-key="overview-stats">${metrics.join("")}</div>` : "";
 }
@@ -203,7 +206,7 @@ export function renderOverview({sections, services, resume, playbackPosters, fee
     seerr: sections.popular_movies || sections.popular_tv,
   };
   const offline = Object.values(services).filter(service => selected[service.id] && !service.connected)
-    .map(service => service.label);
+    .map(service => service.label + " offline" + (service.lastUpdate ? " · " + service.lastUpdate : ""));
   const body = [
     overviewResume(resume), stats,
     quiet.length ? `<div class="overview-idle" data-live-key="overview-idle">${quiet.join("")}</div>` : "",
@@ -212,7 +215,9 @@ export function renderOverview({sections, services, resume, playbackPosters, fee
   ].join("");
   const message = admin ? "Choose sections in Edit card → Overview." : "";
   return `<div class="overview" data-live-key="overview">
-    ${offline.length ? `<div class="service-warning" role="status">${esc(offline.join(", "))} offline</div>` : ""}
-    ${body || empty(resume?.loading ? "Loading Continue Watching…" : "Nothing to show yet", resume?.loading ? "" : message, "grid")}
+    ${offline.length ? `<div class="service-warning" role="status">${esc(offline.join(" · "))}</div>` : ""}
+    ${body || (services.jellyfin && sections.continue_watching && !resume?.loading ?
+      overviewQuiet("jellyfin", "Open Library", "Browse movies and TV shows", "film") :
+      empty(resume?.loading ? "Loading Continue Watching…" : "Nothing to show yet", resume?.loading ? "" : message, "grid"))}
   </div>`;
 }

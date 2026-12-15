@@ -1,4 +1,4 @@
-import {empty, esc, icon} from "./helpers.js?v=0.1.74";
+import {empty, esc, icon} from "./helpers.js?v=0.1.75";
 
 export const PLAYBACK_PERIODS = [1, 7, 30];
 const watchDate = new Intl.DateTimeFormat(undefined, {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});

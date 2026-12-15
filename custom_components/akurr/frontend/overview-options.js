@@ -1,4 +1,4 @@
-import {esc, icon} from "./helpers.js?v=0.1.74";
+import {esc, icon} from "./helpers.js?v=0.1.75";
 
 // Keep the editor and card defaults together. Older cards used show_popular for movies.
 const OVERVIEW_GROUPS = [

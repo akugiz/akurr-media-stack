@@ -1,19 +1,20 @@
-import {overviewEnabled, overviewSections} from "./overview-options.js?v=0.1.74";
-import {renderOverview, scrollOverviewShelf} from "./overview-view.js?v=0.1.74";
-import {styles} from "./styles.js?v=0.1.74";
-import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.74";
-import {PAGES,esc,bytes,age,mediaStatus,percent,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.74";
-import {releaseFeed, releaseSettings, releaseQuery, feedKey} from "./release-options.js?v=0.1.74";
-import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.74";
-import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.74";
-import {updateLiveView} from "./live-view.js?v=0.1.74";
-import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.74";
-import {canSaveTitle, groupEpisodeFiles, hasReleaseWarning, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.74";
-import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.74";
-import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.74";
-import {PLAYBACK_PERIODS} from "./playback-stats.js?v=0.1.74";
-import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.74";
-import "./editor.js?v=0.1.74";
+import {resetConnectionState, searchMedia, requestRefreshInterval, lastUpdateText} from "./card-state.js?v=0.1.75";
+import {overviewEnabled, overviewSections} from "./overview-options.js?v=0.1.75";
+import {renderOverview, scrollOverviewShelf} from "./overview-view.js?v=0.1.75";
+import {styles} from "./styles.js?v=0.1.75";
+import {applyCardAppearance, isCardColor} from "./appearance.js?v=0.1.75";
+import {PAGES,esc,bytes,age,mediaStatus,percent,feedMediaInfo,copyText,icon,poster,empty,tvSkipSetting} from "./helpers.js?v=0.1.75";
+import {releaseFeed, releaseSettings, releaseQuery, feedKey} from "./release-options.js?v=0.1.75";
+import {feedManager, matchFeedTitle, renderFeed, renderFeedSearch} from "./feed-view.js?v=0.1.75";
+import {renderTransfer, transferTitle} from "./downloads.js?v=0.1.75";
+import {updateLiveView} from "./live-view.js?v=0.1.75";
+import {DISCOVER_TYPES, exploreMediaTypes, explorePagination, renderDiscoverDetails, renderDiscoverTypeTabs, renderExplore, renderSeerrBrowse, renderSeerrRequest, seerrRequestState} from "./discover-view.js?v=0.1.75";
+import {canSaveTitle, groupEpisodeFiles, hasReleaseWarning, renderTitleEditor, releaseIndexers, renderLibraryDialog, renderPlayOnTv, renderReleases, renderReplacementImports, renderSonarrPicker, sonarrSeasonNumbers} from "./library-dialogs.js?v=0.1.75";
+import {filterLibraryRows, managerShortcuts, renderLibraryFilters, renderManagerCategories} from "./library-filters.js?v=0.1.75";
+import {playbackPosterIds, playbackTime, renderNowPlaying, renderPlayback, renderTvPlayback} from "./playback-view.js?v=0.1.75";
+import {PLAYBACK_PERIODS} from "./playback-stats.js?v=0.1.75";
+import {jellyfinShortcuts, newJellyfinLibrary, renderContinueWatching, renderJellyfinLibrary, renderJellyfinMovie, renderJellyfinShow} from "./jellyfin-library.js?v=0.1.75";
+import "./editor.js?v=0.1.75";
 
 const TITLES={qbittorrent:"Downloads",radarr:"Movies",sonarr:"TV shows",seerr:"Find your next watch.",jellyfin:"Jellyfin library",prowlarr:"Fresh releases",jellystat:"Playback"};
 const SUBTITLES={qbittorrent:"Every transfer, from first byte to finished.",radarr:"Your Radarr library, queue and recent activity.",sonarr:"Your Sonarr series, episodes and recent activity.",seerr:"Search, explore and request through Seerr.",jellyfin:"Browse movies and TV shows to play on your TV.",prowlarr:"Browse the latest movies and shows from your selected indexers.",jellystat:"Live streams, watch history and statistics."};
@@ -89,6 +90,7 @@ export class AkurrCard extends HTMLElement {
     this._directFeed = false;
     this._pending=new Set();this._sent=new Set();this._generation=0;this._dialogSeq=0;
     this._playbackPosters = new Map();
+    this._posterRetryAt = new Map();
     this._loadingPlaybackPosters = new Set();
     this._playbackRefresh = null;
     this._playbackStats = null;
@@ -142,9 +144,9 @@ export class AkurrCard extends HTMLElement {
       this._page = this._config.default_page;
     }
     applyCardAppearance(this, this._config);
-    this._render();
     if(old?.entry_id!==this._config.entry_id&&this._hass&&this.isConnected)this._connect();
     else {
+      this._render();
       if (paginationChanged && this._explore) this._loadExplore();
       if (this.isConnected) this._loadFeed();
     }
@@ -173,7 +175,7 @@ export class AkurrCard extends HTMLElement {
   }
   disconnectedCallback(){
     this._feedState=null;
-    this._generation++;this._unsubscribe?.();this._unsubscribe=null;this._connecting=false;
+    this._generation++;this._subscription=null;this._unsubscribe?.();this._unsubscribe=null;this._connecting=false;
     clearTimeout(this._searchTimer);clearTimeout(this._toastTimer);
     for (const state of Object.values(this._jellyfinLibraries)) clearTimeout(state.searchTimer);
     this.ownerDocument?.removeEventListener?.("visibilitychange", this._onPlaybackVisibility);
@@ -190,6 +192,7 @@ export class AkurrCard extends HTMLElement {
     this._stopTvPlaybackRefresh();
     this._stopPlaybackRefresh();
     this._playbackPosters = new Map();
+    this._posterRetryAt.clear();
     this._loadingPlaybackPosters = new Set();
     for (const state of Object.values(this._jellyfinLibraries)) clearTimeout(state.searchTimer);
     this._jellyfinLibraries = {movie: newJellyfinLibrary(), tv: newJellyfinLibrary("tv")};
@@ -201,20 +204,13 @@ export class AkurrCard extends HTMLElement {
   }
   async _connect(){
     if(!this._hass?.connection||!this._config)return;
-    const generation=++this._generation;
-    this._feedState=null;
-    this._feedFilters={indexer:"",language:"",groups:[]};
-    this._unsubscribe?.();this._unsubscribe=null;this._connecting=true;this._error=null;this._data=null;
-    this._resetJellyfin();
-    this._explore = null;
-    this._requests = null;
-    this._libraries = {};
-    this._libraryRootFolders = {};
-    this._loadingLibraries = new Map();
-    this._libraryErrors={};this._entries=null;this._render();
+    const subscription = this._subscription = {};
+    this._unsubscribe?.();this._unsubscribe=null;this._connecting=true;this._error=null;
+    resetConnectionState(this);
+    this._entries=null;this._render();
     try{
       const entries=await this._hass.callWS({type:"akurr/entries"});
-      if(generation!==this._generation)return;
+      if(subscription!==this._subscription)return;
       this._entries=entries;
       if(!entries.length)throw new Error("Add Akurr under Settings → Devices & services first.");
       const entryId = this._config.entry_id || this._chosenEntry || (entries.length === 1 ? entries[0].entry_id : null);
@@ -222,7 +218,14 @@ export class AkurrCard extends HTMLElement {
       this._entryId = entryId;
       if(!this._entryId){this._connecting=false;this._render();return;}
       const unsub=await this._hass.connection.subscribeMessage(data=>{
-        if(generation!==this._generation)return;
+        if(subscription!==this._subscription)return;
+        if (data.reloading) {
+          resetConnectionState(this);
+          this._connecting = false;
+          this._error = "Akurr is reloading or unavailable. Waiting for the connection to return.";
+          this._render();
+          return;
+        }
         const renderOptions = {live: Boolean(this._data)};
         const couldRequest = this._canRequest();
         const oldTV = this._data?.assigned_tv || {};
@@ -256,8 +259,8 @@ export class AkurrCard extends HTMLElement {
           this._loadLibrary(this._page, false, renderOptions);
         }
       },{type:"akurr/subscribe",entry_id:this._entryId});
-      if(generation!==this._generation)unsub();else {this._unsubscribe=unsub;this._connecting=false;this._render();}
-    }catch(error){if(generation===this._generation){this._connecting=false;this._error=error.message||"Could not connect to Akurr.";this._render();}}
+      if(subscription!==this._subscription)unsub();else {this._unsubscribe=unsub;this._connecting=false;this._render();}
+    }catch(error){if(subscription===this._subscription){this._connecting=false;this._error=error.message||"Could not connect to Akurr.";this._render();}}
   }
   _ws(group,args={}){return this._hass.callWS({type:`akurr/${group}`,entry_id:this._entryId,...args});}
   _service(name){return this._data?.services?.[name];}
@@ -266,7 +269,7 @@ export class AkurrCard extends HTMLElement {
   _canRequest(){return this._data?.permissions?.request;}
   _canSeeTab(tab) {
     if (tab === "overview" && !overviewEnabled(this._config || {})) return false;
-    if (["jellystat", "jellyfin"].includes(tab) && this._data && !this._service(tab)) return false;
+    if (tab !== "overview" && this._data && !this._service(tab)) return false;
     const rule = this._config?.tab_visibility?.[tab];
     const user = this._hass?.user;
     switch (rule?.mode ?? "everyone") {
@@ -306,9 +309,11 @@ export class AkurrCard extends HTMLElement {
     if (this._page !== "qbittorrent" || !this._manage()) this._torrentSelection = null;
     if (!this._canSeeStats()) this._playbackStats = null;
     if (!this._manage() || !this._canRequestFeed()) this._directFeed = false;
-    const canSearch = pages.some(item => item.id === "seerr");
-    if (!canSearch && (this._query || this._searching || this._searchData || this._searchError)) this._resetSearch();
-    if (!canSearch) this._explore = null;
+    const discover = pages.some(item => item.id === "seerr");
+    const canSearch = discover || (this._page !== "jellyfin" && pages.some(item => item.id === "jellyfin"));
+    if ((!canSearch || (!discover && (this._searchData || this._searching))) &&
+        (this._query || this._searching || this._searchData || this._searchError)) this._resetSearch();
+    if (!discover) this._explore = null;
     if (this._page !== "seerr" || !this._canRequest() || !this._service("seerr")) this._requests = null;
     if (this._dialog && (!this._canSeeTab(this._dialog.kind === "media" ? "seerr" : this._dialog.service) ||
         ((this._dialog.kind === "feed-search" || this._dialog.feedSearch) && !this._canRequestFeed()) ||
@@ -325,7 +330,7 @@ export class AkurrCard extends HTMLElement {
     const layout = page ? `<div class="shell"><aside class="sidebar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">A</div><div><div class="brand-name">Akurr</div><div class="eyebrow">MEDIA STACK</div></div></div>
         <div class="nav-wrap"><div class="eyebrow nav-label">YOUR WORKSPACE</div><nav class="navigation" aria-label="Media services">${pages.map(p=>`<button class="nav-item ${page.id===p.id?"active":""}" data-action="nav" data-page="${p.id}" ${page.id===p.id?'aria-current="page"':""} title="${esc(p.label)}">${icon(p.icon)}<span class="full-label">${esc(p.label)}</span><span class="short-label">${esc(p.short)}</span>${p.id!=="overview"?`<span class="dot ${this._service(p.id)?this._service(p.id).connected?"online":"offline":""}"></span>`:""}</button>`).join("")}</nav></div>
-        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.74</span></div></div>
+        <div class="side-bottom"><div class="side-status">${icon("server")}<strong>${total?`${connected} of ${total} services online`:"Your media workspace"}</strong><small>${this._data?"One place for your whole stack.":"Connect once. Watch together."}</small></div><div class="version"><span>AKURR</span><span>v0.1.75</span></div></div>
       </aside><main class="main" data-page-view="${esc(page.id)}">
       ${this._pageHeader(page, canSearch, connected, total)}
       ${this._data?this._renderPage(pages):this._setup()}
@@ -365,7 +370,9 @@ export class AkurrCard extends HTMLElement {
     this._loadJellyfinResume();
   }
   _pageHeader(page, canSearch, connected, total) {
-    const search = canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" aria-label="Search movies and TV" placeholder="Search movies & TV…" value="${esc(this._query)}">${clearInputButton()}</form>`:"";
+    const searchLabel = this._canSeeTab("seerr") ? "Search movies & TV" :
+      (this._jellyfinView === "tv" ? "Search Jellyfin TV shows" : "Search Jellyfin movies");
+    const search = canSearch?`<form class="global-search" role="search">${icon("search")}<input id="global-query" data-focus="global-query" data-input="query" maxlength="200" aria-label="${esc(searchLabel)}" placeholder="${esc(searchLabel)}…" value="${esc(this._query)}">${clearInputButton()}</form>`:"";
     const actions = `<div class="head-actions">${total?`<span class="status-pill ${connected<total?"warning":""}" title="${connected} of ${total} services online"><span class="dot ${connected===total?"online":"offline"}"></span>${connected} services online</span>`:""}
         ${this._requests ? `<button type="button" class="icon-button" data-action="requests-refresh"
           title="Refresh requests" aria-label="Refresh requests" ${this._requests.loading ? "disabled" : ""}>${icon("refresh", this._requests.loading ? "spin" : "")}</button>` :
@@ -804,7 +811,10 @@ export class AkurrCard extends HTMLElement {
     const posters = this._playbackPosters;
     const loading = this._loadingPlaybackPosters;
     for (const id of posters.keys()) if (!ids.has(id)) posters.delete(id);
-    const missing = [...ids].filter(id => !posters.has(id) && !loading.has(id)).slice(0, 20);
+    for (const id of this._posterRetryAt.keys()) if (!ids.has(id)) this._posterRetryAt.delete(id);
+    const now = Date.now();
+    const missing = [...ids].filter(id => !posters.has(id) && !loading.has(id) &&
+      now >= (this._posterRetryAt.get(id) || 0)).slice(0, 20);
     if (!missing.length) return;
     const generation = this._generation;
     for (const id of missing) loading.add(id);
@@ -814,7 +824,15 @@ export class AkurrCard extends HTMLElement {
     for (const id of missing) loading.delete(id);
     if (generation !== this._generation || posters !== this._playbackPosters || !this._service("jellystat")) return;
     const current = new Set(this._visiblePlaybackCovers());
-    for (const id of missing) if (current.has(id)) posters.set(id, response?.[id] || null);
+    for (const id of missing) {
+      if (!current.has(id)) continue;
+      if (response?.[id]) {
+        posters.set(id, response[id]);
+        this._posterRetryAt.delete(id);
+      } else {
+        this._posterRetryAt.set(id, Date.now() + 60000);
+      }
+    }
     if (current.size) this._render({live: true});
   }
   _setup(){
@@ -825,7 +843,8 @@ export class AkurrCard extends HTMLElement {
   _renderPage(pages){
     if(this._page!=="overview"&&!this._service(this._page))return empty(`Connect ${PAGES.find(p=>p.id===this._page).label}`,"Open Settings → Devices & services → Akurr → Reconfigure to add this service.","server");
     const warning=this._service(this._page)?.error;
-    let html=warning?`<div class="service-warning" data-live-key="service-warning">${icon("alert")} ${esc(warning)}${this._service(this._page)?.data?"<small>Showing the last successful update.</small>":""}</div>`:"";
+    const lastUpdate = lastUpdateText(this._service(this._page));
+    let html=warning?`<div class="service-warning" data-live-key="service-warning">${icon("alert")} ${esc(warning)}${lastUpdate ? `<small>${esc(lastUpdate)}</small>` : ""}</div>`:"";
     const managers = pages.filter(page => ["radarr", "sonarr"].includes(page.id));
     if(this._page==="overview")html+=this._overview(pages);
     else if(this._page==="qbittorrent")html+=this._downloads(managers);
@@ -854,7 +873,7 @@ export class AkurrCard extends HTMLElement {
     const services = {};
     for (const {id, label} of pages) {
       const service = this._service(id);
-      if (service) services[id] = {id, label, connected: service.connected, data: service.data};
+      if (service) services[id] = {id, label, connected: service.connected, data: service.data, lastUpdate: lastUpdateText(service)};
     }
     let feed = null;
     if (this._showOverviewSection("releases", "prowlarr")) {
@@ -908,13 +927,13 @@ export class AkurrCard extends HTMLElement {
     const radarr = movie && !is4k && this._canSeeTab("radarr") ? this._service("radarr") : null;
     const data = radarr?.connected ? radarr.data : null;
     if (seerrStatus === 5 || data?.downloaded_movie_ids?.includes(Number(row.id))) {
-      return {label: movie ? "Downloaded" : "Available", tone: "good", blocked, availability: "available"};
+      return {label: movie ? "Downloaded" : "Available", tone: "good", blocked: true, availability: "available", managerOnly: !blocked};
     }
     const queue = data?.queue?.movie_progress;
     if (queue && Object.hasOwn(queue, row.id)) {
       const progress = queue[row.id];
       const amount = Number.isFinite(progress) ? ` · ${Math.floor(progress)}%` : "";
-      return {label: `In progress${amount}`, tone: "warn", blocked, availability: "in-progress"};
+      return {label: `In progress${amount}`, tone: "warn", blocked: true, availability: "in-progress", managerOnly: !blocked};
     }
     if (movie && seerrStatus === 3) return {label: "In progress", tone: "warn", blocked, availability: "in-progress"};
     const availability = {2: "requested", 3: "in-progress", 4: "partial"}[seerrStatus] || "not-requested";
@@ -1135,7 +1154,11 @@ export class AkurrCard extends HTMLElement {
     if (this._page !== "jellyfin" || !this._service("jellyfin")) return;
     const state = this._jellyfinLibrary;
     if (!state.options && !state.optionsError && !state.optionsLoading) this._loadJellyfinOptions();
-    if (!state.page && !state.error && !state.loading) this._loadJellyfinPage();
+    if (state.loading || state.error || this.ownerDocument?.visibilityState === "hidden") return;
+    // Renew signed poster links before they expire, preserving page and filters.
+    if (!state.page || Date.now() - state.loadedAt >= TV_POSTER_REFRESH_MS) {
+      this._loadJellyfinPage(state.page?.offset || 0, state, Boolean(state.page));
+    }
   }
   async _loadJellyfinOptions() {
     const state = this._jellyfinLibrary;
@@ -1151,7 +1174,7 @@ export class AkurrCard extends HTMLElement {
       if (state === this._jellyfinLibrary && this._page === "jellyfin") this._render({live: true});
     }
   }
-  async _loadJellyfinPage(offset = 0, state = this._jellyfinLibrary) {
+  async _loadJellyfinPage(offset = 0, state = this._jellyfinLibrary, background = false) {
     if (!this._service("jellyfin") || !this._canSeeTab("jellyfin")) return;
     clearTimeout(state.searchTimer);
     const request = ++state.request, generation = this._generation;
@@ -1159,7 +1182,7 @@ export class AkurrCard extends HTMLElement {
     const visible = () => state === this._jellyfinLibrary && this._page === "jellyfin";
     state.loading = true;
     state.error = null;
-    if (visible()) this._render({live: true});
+    if (visible() && !background) this._render({live: true});
     const kind = state.mediaType === "tv" ? "jellyfin_shows" : "jellyfin_movies";
     const params = {kind, offset, movie_query: state.query, movie_sort: state.recentlyAdded ? "added" : state.sort};
     if (state.libraryId) params.library_id = state.libraryId;
@@ -1171,6 +1194,7 @@ export class AkurrCard extends HTMLElement {
         return this._loadJellyfinPage(Math.max(0, Math.floor((page.total - 1) / page.page_size) * page.page_size), state);
       }
       state.page = page;
+      state.loadedAt = Date.now();
     } catch (error) {
       if (current()) state.error = error.message || "Could not load this Jellyfin library.";
     } finally {
@@ -1352,12 +1376,13 @@ export class AkurrCard extends HTMLElement {
   }
   _syncRequestRefresh() {
     clearTimeout(this._requestTimer);
+    this._requestTimer = null;
     const history = this._requests;
     if (!history?.personal || !this.isConnected || history.loading || this._dialog ||
         this.ownerDocument?.visibilityState === "hidden" || this._page !== "seerr") return;
-    if (!history.error && !history.rows.some(row => !["declined", "failed", "ready", "unavailable"].includes(row.progress?.stage))) return;
     // Regular card renders must not postpone the next update.
-    const interval = history.error ? 45000 : 15000;
+    const interval = requestRefreshInterval(history);
+    if (!interval) return;
     this._requestTimer = setTimeout(() => {
       if (this._requests === history && this.isConnected && !this._dialog &&
           this.ownerDocument?.visibilityState !== "hidden") this._loadRequests();
@@ -1484,18 +1509,7 @@ export class AkurrCard extends HTMLElement {
       this._input({target: input});
     }
   }
-  async _runSearch(page=1,live=false){
-    if (!this._canSeeTab("seerr")) return;
-    clearTimeout(this._searchTimer);
-    const query=this._query.trim(),seq=++this._searchSeq;
-    if(!live)this._page="seerr";
-    if(query.length<2){this._searchData=null;this._searchError=null;this._searching=false;this._render();return;}
-    this._requests = null;
-    this._searching=true;this._searchError=null;this._render();
-    try{const data=await this._ws("data",{kind:"search",query,page});if(seq===this._searchSeq)this._searchData=data;}
-    catch(e){if(seq===this._searchSeq)this._searchError=e.message||"Search failed.";}
-    finally{if(seq===this._searchSeq){this._searching=false;this._render();}}
-  }
+  _runSearch(page=1,live=false){return searchMedia(this, page, live);}
   _canRequestFeed() {
     return this._page === "prowlarr" && this._canSeeTab("prowlarr") && Boolean(this._service("prowlarr")) &&
       this._canSeeTab("seerr") && Boolean(this._service("seerr")) && this._canRequest();
@@ -2288,14 +2302,20 @@ export class AkurrCard extends HTMLElement {
   }
   async _action(key,payload,success){
     if(this._pending.has(key)||this._sent.has(key))return;
-    if (payload.action === "refresh") this._playbackPosters.clear();
+    const generation = this._generation;
+    if (payload.action === "refresh") {
+      this._playbackPosters.clear();
+      this._posterRetryAt.clear();
+    }
     this._pending.add(key);this._render();
     try {
       await this._ws("action", payload);
+      if (generation !== this._generation) return;
       if (payload.action === "grab" || payload.action === "feed_grab") this._sent.add(key);
       this._notify(success);
       if (payload.action === "refresh") {
         await this._loadFeed(true);
+        if (generation !== this._generation) return;
         this._libraries = {};
         this._libraryRootFolders = {};
         this._loadingLibraries = new Map();
@@ -2309,13 +2329,14 @@ export class AkurrCard extends HTMLElement {
       }
     }
     catch(e){
+      if (generation !== this._generation) return;
       const error = e.message || "The action failed.";
       const release = payload.action === "grab" && this._dialog?.kind === "releases" &&
         this._dialog.rows?.find(row => row.token === key);
       if (release) release.grabError = error;
       else this._notify(error, true);
     }
-    finally{this._pending.delete(key);this._render();}
+    finally{if(generation === this._generation){this._pending.delete(key);this._render();}}
   }
   _notify(text,error=false){this._toast={text,error};clearTimeout(this._toastTimer);this._toastTimer=setTimeout(()=>{this._toast=null;this._render({live:true});},error?10000:4500);this._render({live:true});}
   _click(event){
@@ -2620,6 +2641,8 @@ export class AkurrCard extends HTMLElement {
     const el=event.target,type=el.dataset.input;
     if (this._previewTvRange(el)) return;
     if(type==="query"){
+      this._searchSeq++;
+      this._searching = false;
       this._setQuery(el.value);clearTimeout(this._searchTimer);
       if(this._page==="seerr")this._searchTimer=setTimeout(()=>this._runSearch(1,true),450);
     } else if (type === "feed-query" && this._dialog?.kind === "feed-search") {

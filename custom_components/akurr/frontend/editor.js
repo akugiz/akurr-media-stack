@@ -1,12 +1,12 @@
-import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.74";
-import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.74";
-import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.74";
-import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.74";
-import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.74";
+import {PAGES, TV_SKIP_SETTINGS, esc, icon, tvSkipSetting} from "./helpers.js?v=0.1.75";
+import {jellyfinShortcuts} from "./jellyfin-library.js?v=0.1.75";
+import {managerFolderOptions, managerShortcuts} from "./library-filters.js?v=0.1.75";
+import {CARD_COLOR_GROUPS, CARD_COLOR_KEYS, cardColorOverrides, isCardColor} from "./appearance.js?v=0.1.75";
+import {EXPLORE_PAGE_SETTINGS, explorePageSetting} from "./discover-view.js?v=0.1.75";
 
-import {editOverview, overviewEnabled, renderOverviewSettings} from "./overview-options.js?v=0.1.74";
-import {releaseSettings} from "./release-options.js?v=0.1.74";
-import {editReleaseSettings, renderReleaseSettings, releaseEditorStyles} from "./release-settings.js?v=0.1.74";
+import {editOverview, overviewEnabled, renderOverviewSettings} from "./overview-options.js?v=0.1.75";
+import {releaseSettings} from "./release-options.js?v=0.1.75";
+import {editReleaseSettings, renderReleaseSettings, releaseEditorStyles} from "./release-settings.js?v=0.1.75";
 
 const REQUEST_TYPES = [["movie", "Movie defaults (Radarr)"], ["tv", "TV defaults (Sonarr)"]];
 const MANAGER_SERVICES = [["radarr", "Radarr", "film"], ["sonarr", "Sonarr", "tv"]];
@@ -1056,12 +1056,22 @@ class AkurrEditor extends HTMLElement {
         value = tvSkipSetting({[key]: value}, key);
         el.value = String(value);
       }
+      const previous = this._config[key];
       this._config = {...this._config, [key]: value};
       if (value === "" && (["entry_id", "jellyfin_device_id", "jellyfin_resume_profile", "webos_tv_entity", "webos_app_source", "tv_wake_automation", "tv_volume_entity"].includes(key) ||
           key.endsWith("_quality_profile") || key.endsWith("_root_folder"))) {
         delete this._config[key];
       }
       if (key === "webos_tv_entity") delete this._config.webos_app_source;
+      if (previous !== value && (key === "jellyfin_device_id" || key === "entry_id")) {
+        for (const field of ["webos_tv_entity", "webos_app_source", "tv_wake_automation", "tv_volume_entity"]) {
+          delete this._config[field];
+        }
+        if (key === "entry_id") {
+          delete this._config.jellyfin_device_id;
+          delete this._config.jellyfin_resume_profile;
+        }
+      }
       if (key === "entry_id") {
         this._loadIndexers();
         this._loadPermissions();

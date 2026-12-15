@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from math import ceil
 from time import monotonic
 
@@ -21,7 +21,8 @@ _LOGGER = logging.getLogger(__name__)
 
 class AkurrCoordinator(DataUpdateCoordinator):
     def __init__(self, hass, entry):
-        super().__init__(hass, _LOGGER, name=entry.title, update_interval=timedelta(seconds=entry.data.get("poll_interval", 10)))
+        super().__init__(hass, _LOGGER, config_entry=entry, name=entry.title,
+                         update_interval=timedelta(seconds=entry.data.get("poll_interval", 10)))
         self.entry = entry
         self.config = entry.data["connections"]
         self.clients = {name: make_client(async_get_clientsession(hass), name, config)
@@ -240,11 +241,15 @@ class AkurrCoordinator(DataUpdateCoordinator):
         async def read(name, **kwargs):
             try:
                 data = await self._read_service(name, **kwargs)
-                return {"connected": True, "data": data, "error": None}
-            except (MediaError, ValueError, TypeError, KeyError) as err:
-                # Preserve the last successful data with an explicit stale indicator.
+                return {"connected": True, "data": data, "error": None, "last_success": datetime.now(UTC).isoformat()}
+            except (MediaError, ValueError, TypeError, LookupError, AttributeError, OverflowError) as err:
+                # Keep the last good data for this service without cancelling other polls.
                 error = str(err) if isinstance(err, MediaError) else "The service returned unexpected data."
-                return {"connected": False, "data": previous.get(name, {}).get("data"), "error": error}
+                last = previous.get(name, {})
+                stale = {"connected": False, "data": last.get("data"), "error": error}
+                if last.get("last_success"):
+                    stale["last_success"] = last["last_success"]
+                return stale
 
         # Reuse this poll's qBittorrent request, never its stale data after a failed read.
         async def live_transfers(snapshot):

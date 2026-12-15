@@ -1,9 +1,9 @@
 {
   "name": "akurr",
-  "version": "0.1.74",
+  "version": "0.1.75",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/frontend.test.mjs"
+    "test": "node --test tests/*.test.mjs"
   }
 }

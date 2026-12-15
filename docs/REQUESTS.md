@@ -13,11 +13,13 @@ Open **Seerr** on a wide card or **Discover** on a phone. To see movies you can 
 5. Check the selection and press **Send request**. Closing the window before sending leaves the request unsent.
 6. Tap **Track in My requests** to see how it’s going.
 
+If Radarr already has the movie or is downloading it, Akurr blocks another standard request. You can still request a separate 4K version when Seerr supports it.
+
 **A request can need approval.** Once approved, Radarr manages movies and Sonarr manages shows. An **In progress** badge can show the movie's download percentage. **Downloaded** can come from Radarr or Seerr. Jellyfin still needs to scan the file before you can play it.
 
 ## My requests
 
-Open **Discover → My requests** on your phone or **Seerr → My requests** on a wider screen. Choose movies or TV shows. While this page is open, Akurr checks active requests about every 15 seconds. You can also tap the refresh arrow.
+Open **Discover → My requests** on your phone or **Seerr → My requests** on a wider screen. Choose movies or TV shows. While this page is open, Akurr checks active requests about every 15 seconds. If only partially available shows need updates, it checks once a minute. When all requests are finished, automatic checks stop. You can also tap the refresh arrow.
 
 - 🕓 **Waiting for approval** means the request is in Seerr. Once approved, it may take a while to find a release.
 - ⬇️ **Downloading** shows how much has arrived. You’ll see a percentage, file size and time left when the services report them. A season pack counts once.

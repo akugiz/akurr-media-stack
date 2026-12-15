@@ -1,5 +1,15 @@
 # Changes
 
+## 0.1.75
+
+- An invalid queue, history or torrent response now affects only that service. Offline services show when they last updated. Overview distinguishes missing data from an empty queue.
+- Switching servers clears old searches and dialogs. Open dashboards reconnect automatically after you reconfigure Akurr.
+- Only configured services appear in navigation. With Jellyfin alone, use **Open Library** or search from Overview.
+- Radarr movies already queued or downloaded no longer offer duplicate standard requests. The 4K option stays separate. **My requests** keeps checking partially available shows and stops polling finished items.
+- Missing artwork retries automatically. Jellyfin refreshes expiring posters without losing your page.
+- Android volume controls recover from temporary errors. Changing the administrator’s Jellyfin device clears the previous TV, volume and wake settings.
+- Release archives now include only the listed project files. Automated checks cover Home Assistant setup and reload, service failures, the card and packaging.
+
 ## 0.1.74
 
 - 🏠 Open **Edit card → Overview** to show or hide the **Overview** tab (**Home** on a phone). Your choices stay saved when the tab is off.

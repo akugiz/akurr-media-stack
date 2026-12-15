@@ -1,5 +1,5 @@
-import {overviewStyles} from "./overview-styles.js?v=0.1.74";
-import {cardAppearanceStyles} from "./appearance.js?v=0.1.74";
+import {overviewStyles} from "./overview-styles.js?v=0.1.75";
+import {cardAppearanceStyles} from "./appearance.js?v=0.1.75";
 
 export const styles = `
 .jellyfin-switcher{margin-bottom:14px}

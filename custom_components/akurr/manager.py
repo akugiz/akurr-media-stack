@@ -128,13 +128,39 @@ def _fill_release(row, record, by_download):
             row[field] = value
 
 
+def _activity_records(records):
+    """Check record shapes before calculating progress or caching release metadata."""
+    if not isinstance(records, list):
+        raise MediaError("The manager returned an invalid activity list.")
+    for row in records:
+        if not isinstance(row, dict) or any(
+            row.get(key) is not None and not isinstance(row[key], dict)
+            for key in ("movie", "series", "episode", "quality")
+        ):
+            raise MediaError("The manager returned an invalid activity record.")
+        quality = (row.get("quality") or {}).get("quality")
+        if quality is not None and not isinstance(quality, dict):
+            raise MediaError("The manager returned invalid quality details.")
+    return records
+
+
+def _activity_page(data):
+    if not isinstance(data, dict):
+        raise MediaError("The manager returned an invalid activity page.")
+    records = _activity_records(data.get("records"))
+    total = data.get("totalRecords", len(records))
+    if type(total) is not int or total < 0:
+        raise MediaError("The manager returned an invalid activity count.")
+    return total, records
+
+
 async def _history(client, page_size):
     # Look further back for seeding torrents in the same request. The Activity
     # tab and early-grab detection continue to use only the latest 20 records.
     params = {"page": 1, "pageSize": page_size,
               "sortKey": "date", "sortDirection": "descending", **_include(client)}
     data = await client.request("GET", "history", params=params)
-    history = data.get("records", [])
+    total, history = _activity_page(data)
     records = history[:20]
     rows = [activity_row(record, "history") for record in records]
     releases = _grab_metadata(history)
@@ -153,7 +179,7 @@ async def _history(client, page_size):
                     and type(row["media_id"]) is int and row["media_id"] > 0):
                 grabs[key] = (row, (record.get("movie") or {}).get("tmdbId"))
     covers = _torrent_media(history, client.service)
-    return {"total": data.get("totalRecords", 0), "rows": rows}, grabs, covers, releases
+    return {"total": total, "rows": rows}, grabs, covers, releases
 
 
 async def _queue(client, with_movie_progress):
@@ -163,14 +189,12 @@ async def _queue(client, with_movie_progress):
     if client.service == "radarr":
         params.update(sortKey="added", sortDirection="descending")
     data = await client.request("GET", "queue", params=params)
-    page = data.get("records", [])
-    total = data.get("totalRecords", len(page))
+    total, page = _activity_page(data)
     records = page
     if with_movie_progress and total > len(page):
         try:
             all_records = await client.request("GET", "queue/details", params=include)
-            if isinstance(all_records, list):
-                records = all_records
+            records = _activity_records(all_records)
         except MediaError:
             pass  # The activity page and its available progress still work.
     return total, page, records

@@ -1,5 +1,5 @@
-import {esc,safeUrl,bytes,age,feedMediaTitle,icon,poster,empty} from "./helpers.js?v=0.1.74";
-import {releaseTabs,releaseLanguages,feedKey} from "./release-options.js?v=0.1.74";
+import {esc,safeUrl,bytes,age,feedMediaTitle,icon,poster,empty} from "./helpers.js?v=0.1.75";
+import {releaseTabs,releaseLanguages,feedKey} from "./release-options.js?v=0.1.75";
 
 export function feedManager(category, animationManager) {
   return category === "movies" ? "radarr" : category === "tv" ? "sonarr" : animationManager;

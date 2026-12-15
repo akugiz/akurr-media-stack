@@ -1,5 +1,5 @@
-import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.74";
-import {renderPlaybackStats, watchTimestamp} from "./playback-stats.js?v=0.1.74";
+import {age, empty, esc, icon, JELLYFIN_POSTER_PATH, percent, safeUrl, TV_SKIP_SETTINGS} from "./helpers.js?v=0.1.75";
+import {renderPlaybackStats, watchTimestamp} from "./playback-stats.js?v=0.1.75";
 
 const playbackNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 

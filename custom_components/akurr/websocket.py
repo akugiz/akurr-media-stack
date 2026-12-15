@@ -282,6 +282,16 @@ async def ws_permissions(hass, connection, msg):
         connection.send_error(msg["id"], "media_error", str(err))
 
 
+_SUBSCRIPTIONS = f"{DOMAIN}_subscriptions"
+
+
+@callback
+def rebind_subscriptions(hass, entry_id, coordinator):
+    """Keep open dashboards attached to the current instance of this entry."""
+    for bind in tuple(hass.data.get(_SUBSCRIPTIONS, {}).get(entry_id, ())):
+        bind(coordinator)
+
+
 @websocket_api.websocket_command({vol.Required("type"): "akurr/subscribe", vol.Optional("entry_id"): str})
 @callback
 def ws_subscribe(hass, connection, msg):
@@ -291,13 +301,47 @@ def ws_subscribe(hass, connection, msg):
         connection.send_error(msg["id"], "not_found", str(err))
         return
 
-    @callback
-    def update():
-        connection.send_message(websocket_api.event_message(msg["id"], snapshot(coordinator, connection.user)))
+    entry_id = coordinator.entry.entry_id
+    subscriptions = hass.data.setdefault(_SUBSCRIPTIONS, {})
+    listeners = subscriptions.setdefault(entry_id, set())
+    remove_listener = None
 
-    connection.subscriptions[msg["id"]] = coordinator.async_add_listener(update)
+    @callback
+    def bind(current):
+        nonlocal remove_listener
+        if remove_listener is not None:
+            remove_listener()
+            remove_listener = None
+        if current is None:
+            # A reload can take several seconds. Retire the old snapshot immediately.
+            connection.send_message(websocket_api.event_message(msg["id"], {
+                "entry_id": entry_id, "reloading": True, "services": {},
+                "permissions": {"manage": False, "request": False},
+            }))
+            return
+
+        @callback
+        def update():
+            if hass.data.get(DOMAIN, {}).get(entry_id) is current and bind in listeners:
+                connection.send_message(websocket_api.event_message(msg["id"], snapshot(current, connection.user)))
+
+        remove_listener = current.async_add_listener(update)
+        update()
+
+    @callback
+    def unsubscribe():
+        nonlocal remove_listener
+        listeners.discard(bind)
+        if not listeners and subscriptions.get(entry_id) is listeners:
+            subscriptions.pop(entry_id)
+        if remove_listener is not None:
+            remove_listener()
+            remove_listener = None
+
+    listeners.add(bind)
+    connection.subscriptions[msg["id"]] = unsubscribe
     connection.send_result(msg["id"])
-    update()
+    bind(coordinator)
 
 
 @websocket_api.websocket_command({

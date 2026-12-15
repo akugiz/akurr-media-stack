@@ -11,8 +11,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: python -m unittest discover -s tests -p test_backend.py -v
-      - run: node --test tests/frontend.test.mjs
+      - run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - run: test -x /usr/bin/google-chrome || test -x /usr/bin/chromium
+      - run: node --test tests/*.test.mjs
       - run: python -m compileall -q custom_components tools tests
       - run: python tools/build.py
       - run: python tools/verify.py
+  home-assistant:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test setup, reload and unload with Home Assistant Core
+        run: |
+          docker run --rm --network none --entrypoint python3 \
+            -v "$PWD:/repo:ro" -w /repo \
+            ghcr.io/home-assistant/home-assistant:2026.12.2 tests/test_homeassistant.py

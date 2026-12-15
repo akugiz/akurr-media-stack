@@ -59,6 +59,8 @@ Once playback works, you can [add power and volume controls](#wake-the-tv-and-op
 
 Administrators use the TV settings saved on the card. Other members use their own links under **Permissions**.
 
+When you change the administrator’s Jellyfin device, select the TV, app source, volume device and wake automation again if you use them. Switching the card to another server also clears the administrator’s device and resume profile.
+
 1. Open Jellyfin on your TV and sign in.
 2. In **Edit card → Jellyfin → Play on TV**, press **Refresh devices**. Choose your **Jellyfin device**.
 3. If you want power or volume controls, select **LG webOS or Samsung TV**. If the TV offers Jellyfin as a source, choose it under **Jellyfin app source**.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from hashlib import sha256
 import logging
+from time import monotonic
 from uuid import uuid4
 
 from homeassistant.exceptions import HomeAssistantError
@@ -12,6 +13,8 @@ from homeassistant.util import slugify
 
 _LOGGER = logging.getLogger(__name__)
 _ACTION_EVENT = "mobile_app_notification_action"
+_INITIAL_RETRY_SECONDS = 5
+_MAX_RETRY_SECONDS = 60
 
 
 def android_phone_owners(hass):
@@ -42,6 +45,8 @@ class VolumeButtons:
         self._shown_on = None
         self._actions = {}
         self._unsubscribe = None
+        self._retry_at = None
+        self._retry_delay = _INITIAL_RETRY_SECONDS
 
     def _owns(self, phone):
         return android_phone_owners(self._hass).get(phone) == self._owner
@@ -55,14 +60,27 @@ class VolumeButtons:
             if phone and self._owns(phone):
                 binding = (phone, target, row["id"], row["item_id"])
         if binding == self._binding:
+            # Retry only on a fresh player poll with a valid phone and session.
+            if binding and self._retry_at is not None and monotonic() >= self._retry_at:
+                self._retry_at = None
+                self._hass.async_create_task(self._sync(self._binding))
             return
         self._binding = binding
+        self._retry_at = None
+        self._retry_delay = _INITIAL_RETRY_SECONDS
         self._actions.clear()
         if binding and not self._unsubscribe:
             self._unsubscribe = self._hass.bus.async_listen(_ACTION_EVENT, self._handle_action)
         if not binding:
             self._stop_listening()
         self._hass.async_create_task(self._sync(binding))
+
+    def _retry_notice(self, binding):
+        """Replace the single-use buttons later, never repeat a volume command."""
+        if binding is self._binding:
+            self._actions.clear()
+            self._retry_at = monotonic() + self._retry_delay
+            self._retry_delay = min(_MAX_RETRY_SECONDS, self._retry_delay * 2)
 
     def _stop_listening(self):
         if self._unsubscribe:
@@ -72,6 +90,7 @@ class VolumeButtons:
     async def async_close(self):
         self._stop_listening()
         self._binding = None
+        self._retry_at = None
         self._actions.clear()
         await self._sync(None)
 
@@ -110,7 +129,9 @@ class VolumeButtons:
                          for key, direction in buttons.items()],
             )
             if not sent:
-                self._actions.clear()
+                self._retry_notice(binding)
+            elif binding is self._binding:
+                self._retry_delay = _INITIAL_RETRY_SECONDS
 
     async def _handle_action(self, event):
         key = event.data.get("action")
@@ -123,7 +144,8 @@ class VolumeButtons:
         try:
             # Reuse the player's live account, TV, session and volume capability checks.
             await self._step(direction, event.context)
-        except HomeAssistantError:
+        except (HomeAssistantError, TimeoutError):
+            self._retry_notice(binding)
             return
         # Companion dismisses a notification when the action completes. Let it
         # finish before replacing the same tag with a fresh pair of buttons.

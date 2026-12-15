@@ -81,7 +81,7 @@ def _transfer(entries, seasons, torrents):
             eta = _eta(torrent.get("eta")) or eta
         if state in ("completed", "importpending", "importing", "imported"):
             remaining = 0
-        if not _number(remaining) or remaining:
+        elif not _number(size) or not size or not _number(remaining) or remaining:
             complete = False
         if not _number(size) or not size or not _number(remaining) or remaining > size:
             reliable = False

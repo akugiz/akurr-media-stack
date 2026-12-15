@@ -1,6 +1,6 @@
-import {renderRequestProgress} from "./request-progress.js?v=0.1.74";
-import {age, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.74";
-import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.74";
+import {renderRequestProgress} from "./request-progress.js?v=0.1.75";
+import {age, empty, esc, eta, icon, JELLYFIN_POSTER_PATH, poster, safeUrl} from "./helpers.js?v=0.1.75";
+import {ratingProviderIcon, ratingProviderLinks} from "./rating-providers.js?v=0.1.75";
 
 export const DISCOVER_TYPES = {all: "All", movie: "Movies", tv: "TV shows"};
 export const EXPLORE_PAGE_SETTINGS = {
@@ -302,7 +302,8 @@ export function renderSeerrRequest(dialog, status) {
     <label class="toggle"><input type="checkbox" data-change="request-4k" ${dialog.is4k ? "checked" : ""} ${lock}>Request 4K version</label>
     ${dialog.loading ? empty("Loading request options…", "", "refresh") : !dialog.options ?
       `${error}<button class="button" data-action="retry-request-options">Retry</button>` :
-      `${options.warning ? `<p class="discover-label">${esc(options.warning)}</p>` : ""}
+      `${status.managerOnly ? '<p class="discover-label" role="status">Radarr already has this movie or download. Refresh its status before requesting it again. You can check 4K separately.</p>' : ""}
+      ${options.warning ? `<p class="discover-label">${esc(options.warning)}</p>` : ""}
       ${controls}
       ${tv ? renderSeasonChoices(dialog, state) : ""}
       ${error}

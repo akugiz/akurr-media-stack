@@ -48,7 +48,7 @@ def _languages(item, title):
     hints.extend(a.get("value") or "" for a in item.findall("{*}attr")
                  if a.get("name", "").lower() in ("language", "languages", "audio"))
     # Avoid interpreting words in the actual title (e.g. "The English Patient") as tags.
-    parts = re.split(r"(?i)(?:\b(?:19|20)\d{2}\b|(?<!\w)s\d{1,2}e\d{1,3}|(?:480|576|720|1080|2160)[pi]|web[- .]?dl|blu[- .]?ray)", title, 1)
+    parts = re.split(r"(?i)(?:\b(?:19|20)\d{2}\b|(?<!\w)s\d{1,2}e\d{1,3}|(?:480|576|720|1080|2160)[pi]|web[- .]?dl|blu[- .]?ray)", title, maxsplit=1)
     if len(parts) == 2:
         hints.append(parts[1])
     # Some sources put language codes before the quality, including 2xLT.

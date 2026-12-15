@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from base64 import b64encode
 import json
+from math import isfinite
 import re
 from time import monotonic
 from typing import Any
@@ -196,16 +197,33 @@ class QbitClient(JsonClient):
             self.request("GET", "sync/maindata"),
             self.request("GET", "torrents/info", params={"sort": "added_on", "reverse": "true"}),
         )
-        if not isinstance(info, dict) or not isinstance(torrents, list):
+        stats = info.get("server_state", {}) if isinstance(info, dict) else None
+        if not isinstance(stats, dict) or not isinstance(torrents, list):
             raise MediaError("qBittorrent returned invalid transfer data.")
-        fields = ("hash", "name", "state", "progress", "size", "downloaded", "uploaded",
-                  "dlspeed", "upspeed", "eta", "ratio", "num_seeds", "num_leechs", "category")
+
+        def numbers(record, keys):
+            values = {key: record.get(key) for key in keys}
+            for value in values.values():
+                if value is not None and not (type(value) is int or (type(value) is float and isfinite(value))):
+                    raise MediaError("qBittorrent returned invalid transfer statistics.")
+            return values
+
+        rows = []
+        for row in torrents:
+            if not isinstance(row, dict):
+                raise MediaError("qBittorrent returned an invalid torrent record.")
+            fields = {key: row.get(key) for key in ("hash", "name", "state", "category")}
+            if any(value is not None and not isinstance(value, str) for value in fields.values()):
+                raise MediaError("qBittorrent returned an invalid torrent record.")
+            fields.update(numbers(row, ("progress", "size", "downloaded", "uploaded", "dlspeed", "upspeed",
+                                        "eta", "ratio", "num_seeds", "num_leechs")))
+            rows.append(fields)
         return {
             "version": self.version,
-            "stats": {k: (info.get("server_state") or {}).get(k) for k in (
+            "stats": numbers(stats, (
                 "dl_info_speed", "up_info_speed", "alltime_dl", "alltime_ul", "free_space_on_disk",
-            )},
-            "torrents": [{k: row.get(k) for k in fields} for row in torrents],
+            )),
+            "torrents": rows,
         }
 
     @staticmethod

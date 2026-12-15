@@ -22,7 +22,7 @@ from .notifications import (
     ImportNotifications, LibraryNotifications, NOTIFICATION_INTERVAL, NOTIFY_PHONES, personal_phones,
     phone_services, storage_key,
 )
-from .websocket import register_commands
+from .websocket import rebind_subscriptions, register_commands
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.MEDIA_PLAYER]
@@ -63,6 +63,7 @@ async def async_setup_entry(hass, entry):
     await coordinator.async_config_entry_first_refresh()
     hass.data[DOMAIN][entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    rebind_subscriptions(hass, entry.entry_id, coordinator)
     if {"radarr", "sonarr", "jellyfin"} & coordinator.clients.keys():
         _start_notifications(hass, entry, coordinator)
     return True
@@ -91,6 +92,7 @@ def _start_notifications(hass, entry, coordinator):
 async def async_unload_entry(hass, entry):
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        rebind_subscriptions(hass, entry.entry_id, None)
     return unloaded
 
 
